@@ -81,12 +81,12 @@ export interface TycoonCashbackModeOption {
 
 export const TYCOON_CASHBACK_MODE_OPTIONS: TycoonCashbackModeOption[] = [
   {
-    id: 'cashback_x2_x10',
-    label: 'Hoàn Tiền Tiêu Xài (x2–x10 lần)',
+    id: 'self_spending',
+    label: 'Tiêu Cho Bản Thân (Hoàn Tiền x2–x10)',
     badge: 'Mặc định',
-    desc: 'Tiêu tiền hưởng thụ, tặng quà mỹ nhân đạt chuẩn nhan sắc hoặc vả mặt đều được hoàn tiền nhân bội trực tiếp vào thẻ.',
+    desc: 'Chỉ tính khoản chi trực tiếp cho trải nghiệm, tài sản và nâng cấp của chính bản thân (không tính chi cho người khác); hoàn tiền x2–x10 vào Tiền Mặt Cá Nhân.',
     systemRuleDetail:
-      'Chế độ [Hoàn Tiền Tiêu Xài (x2–x10 lần)]: Mọi khoản chi tiêu hưởng thụ cá nhân (ăn chơi, mua đồ hiệu, thuê/mua siêu xe, bao bàn VIP), tặng quà cho mỹ nhân đạt chuẩn nhan sắc (từ 85 điểm trở lên) hoặc chi tiền vả mặt đối thủ đều kích hoạt hoàn tiền nhân hệ số từ x2 đến x10 lần chảy thẳng vào tài khoản cá nhân; hệ số nhân tăng theo độ chịu chơi, độ chấn động của đám đông và nhan sắc mục tiêu.',
+      'Chế độ [Tiêu Cho Bản Thân (Hoàn Tiền x2–x10)]: Quỹ Hệ Thống chỉ giải ngân cho nhiệm vụ tiêu tiền phục vụ trực tiếp chính Ký chủ. CHỈ tính các khoản chi trực tiếp cho trải nghiệm, ăn uống, mua đồ hiệu, siêu xe, bất động sản hoặc nâng cấp chất lượng sống của chính bản thân Ký chủ để tính tiến độ nhiệm vụ & hoàn tiền nhân x2–x10 vào Tiền Mặt Cá Nhân; TUYỆT ĐỐI KHÔNG tính tiền mua quà, bao nuôi hay trả hộ cho người khác.',
   },
   {
     id: 'drama_disbursement',
@@ -105,6 +105,15 @@ export const TYCOON_CASHBACK_MODE_OPTIONS: TycoonCashbackModeOption[] = [
       'Chế độ [Thẻ Đen Vô Hạn Theo Ngày]: Đúng 00:00 mỗi ngày, hệ thống nạp hạn mức tiêu xài khổng lồ vào Thẻ Đen (không cộng dồn sang ngày hôm sau nếu tiêu không hết, chỉ dùng cho tiêu xài hưởng thụ/tặng quà/đập tiền đúng quy định). Hoàn thành 100% hạn mức trong ngày lập tức mở khóa gói thưởng tài sản cứng vĩnh viễn: bất động sản hạng sang, siêu xe giới hạn hoặc cổ phần chi phối các tập đoàn/tòa nhà trung tâm.',
   },
 ];
+
+const LEGACY_CASHBACK_X2_X10_OPTION: TycoonCashbackModeOption = {
+  id: 'cashback_x2_x10',
+  label: 'Hoàn Tiền Tiêu Xài (x2–x10 lần)',
+  badge: 'Hoàn tiền',
+  desc: 'Tiêu tiền hưởng thụ, tặng quà mỹ nhân đạt chuẩn nhan sắc hoặc vả mặt đều được hoàn tiền nhân bội trực tiếp vào thẻ.',
+  systemRuleDetail:
+    'Chế độ [Hoàn Tiền Tiêu Xài (x2–x10 lần)]: Mọi khoản chi tiêu hưởng thụ cá nhân (ăn chơi, mua đồ hiệu, thuê/mua siêu xe, bao bàn VIP), tặng quà cho mỹ nhân đạt chuẩn nhan sắc (từ 85 điểm trở lên) hoặc chi tiền vả mặt đối thủ đều kích hoạt hoàn tiền nhân hệ số từ x2 đến x10 lần chảy thẳng vào tài khoản cá nhân; hệ số nhân tăng theo độ chịu chơi, độ chấn động của đám đông và nhan sắc mục tiêu.',
+};
 
 export interface TycoonCashbackDramaOption {
   id: TycoonCashbackDramaMode;
@@ -130,7 +139,7 @@ export const TYCOON_CASHBACK_DRAMA_OPTIONS: TycoonCashbackDramaOption[] = [
 
 export const DEFAULT_TYCOON_CASHBACK_PROFILE: TycoonCashbackProfile = {
   city: 'Thượng Hải',
-  systemMode: 'cashback_x2_x10',
+  systemMode: 'self_spending',
   dramaMode: 'balanced_fun',
 };
 
@@ -140,9 +149,10 @@ export function normalizeTycoonCashbackProfile(
   const validCities = new Set<TycoonCashbackCity>(
     TYCOON_CASHBACK_CITY_OPTIONS.map((c) => c.name),
   );
-  const validModes = new Set<TycoonCashbackModeId>(
-    TYCOON_CASHBACK_MODE_OPTIONS.map((m) => m.id),
-  );
+  const validModes = new Set<TycoonCashbackModeId>([
+    ...TYCOON_CASHBACK_MODE_OPTIONS.map((m) => m.id),
+    'cashback_x2_x10',
+  ]);
   const validDrama = new Set<TycoonCashbackDramaMode>(
     TYCOON_CASHBACK_DRAMA_OPTIONS.map((d) => d.id),
   );
@@ -175,6 +185,9 @@ export function getTycoonCashbackCityMeta(
 export function getTycoonCashbackModeMeta(
   modeId?: TycoonCashbackModeId | null,
 ): TycoonCashbackModeOption {
+  if (modeId === 'cashback_x2_x10') {
+    return LEGACY_CASHBACK_X2_X10_OPTION;
+  }
   return (
     TYCOON_CASHBACK_MODE_OPTIONS.find((item) => item.id === modeId) ||
     TYCOON_CASHBACK_MODE_OPTIONS[0]

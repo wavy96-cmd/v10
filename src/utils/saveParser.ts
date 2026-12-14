@@ -478,6 +478,23 @@ export function parseStoryTurnStream(
   const text = String(raw || '');
   let cutIndex = -1;
   for (const re of POST_STORY_MARKERS) {
+    if (re.source.startsWith('<summary\\b')) {
+      const summaryScanRe = /<summary\b[^>]*>/gi;
+      let sm: RegExpExecArray | null;
+      while ((sm = summaryScanRe.exec(text)) !== null) {
+        const before = text.slice(0, sm.index);
+        const detailsOpens = (before.match(/<details\b/gi) || []).length;
+        const detailsCloses = (before.match(/<\/details\s*>/gi) || []).length;
+        if (detailsOpens > detailsCloses) {
+          continue;
+        }
+        if (cutIndex === -1 || sm.index < cutIndex) {
+          cutIndex = sm.index;
+        }
+        break;
+      }
+      continue;
+    }
     const m = re.exec(text);
     if (m && (cutIndex === -1 || m.index < cutIndex)) {
       cutIndex = m.index;

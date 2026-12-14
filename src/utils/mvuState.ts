@@ -64,6 +64,7 @@ import {
   normalizeCultivationProfile,
 } from './cultivation';
 import { repairTruncatedJson } from './saveParser';
+import { parseAndApplyCardVariableUpdates } from './sillyTavernPreset';
 import { SLOW_CULTIVATION_RULE_TAG_BLOCK } from './worldPresets';
 import {
   classifyShowbizStarRegion,
@@ -123,8 +124,10 @@ import type {
   KhacBietVanTuongProfile,
   PokemonStarterProfile,
   SandboxGodProfile,
+  TycoonCashbackProfile,
   TycoonProfile,
   WebnovelProfile,
+  MvuTycoonCashbackMeta,
 } from '../types/ark';
 import {
   createDefaultBeastTamerMeta,
@@ -161,6 +164,21 @@ import {
   getTycoonOriginPreset,
   normalizeTycoonProfile,
 } from '../data/tycoonBuiltInLorebook';
+import {
+  createDefaultTycoonCashbackMeta,
+  formatCashbackCompactRmb,
+  formatCashbackCurrencyLabel,
+  formatCashbackRmb,
+  getTycoonCashbackBranchRules,
+  mergeMvuTycoonCashbackMeta,
+  resolveTycoonCashbackSystemType,
+  sanitizeMvuTycoonCashbackMeta,
+  syncTycoonCashbackSnapshotFromMeta,
+} from './tycoonCashbackMvuHelper';
+import {
+  getTycoonCashbackDramaMeta,
+  normalizeTycoonCashbackProfile,
+} from '../data/tycoonCashbackBuiltInLorebook';
 import {
   createDefaultWebnovelMeta,
   mergeMvuWebnovelMeta,
@@ -359,6 +377,7 @@ export type MvuGenreFlavor =
   | 'football'
   | 'webnovel'
   | 'tycoon'
+  | 'tycoon_cashback'
   | 'sandbox_god'
   | 'beast_tamer'
   | 'real_world_sim'
@@ -378,7 +397,7 @@ export interface MvuEligibility {
  * Returns true when the current world originated from an imported SillyTavern Character Card.
  * SillyTavern Character Cards must NEVER fall back to built-in genre presets (such as Showbiz VOGUE/BILLBOARD).
  */
-export function isSillyTavernCardWorld(world?: WorldInfo | null): boolean {
+export function isSillyTavernCardWorld(world?: Partial<WorldInfo> | null): boolean {
   if (!world || typeof world !== 'object') return false;
   if (world.characterCard && typeof world.characterCard === 'object') {
     if (
@@ -444,6 +463,9 @@ const KNOWN_MVU_TOP_LEVEL_KEYS = new Set<string>([
   'author',
   'qidian',
   'tycoon',
+  'tycoonCashback',
+  'tycoon_cashback',
+  'cashbackSystem',
   'business',
   'sandboxGod',
   'sandbox_god',
@@ -603,22 +625,34 @@ function decodeJsonPointerSegment(seg: string): string {
 
 function applyGenericJsonPatchOpsToStatData(
   base: Record<string, unknown> | null | undefined,
-  ops: Array<{ op?: string; path?: string; value?: unknown }>,
+  ops: Array<{ op?: string; path?: string; value?: unknown; from?: string }>,
 ): Record<string, unknown> {
   const root: Record<string, unknown> =
     base && typeof base === 'object' && !Array.isArray(base)
       ? (clonePlainJsonValue(base) as Record<string, unknown>)
       : {};
 
+  const parsePathSegments = (rawPath: string): string[] => {
+    const trimmed = rawPath.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('/')) {
+      return trimmed
+        .slice(1)
+        .split('/')
+        .map(decodeJsonPointerSegment)
+        .filter((s) => s.length > 0 && s !== '__proto__' && s !== 'constructor' && s !== 'prototype');
+    }
+    return trimmed
+      .replace(/\[(['"]?)([^'"\]]+)\1\]/g, '.$2')
+      .split('.')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0 && s !== '__proto__' && s !== 'constructor' && s !== 'prototype');
+  };
+
   for (const item of ops) {
     const op = String(item?.op || '').toLowerCase();
     const rawPath = String(item?.path || '').trim();
-    if (!rawPath || !rawPath.startsWith('/')) continue;
-    const segments = rawPath
-      .slice(1)
-      .split('/')
-      .map(decodeJsonPointerSegment)
-      .filter((s) => s.length > 0 && s !== '__proto__' && s !== 'constructor' && s !== 'prototype');
+    const segments = parsePathSegments(rawPath);
     if (segments.length === 0) continue;
 
     let cursor: unknown = root;
@@ -647,7 +681,7 @@ function applyGenericJsonPatchOpsToStatData(
     }
     if (!cursor || typeof cursor !== 'object') continue;
     const lastSeg = segments[segments.length - 1];
-    if (op === 'remove') {
+    if (op === 'remove' || op === 'unset') {
       if (Array.isArray(cursor)) {
         const idx = Number(lastSeg);
         if (Number.isInteger(idx) && idx >= 0 && idx < cursor.length) {
@@ -656,7 +690,25 @@ function applyGenericJsonPatchOpsToStatData(
       } else {
         delete (cursor as Record<string, unknown>)[lastSeg];
       }
-    } else if (op === 'add' || op === 'replace') {
+    } else if (op === 'delta' || op === 'inc') {
+      const delta = Number(item.value);
+      if (!Number.isFinite(delta)) continue;
+      if (Array.isArray(cursor)) {
+        const idx = Number(lastSeg);
+        if (Number.isInteger(idx) && idx >= 0) {
+          const curNum = Number(cursor[idx]);
+          const baseNum = Number.isFinite(curNum) ? curNum : 0;
+          const sum = baseNum + delta;
+          cursor[idx] = Number.isInteger(sum) ? sum : Number(sum.toFixed(6));
+        }
+      } else {
+        const obj = cursor as Record<string, unknown>;
+        const curNum = Number(obj[lastSeg]);
+        const baseNum = Number.isFinite(curNum) ? curNum : 0;
+        const sum = baseNum + delta;
+        obj[lastSeg] = Number.isInteger(sum) ? sum : Number(sum.toFixed(6));
+      }
+    } else if (op === 'add' || op === 'replace' || op === 'insert' || op === 'set') {
       const clonedVal = clonePlainJsonValue(item.value);
       if (clonedVal === undefined) continue;
       if (Array.isArray(cursor)) {
@@ -665,7 +717,7 @@ function applyGenericJsonPatchOpsToStatData(
         } else {
           const idx = Number(lastSeg);
           if (Number.isInteger(idx) && idx >= 0) {
-            if (op === 'add' && idx <= cursor.length) {
+            if ((op === 'add' || op === 'insert') && idx <= cursor.length) {
               cursor.splice(idx, 0, clonedVal);
             } else {
               cursor[idx] = clonedVal;
@@ -726,6 +778,340 @@ function extractGenericJsonPatchOpsFromText(
     }
   }
   return ops;
+}
+
+export interface CardPinnedResourceItem {
+  key: string;
+  label: string;
+  path: string[];
+  groupLabel?: string;
+  displayValue: string;
+  rawValue: unknown;
+  priority: number;
+}
+
+export interface CardDynamicSummary {
+  primaryBadge: string;
+  secondaryChips: string[];
+  pinnedResources: CardPinnedResourceItem[];
+  topGroupNames: string[];
+  totalLeafVars: number;
+}
+
+const CARD_INTERNAL_META_KEYS = new Set([
+  '$meta',
+  '__meta',
+  '$schema',
+  'extensible',
+  'display_data',
+  'delta_data',
+  '_deleted',
+]);
+
+export function isCardInternalMetaKey(key: string): boolean {
+  const k = key.trim().toLowerCase();
+  return !k || CARD_INTERNAL_META_KEYS.has(k) || k.startsWith('$');
+}
+
+const CARD_CURRENCY_NEGATIVE_KEY_RE =
+  /(?:tiến\s*độ|tiền\s*sử|tiền\s*đề|tiền\s*bối|tiền\s*tuyến|tiền\s*đồ|tiền\s*kiếp|tiền\s*nhiệm|vàng\s*da|bạc\s*mệnh|bạc\s*bẽo|đồng\s*đội|đồng\s*minh|đồng\s*hồ|đồng\s*cảm|đồng\s*phục|bạc\s*đầu|điểm\s*yếu|điểm\s*mạnh|địa\s*điểm|thời\s*điểm|khuyết\s*điểm|ưu\s*điểm|tiêu\s*điểm|trọng\s*điểm|hạn\s*mức|lịch\s*sử|mô\s*tả|ghi\s*chú|tóm\s*tắt|nhật\s*ký|snapshot|terminal|console|dashboard|summary|status_?text|transcript|narrative|briefing|report|prompt|template|payload|schema|config|settings|buffer|output|debug|cache|logs?|note|desc|history|html|markdown|json)/iu;
+
+const CARD_CURRENCY_KEY_RE =
+  /(?:^|[\s_\-./])(?:tiền(?:\s*mặt|\s*vàng|\s*bạc|\s*tệ|\s*đồng|\s*xu|\s*giấy|\s*dư)?|bạc|vàng|xu|đồng|vốn|ngân\s*lượng|ngân\s*quỹ|số\s*dư|tài\s*khoản|tài\s*chính|tài\s*sản(?:\s*ròng|\s*chính)?|tổng\s*tài\s*sản|tài\s*nguyên|linh\s*thạch|tiên\s*ngọc|ma\s*thạch|tinh\s*thạch|nguyên\s*thạch|hồn\s*tệ|kim\s*hồn\s*tệ|belis?|beri|belly|berries|credits?|cred|eb|eddies|eurodollars|gold|silver|copper|bronze|platinum|cash|money|coin|coins|currency|balance|net\s*worth|equity|funds|budget|wallet|wealth|treasury|gem|gems|diamond|diamonds|crystal|crystals|mana\s*stones?|spirit\s*stones?|mora|primogems?|yuan|rmb|cny|usd|vnd|vnđ|yen|jpy|won|krw|tích\s*phân|điểm(?:\s*hệ\s*thống|\s*thưởng|\s*cống\s*hiến|\s*kỹ\s*năng|\s*thuộc\s*tính|\s*tín\s*dụng|\s*tài\s*nguyên|\s*tiềm\s*năng|\s*mua|\s*tài\s*sản)?|lương\s*thực|vật\s*tư|nhiên\s*liệu|đạn\s*dược|thọ\s*nguyên|tokens?|points?|scrap|caps|灵石|金币|银币|铜币|金钱|现金|资金|余额|信用点|积分|点数|贝利|摩拉|原石|源石)(?:$|[\s_\-./\d])/iu;
+
+const CARD_CURRENCY_VALUE_RE =
+  /(?:[$€£¥₫₽₱₩₿]|(?:\d[\d.,\s]*\s*(?:tiền|bạc|vàng|xu|đồng|belis?|beri|belly|berries|credits?|cr|linh\s*thạch|tiên\s*ngọc|ma\s*thạch|ngân\s*lượng|lượng|tệ|yên|won|usd|vnđ|vnd|gold|silver|coins?|gems?|mora|caps|điểm|tích\s*phân|灵石|金币|银币|信用点|贝利)))/iu;
+
+const CARD_STRICT_COMPACT_CURRENCY_VALUE_RE =
+  /^[+-]?\s*(?:[$€£¥₫₽₱₩₿]|USD|VNĐ|VND|EUR|GBP|JPY|CNY|RMB|KRW)?\s*-?\d[\d.,\s]*(?:[%kKmMbBtT]|(?:\s*(?:triệu|tỷ|nghìn|ngàn|vạn|ức|tiền|bạc|vàng|xu|đồng|belis?|beri|belly|berries|credits?|cr|linh\s*thạch|tiên\s*ngọc|ma\s*thạch|ngân\s*lượng|lượng|tệ|yên|won|usd|vnđ|vnd|eur|gbp|jpy|cny|rmb|krw|gold|silver|coins?|gems?|mora|caps|điểm|tích\s*phân|灵石|金币|银币|信用点|贝利)))?$/iu;
+
+const CARD_PRIMARY_CASH_BALANCE_KEY_RE =
+  /(?:^|[\s_\-./])(?:tiền\s*mặt|số\s*dư|tài\s*sản(?:\s*ròng|\s*chính)?|tổng\s*tài\s*sản|tài\s*khoản\s*chính|tiền(?:\s*hiện\s*có)?|cash(?:\s*balance)?|balance|wallet|net\s*worth|equity|money|available\s*funds?|现金|余额|金钱|资金)(?:$|[\s_\-./\d])/iu;
+
+const CARD_PRIMARY_CURRENCY_KEY_RE =
+  /(?:vàng|bạc|linh\s*thạch|belis?|beri|credits?|gold|vốn|ngân\s*lượng|tài\s*chính|funds?|budget|wealth|usd|vnd|vnđ|cny|rmb|jpy|eur|灵石|金币|贝利)/iu;
+
+function isConcisePinnedCurrencyValue(
+  displayValue: string,
+  rawValue: unknown,
+  matchedByKey: boolean,
+): boolean {
+  if (typeof rawValue === 'boolean') return false;
+  const trimmed = displayValue.trim();
+  if (!trimmed || trimmed.length >= 40) return false;
+  if (/[\r\n{}[\]<>|]/.test(trimmed) || trimmed.includes('::')) return false;
+  if (/(?:snapshot|terminal|undefined|null|nan|function|=>)/i.test(trimmed)) {
+    return false;
+  }
+  if (typeof rawValue === 'number') {
+    return Number.isFinite(rawValue);
+  }
+  if (!/\d/.test(trimmed)) return false;
+  const wordCount = trimmed.split(/\s+/).filter(Boolean).length;
+  if (wordCount > 5) return false;
+  if (!matchedByKey) {
+    return CARD_STRICT_COMPACT_CURRENCY_VALUE_RE.test(trimmed);
+  }
+  return true;
+}
+
+function scorePinnedCurrencyPriority(
+  cleanKey: string,
+  matchedByKey: boolean,
+): number {
+  if (CARD_PRIMARY_CASH_BALANCE_KEY_RE.test(cleanKey)) return 5;
+  if (CARD_PRIMARY_CURRENCY_KEY_RE.test(cleanKey)) return 4;
+  if (matchedByKey) return 2;
+  return 1;
+}
+
+const CARD_TIME_KEY_RE =
+  /(?:^|[\s_\-.])(?:thời\s*gian|thời\s*điểm|ngày|giờ|niên\s*đại|date|time|datetime|day|clock|calendar|mốc\s*thời\s*gian|时间|日期)(?:$|[\s_\-.])/iu;
+
+const CARD_LOCATION_KEY_RE =
+  /(?:^|[\s_\-.])(?:địa\s*điểm|vị\s*trí|nơi\s*ở|khu\s*vực|chỗ\s*ở|location|place|area|zone|region|scene|address|地点|位置|所在)(?:$|[\s_\-.])/iu;
+
+const CARD_RANK_STATUS_KEY_RE =
+  /(?:^|[\s_\-.])(?:cảnh\s*giới|tu\s*vi|cấp\s*bậc|cấp\s*độ|hạng|chức\s*danh|nghề\s*nghiệp|thân\s*phận|vai\s*trò|trạng\s*thái|tình\s*trạng|realm|rank|tier|level|lv|class|role|title|status|occupation|境界|等级|身份|状态)(?:$|[\s_\-.])/iu;
+
+function formatCardStatLeafLabel(key: string): string {
+  const trimmed = key.trim();
+  if (!trimmed) return 'Biến số';
+  if (/[\u00C0-\u024F\u1E00-\u1EFF\u4E00-\u9FFF]/.test(trimmed)) {
+    return trimmed.replace(/_/g, ' ');
+  }
+  return trimmed
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function formatCardAmountUnitRecord(rec: Record<string, unknown>): string | null {
+  const keys = Object.keys(rec).filter((k) => !isCardInternalMetaKey(k));
+  if (keys.length === 0 || keys.length > 4) return null;
+  if ('current' in rec && 'max' in rec) {
+    const cur = Number(rec.current);
+    const max = Number(rec.max);
+    if (Number.isFinite(cur) && Number.isFinite(max) && max > 0) {
+      const unit = typeof rec.unit === 'string' && rec.unit.trim() ? ` ${rec.unit.trim()}` : '';
+      return `${cur.toLocaleString('vi-VN')}/${max.toLocaleString('vi-VN')}${unit}`;
+    }
+  }
+  const amountVal = rec.amount ?? rec.value ?? rec.val ?? rec.num ?? rec.count;
+  const unitVal = rec.unit ?? rec.currency ?? rec.label;
+  if (
+    (typeof amountVal === 'number' || typeof amountVal === 'string') &&
+    typeof unitVal === 'string' &&
+    unitVal.trim()
+  ) {
+    const numStr =
+      typeof amountVal === 'number'
+        ? amountVal.toLocaleString('vi-VN')
+        : String(amountVal).trim();
+    return `${numStr} ${unitVal.trim()}`.trim();
+  }
+  return null;
+}
+
+function formatCardLeafScalar(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'number') {
+    return Number.isInteger(val) ? val.toLocaleString('vi-VN') : String(val);
+  }
+  if (typeof val === 'string') return val.trim();
+  if (typeof val === 'boolean') return val ? 'Có' : 'Không';
+  if (val && typeof val === 'object' && !Array.isArray(val)) {
+    return formatCardAmountUnitRecord(val as Record<string, unknown>) || '';
+  }
+  return '';
+}
+
+export function extractCardDynamicSummary(
+  snapshot: MvuSnapshot | null | undefined,
+  cardVars?: Record<string, unknown> | null,
+): CardDynamicSummary {
+  const mergedStatData =
+    mergeDynamicStatData(
+      cardVars && Object.keys(cardVars).length > 0 ? cardVars : null,
+      snapshot?.statData && Object.keys(snapshot.statData).length > 0
+        ? snapshot.statData
+        : null,
+    ) || {};
+
+  const pinnedResources: CardPinnedResourceItem[] = [];
+  const seenResourcePaths = new Set<string>();
+  let firstTime = '';
+  let firstLocation = '';
+  let firstRank = '';
+  let totalLeafVars = 0;
+  const topGroupNames: string[] = [];
+
+  const pushPinnedResource = (item: CardPinnedResourceItem) => {
+    const pathKey = item.path.join('::').toLowerCase();
+    if (seenResourcePaths.has(pathKey)) return;
+    seenResourcePaths.add(pathKey);
+    pinnedResources.push(item);
+  };
+
+  const walkStatTree = (
+    node: unknown,
+    path: string[],
+    depth: number,
+  ): void => {
+    if (depth > 6 || node === null || node === undefined) return;
+    if (Array.isArray(node)) {
+      totalLeafVars += Math.max(1, node.length);
+      return;
+    }
+    if (typeof node === 'object') {
+      const rec = node as Record<string, unknown>;
+      const specialFormatted = depth > 0 ? formatCardAmountUnitRecord(rec) : null;
+      if (specialFormatted) {
+        totalLeafVars += 1;
+        const leafKey = path[path.length - 1] || '';
+        const cleanKey = leafKey.trim();
+        const matchedByKey = Boolean(cleanKey && CARD_CURRENCY_KEY_RE.test(cleanKey));
+        if (
+          cleanKey &&
+          !CARD_CURRENCY_NEGATIVE_KEY_RE.test(cleanKey) &&
+          (matchedByKey || CARD_CURRENCY_VALUE_RE.test(specialFormatted)) &&
+          isConcisePinnedCurrencyValue(specialFormatted, specialFormatted, matchedByKey)
+        ) {
+          pushPinnedResource({
+            key: leafKey,
+            label: formatCardStatLeafLabel(leafKey),
+            path,
+            groupLabel: path.length > 1 ? formatCardStatLeafLabel(path[0]) : undefined,
+            displayValue: specialFormatted,
+            rawValue: node,
+            priority: scorePinnedCurrencyPriority(cleanKey, matchedByKey),
+          });
+        }
+        return;
+      }
+
+      for (const [rawKey, childVal] of Object.entries(rec)) {
+        if (isCardInternalMetaKey(rawKey)) continue;
+        if (depth === 0 && childVal && typeof childVal === 'object' && !Array.isArray(childVal)) {
+          if (!formatCardAmountUnitRecord(childVal as Record<string, unknown>)) {
+            topGroupNames.push(rawKey);
+          }
+        }
+        walkStatTree(childVal, [...path, rawKey], depth + 1);
+      }
+      return;
+    }
+
+    // Scalar leaf
+    totalLeafVars += 1;
+    const leafKey = path[path.length - 1] || '';
+    const displayValue = formatCardLeafScalar(node);
+    if (!leafKey || !displayValue) return;
+    const cleanKey = leafKey.trim();
+    const isNegativeCurrency = CARD_CURRENCY_NEGATIVE_KEY_RE.test(cleanKey);
+    const matchedByKey = CARD_CURRENCY_KEY_RE.test(cleanKey);
+
+    if (
+      !isNegativeCurrency &&
+      (matchedByKey ||
+        (typeof node === 'string' && CARD_CURRENCY_VALUE_RE.test(displayValue))) &&
+      isConcisePinnedCurrencyValue(displayValue, node, matchedByKey)
+    ) {
+      pushPinnedResource({
+        key: leafKey,
+        label: formatCardStatLeafLabel(leafKey),
+        path,
+        groupLabel: path.length > 1 ? formatCardStatLeafLabel(path[0]) : undefined,
+        displayValue,
+        rawValue: node,
+        priority: scorePinnedCurrencyPriority(cleanKey, matchedByKey),
+      });
+    }
+
+    if (!firstTime && CARD_TIME_KEY_RE.test(cleanKey) && displayValue.length <= 42) {
+      firstTime = displayValue;
+    }
+    if (
+      !firstLocation &&
+      CARD_LOCATION_KEY_RE.test(cleanKey) &&
+      displayValue.length <= 48
+    ) {
+      firstLocation = displayValue;
+    }
+    if (
+      !firstRank &&
+      CARD_RANK_STATUS_KEY_RE.test(cleanKey) &&
+      displayValue.length <= 48
+    ) {
+      firstRank = displayValue;
+    }
+  };
+
+  walkStatTree(mergedStatData, [], 0);
+
+  // Fallback to snapshot.vitals.currency if no statData currency found or complementary
+  const vitalsCurrency = snapshot?.vitals?.currency?.trim();
+  if (
+    vitalsCurrency &&
+    pinnedResources.length === 0 &&
+    isConcisePinnedCurrencyValue(vitalsCurrency, vitalsCurrency, true)
+  ) {
+    pushPinnedResource({
+      key: 'currency',
+      label: 'Tài sản',
+      path: ['vitals', 'currency'],
+      displayValue: vitalsCurrency,
+      rawValue: vitalsCurrency,
+      priority: 3,
+    });
+  }
+
+  pinnedResources.sort(
+    (a, b) =>
+      b.priority - a.priority || a.displayValue.length - b.displayValue.length,
+  );
+
+  const primaryBadge =
+    snapshot?.destiny?.realm?.trim() ||
+    firstRank ||
+    snapshot?.destiny?.title?.trim() ||
+    (firstTime && firstLocation ? `${firstTime} · ${firstLocation}` : firstTime || firstLocation) ||
+    (totalLeafVars > 0 ? `Dynamic Card · ${totalLeafVars} biến` : 'Hồ Sơ Dynamic Card');
+
+  const secondaryChips: string[] = [];
+  const resolvedLoc = snapshot?.destiny?.location?.trim() || firstLocation;
+  const resolvedTime = snapshot?.destiny?.fortune?.trim() || firstTime;
+  if (resolvedTime && resolvedTime !== primaryBadge) {
+    secondaryChips.push(resolvedTime);
+  }
+  if (resolvedLoc && resolvedLoc !== primaryBadge) {
+    secondaryChips.push(resolvedLoc);
+  }
+  if (snapshot?.vitals?.hp) {
+    secondaryChips.push(`HP ${getMvuVitalPercent(snapshot.vitals.hp)}%`);
+  }
+  if (secondaryChips.length === 0 && totalLeafVars > 0) {
+    secondaryChips.push(`${totalLeafVars} biến số`);
+  }
+  if (
+    secondaryChips.length === 0 &&
+    snapshot &&
+    (snapshot.techniques.length > 0 ||
+      snapshot.inventory.length > 0 ||
+      snapshot.relations.length > 0)
+  ) {
+    secondaryChips.push(
+      `${snapshot.techniques.length} kỹ năng · ${snapshot.inventory.length} vật phẩm · ${snapshot.relations.filter((r) => !r.isDeceased).length} nhân vật`,
+    );
+  }
+
+  return {
+    primaryBadge,
+    secondaryChips,
+    pinnedResources,
+    topGroupNames,
+    totalLeafVars,
+  };
 }
 
 export type MvuRumorStatusTone = 'hot' | 'verified' | 'unverified';
@@ -2561,6 +2947,18 @@ export function getMvuFlavorMeta(flavor: MvuGenreFlavor): MvuFlavorMeta {
       relUnit: 'nhân mạch',
     };
   }
+  if (flavor === 'tycoon_cashback') {
+    return {
+      panelTitle: 'HỆ THỐNG THẦN HÀO CẨU HUYẾT · TÀI CHÍNH & NHIỆM VỤ',
+      badgeLabel: 'Thần Hào',
+      buttonTitle:
+        'Mở Giao Diện Hệ Thống Thần Hào Cẩu Huyết (Quỹ Hệ Thống, Tiền Mặt Cá Nhân, Tổng Tài Sản, Bảng Nhiệm Vụ Tiêu Tiền & Kênh Hệ Thống)',
+      buttonAriaLabel: 'Mở MVU Hệ Thống Thần Hào Cẩu Huyết',
+      techUnit: 'nhiệm vụ',
+      itemUnit: 'tài sản',
+      relUnit: 'nhân mạch',
+    };
+  }
   if (flavor === 'sandbox_god') {
     return {
       panelTitle: 'TRÙNG SÀO PHÓ NÃO · SÁNG THẾ SA BÀN',
@@ -2798,10 +3196,12 @@ function detectMvuFlavorFromTurns(
       !snap.eidolonVrmmo &&
       !snap.kairoStudio &&
       !snap.pokemon &&
-      !snap.football
+      !snap.football &&
+      !snap.tycoonCashback
     ) {
       return 'sillytavern_card';
     }
+    if (snap.tycoonCashback) return 'tycoon_cashback';
     if (snap.showbiz) return 'showbiz';
     if (snap.realWorldSim) return 'real_world_sim';
     if (snap.huangTianHouThu) return 'huang_tian_hou_thu';
@@ -2942,6 +3342,10 @@ export function getMvuEligibility(state?: ArkState | null): MvuEligibility {
 
   if (genre === 'sandbox_god' || (!genre && SANDBOX_GOD_HINT_RE.test(genreLabel))) {
     return { eligible: true, flavor: 'sandbox_god' };
+  }
+
+  if (genre === 'tycoon_cashback') {
+    return { eligible: true, flavor: 'tycoon_cashback' };
   }
 
   if (genre === 'tycoon' || (!genre && TYCOON_HINT_RE.test(genreLabel))) {
@@ -6251,6 +6655,26 @@ export function sanitizeMvuSnapshot(raw: unknown): MvuSnapshot | null {
     tycoon = sanitizeMvuTycoonMeta(rawTycoon);
   }
 
+  // Optional Thần Hào Cẩu Huyết (tycoon_cashback) metadata
+  let tycoonCashback: MvuTycoonCashbackMeta | undefined;
+  const rawTycoonCashback =
+    root.tycoonCashback && typeof root.tycoonCashback === 'object'
+      ? (root.tycoonCashback as Record<string, unknown>)
+      : root.tycoon_cashback && typeof root.tycoon_cashback === 'object'
+        ? (root.tycoon_cashback as Record<string, unknown>)
+        : root.cashbackSystem && typeof root.cashbackSystem === 'object'
+          ? (root.cashbackSystem as Record<string, unknown>)
+          : !tycoon &&
+              !root.showbiz &&
+              (root.systemFund !== undefined ||
+                root.personalCash !== undefined ||
+                root.quyHeThong !== undefined)
+            ? root
+            : null;
+  if (rawTycoonCashback) {
+    tycoonCashback = sanitizeMvuTycoonCashbackMeta(rawTycoonCashback);
+  }
+
   // Optional Sandbox God (Chăn Nuôi Toàn Nhân Loại · Sa Bàn Sáng Thế) metadata
   let sandboxGod: MvuSandboxGodMeta | undefined;
   const rawSandboxGod =
@@ -6381,6 +6805,7 @@ export function sanitizeMvuSnapshot(raw: unknown): MvuSnapshot | null {
       football ||
       webnovel ||
       tycoon ||
+      tycoonCashback ||
       sandboxGod ||
       beastTamer ||
       realWorldSim ||
@@ -6419,6 +6844,7 @@ export function sanitizeMvuSnapshot(raw: unknown): MvuSnapshot | null {
     football ||
     webnovel ||
     tycoon ||
+    tycoonCashback ||
     sandboxGod ||
     beastTamer ||
     realWorldSim ||
@@ -6459,6 +6885,7 @@ export function sanitizeMvuSnapshot(raw: unknown): MvuSnapshot | null {
     !football &&
     !webnovel &&
     !tycoon &&
+    !tycoonCashback &&
     !sandboxGod &&
     !beastTamer &&
     !realWorldSim &&
@@ -6511,6 +6938,7 @@ export function sanitizeMvuSnapshot(raw: unknown): MvuSnapshot | null {
         formatBeastTamerSpiritStones(beastTamer.cashBalance)
       : undefined) ||
     (sandboxGod ? formatSandboxGodRmb(sandboxGod.cashBalance) : undefined) ||
+    (tycoonCashback ? formatCashbackCurrencyLabel(tycoonCashback) : undefined) ||
     (tycoon ? formatTycoonCurrencyLabel(tycoon) : undefined) ||
     hongKong?.cashLabel ||
     esports?.cashLabel ||
@@ -6545,6 +6973,7 @@ export function sanitizeMvuSnapshot(raw: unknown): MvuSnapshot | null {
     ...(football ? { football } : {}),
     ...(webnovel ? { webnovel } : {}),
     ...(tycoon ? { tycoon } : {}),
+    ...(tycoonCashback ? { tycoonCashback } : {}),
     ...(sandboxGod ? { sandboxGod } : {}),
     ...(beastTamer ? { beastTamer } : {}),
     ...(realWorldSim ? { realWorldSim } : {}),
@@ -6620,6 +7049,13 @@ export function sanitizeMvuSnapshot(raw: unknown): MvuSnapshot | null {
   if (sandboxGod) {
     return syncSandboxGodSnapshotFromMeta(
       sandboxGod,
+      baseSnapshot,
+      baseSnapshot.destiny?.name,
+    );
+  }
+  if (tycoonCashback) {
+    return syncTycoonCashbackSnapshotFromMeta(
+      tycoonCashback,
       baseSnapshot,
       baseSnapshot.destiny?.name,
     );
@@ -6739,12 +7175,14 @@ export function extractMvuStateFromText(
     flavor?: MvuGenreFlavor;
     userText?: string;
     allowTraitOverride?: boolean;
+    cardVars?: Record<string, unknown> | null;
     apocalypseProfile?: ApocalypseCharacterProfile | null;
     differentLifeProfile?: DifferentLifeProfile | null;
     khacBietVanTuongProfile?: KhacBietVanTuongProfile | null;
     cyberpunkProfile?: CyberpunkProfile | null;
     webnovelProfile?: WebnovelProfile | null;
     tycoonProfile?: TycoonProfile | null;
+    tycoonCashbackProfile?: TycoonCashbackProfile | null;
     sandboxGodProfile?: SandboxGodProfile | null;
     beastTamerProfile?: BeastTamerProfile | null;
     realWorldSimProfile?: RealWorldSimProfile | null;
@@ -6761,38 +7199,73 @@ export function extractMvuStateFromText(
     // 0. SillyTavern Character Card isolated dynamic patch/stat_data extractor:
     // Never misroute SillyTavern Card <UpdateVariable>/<stat_data> into built-in presets (Cyberpunk/Apocalypse/DongKinh/Showbiz).
     if (options?.flavor === 'sillytavern_card') {
-      let cardStatData: Record<string, unknown> | undefined = options?.previousMvu?.statData
-        ? (clonePlainJsonValue(options.previousMvu.statData) as Record<string, unknown>)
-        : undefined;
+      let cardStatData: Record<string, unknown> | undefined = mergeDynamicStatData(
+        options?.cardVars && Object.keys(options.cardVars).length > 0
+          ? (clonePlainJsonValue(options.cardVars) as Record<string, unknown>)
+          : undefined,
+        options?.previousMvu?.statData
+          ? (clonePlainJsonValue(options.previousMvu.statData) as Record<string, unknown>)
+          : undefined,
+      );
       let cardPatched = false;
 
-      if (/<(?:UpdateVariable|JSONPatch)\b/i.test(source)) {
+      // Support <stat_data>, <initvar>, <status_data> tags (including code-fenced or mildly truncated JSON)
+      const dataTagRe = /<(stat_data|initvar|status_data)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi;
+      let dataMatch: RegExpExecArray | null;
+      while ((dataMatch = dataTagRe.exec(source)) !== null) {
+        const rawStatBody = dataMatch[2]?.trim();
+        if (!rawStatBody) continue;
+        const cleanedBody = rawStatBody
+          .replace(/^```(?:json|jsonc)?\s*/i, '')
+          .replace(/\s*```\s*$/i, '')
+          .trim();
+        if (!cleanedBody) continue;
         try {
-          const ops = extractGenericJsonPatchOpsFromText(source, options?.requireClosed);
-          if (ops.length > 0) {
-            cardStatData = applyGenericJsonPatchOpsToStatData(cardStatData, ops);
+          let parsedStat: unknown;
+          try {
+            parsedStat = JSON.parse(cleanedBody);
+          } catch {
+            const repaired = repairTruncatedJson(cleanedBody);
+            parsedStat = repaired ? JSON.parse(repaired) : null;
+          }
+          if (parsedStat && typeof parsedStat === 'object' && !Array.isArray(parsedStat)) {
+            cardStatData = mergeDynamicStatData(
+              cardStatData,
+              parsedStat as Record<string, unknown>,
+            );
             cardPatched = true;
           }
         } catch {
-          // Skip malformed Card JSONPatch
+          // Skip malformed <stat_data>/<initvar>
         }
       }
 
-      if (/<stat_data\b/i.test(source)) {
-        const statMatch = /<stat_data\b[^>]*>([\s\S]*?)<\/stat_data\s*>/i.exec(source);
-        const rawStatBody = statMatch?.[1]?.trim();
-        if (rawStatBody) {
-          try {
-            const parsedStat = JSON.parse(
-              rawStatBody.replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/i, '').trim(),
+      // Support full <UpdateVariable>, <JSONPatch>, lodash _.set/_.add, and {{setvar::...}}
+      if (
+        /<(?:UpdateVariable|JSONPatch)\b|\{\{\s*(?:set|add)(?:global)?var::/i.test(
+          source,
+        )
+      ) {
+        try {
+          const parsedVarRes = parseAndApplyCardVariableUpdates(
+            source,
+            cardStatData || {},
+          );
+          if (parsedVarRes.changed) {
+            cardStatData = parsedVarRes.nextVars;
+            cardPatched = true;
+          } else {
+            const ops = extractGenericJsonPatchOpsFromText(
+              source,
+              options?.requireClosed,
             );
-            if (parsedStat && typeof parsedStat === 'object' && !Array.isArray(parsedStat)) {
-              cardStatData = mergeDynamicStatData(cardStatData, parsedStat as Record<string, unknown>);
+            if (ops.length > 0) {
+              cardStatData = applyGenericJsonPatchOpsToStatData(cardStatData, ops);
               cardPatched = true;
             }
-          } catch {
-            // Skip malformed <stat_data>
           }
+        } catch {
+          // Skip malformed Card JSONPatch / UpdateVariable
         }
       }
 
@@ -6804,18 +7277,26 @@ export function extractMvuStateFromText(
       if (cardMvuMatch?.[1]?.trim()) {
         parsedCardMvu = tryParseMvuJsonBlock(cardMvuMatch[1].trim());
       } else if (!options?.requireClosed && /<mvu_state\b/i.test(source)) {
-        const openTail = /<mvu_state\b[^>]*>([\s\S]*)$/i.exec(source.replace(DRAFT_STRIP_RE, '\n'));
+        const openTail = /<mvu_state\b[^>]*>([\s\S]*)$/i.exec(
+          source.replace(DRAFT_STRIP_RE, '\n'),
+        );
         if (openTail?.[1]?.trim()) {
           parsedCardMvu = tryParseMvuJsonBlock(
             openTail[1]
-              .replace(/<(?:lk_choices|story_image_prompts|image_prompts|visual_memory|UpdateVariable|JSONPatch|finish|\/mvu_state)\b[\s\S]*$/i, '')
+              .replace(
+                /<(?:lk_choices|story_image_prompts|image_prompts|visual_memory|UpdateVariable|JSONPatch|finish|\/mvu_state)\b[\s\S]*$/i,
+                '',
+              )
               .trim(),
           );
         }
       }
 
       if (parsedCardMvu || cardPatched) {
-        const mergedCardStatData = mergeDynamicStatData(cardStatData, parsedCardMvu?.statData);
+        const mergedCardStatData = mergeDynamicStatData(
+          cardStatData,
+          parsedCardMvu?.statData,
+        );
         const baseSnap: MvuSnapshot = parsedCardMvu
           ? {
               ...parsedCardMvu,
@@ -6831,13 +7312,21 @@ export function extractMvuStateFromText(
                 fortune: '',
                 location: '',
               },
-              ...(options?.previousMvu?.vitals ? { vitals: options.previousMvu.vitals } : {}),
+              ...(options?.previousMvu?.vitals
+                ? { vitals: options.previousMvu.vitals }
+                : {}),
               techniques: options?.previousMvu?.techniques || [],
               inventory: options?.previousMvu?.inventory || [],
               relations: options?.previousMvu?.relations || [],
-              ...(options?.previousMvu?.objectives ? { objectives: options.previousMvu.objectives } : {}),
-              ...(options?.previousMvu?.rumors ? { rumors: options.previousMvu.rumors } : {}),
-              ...(options?.previousMvu?.portraitImage ? { portraitImage: options.previousMvu.portraitImage } : {}),
+              ...(options?.previousMvu?.objectives
+                ? { objectives: options.previousMvu.objectives }
+                : {}),
+              ...(options?.previousMvu?.rumors
+                ? { rumors: options.previousMvu.rumors }
+                : {}),
+              ...(options?.previousMvu?.portraitImage
+                ? { portraitImage: options.previousMvu.portraitImage }
+                : {}),
               ...(mergedCardStatData ? { statData: mergedCardStatData } : {}),
             };
         delete baseSnap.showbiz;
@@ -7537,6 +8026,26 @@ export function extractMvuStateFromText(
             parsedFromJson,
             options?.mcName,
           ),
+        );
+      }
+      if (options?.flavor === 'tycoon_cashback') {
+        const fallbackCashback =
+          options?.previousMvu?.tycoonCashback ||
+          createDefaultTycoonCashbackMeta(
+            options?.tycoonCashbackProfile,
+            options?.mcName,
+          );
+        const sanitizedCashback = parsedFromJson.tycoonCashback
+          ? sanitizeMvuTycoonCashbackMeta(
+              parsedFromJson.tycoonCashback as unknown as Record<string, unknown>,
+              fallbackCashback,
+              options?.tycoonCashbackProfile,
+            )
+          : fallbackCashback;
+        return syncTycoonCashbackSnapshotFromMeta(
+          sanitizedCashback,
+          parsedFromJson,
+          options?.mcName,
         );
       }
       return parsedFromJson;
@@ -9253,6 +9762,7 @@ const MODERN_SCRUB_GENRES = new Set([
   'football',
   'webnovel',
   'tycoon',
+  'tycoon_cashback',
   'sandbox_god',
   'beast_tamer',
   'real_world_sim',
@@ -9625,6 +10135,7 @@ export function sanitizeTurnsMvuSnapshots(
       !working.football &&
       !working.webnovel &&
       !working.tycoon &&
+      !working.tycoonCashback &&
       !working.sandboxGod &&
       !working.beastTamer &&
       !working.realWorldSim &&
@@ -9646,6 +10157,7 @@ export function sanitizeTurnsMvuSnapshots(
       !working.football &&
       !working.webnovel &&
       !working.tycoon &&
+      !working.tycoonCashback &&
       !working.sandboxGod &&
       !working.beastTamer &&
       !working.realWorldSim &&
@@ -9665,6 +10177,17 @@ export function sanitizeTurnsMvuSnapshots(
         working = cleanedPvc.snapshot;
         turnChanged = true;
       }
+    }
+
+    if (
+      (normalizedGenre === 'tycoon_cashback' || working.tycoonCashback) &&
+      (working.showbiz || working.tycoon)
+    ) {
+      const strippedCashback = { ...working };
+      delete strippedCashback.showbiz;
+      delete strippedCashback.tycoon;
+      working = strippedCashback;
+      turnChanged = true;
     }
 
     if (isCardSave && working.showbiz) {
@@ -10025,6 +10548,15 @@ export function mergeMvuSnapshotPreservingHistory(options: {
         pokemonStarter,
       );
       return syncedMeta ? { ...incoming, pokemon: syncedMeta } : incoming;
+    }
+    if (flavor === 'tycoon_cashback') {
+      return incoming.tycoonCashback
+        ? syncTycoonCashbackSnapshotFromMeta(
+            incoming.tycoonCashback,
+            incoming,
+            mcName || incoming.destiny?.name,
+          )
+        : incoming;
     }
     if (flavor === 'tycoon') {
       return incoming.tycoon
@@ -10790,6 +11322,10 @@ export function mergeMvuSnapshotPreservingHistory(options: {
     incoming.webnovel,
   );
   const mergedTycoon = mergeMvuTycoonMeta(basePrev.tycoon, incoming.tycoon);
+  const mergedTycoonCashback = mergeMvuTycoonCashbackMeta(
+    basePrev.tycoonCashback,
+    incoming.tycoonCashback,
+  );
   const mergedSandboxGod = mergeMvuSandboxGodMeta(
     basePrev.sandboxGod,
     incoming.sandboxGod,
@@ -10915,6 +11451,7 @@ export function mergeMvuSnapshotPreservingHistory(options: {
             ...(mergedFootball ? { football: mergedFootball } : {}),
             ...(mergedWebnovel ? { webnovel: mergedWebnovel } : {}),
             ...(mergedTycoon ? { tycoon: mergedTycoon } : {}),
+            ...(mergedTycoonCashback ? { tycoonCashback: mergedTycoonCashback } : {}),
             ...(mergedSandboxGod ? { sandboxGod: mergedSandboxGod } : {}),
             ...(mergedBeastTamer ? { beastTamer: mergedBeastTamer } : {}),
             ...(mergedRealWorldSim ? { realWorldSim: mergedRealWorldSim } : {}),
@@ -11041,6 +11578,13 @@ export function mergeMvuSnapshotPreservingHistory(options: {
       mcName || combinedSnapshot.destiny.name,
     );
   }
+  if (flavor === 'tycoon_cashback' && mergedTycoonCashback) {
+    return syncTycoonCashbackSnapshotFromMeta(
+      mergedTycoonCashback,
+      combinedSnapshot,
+      mcName || combinedSnapshot.destiny.name,
+    );
+  }
   if (flavor === 'tycoon' && mergedTycoon) {
     return syncTycoonSnapshotFromMeta(
       mergedTycoon,
@@ -11108,6 +11652,7 @@ export function mergeMvuSnapshotPreservingHistory(options: {
     flavor === 'huang_tian_hou_thu' ||
     flavor === 'beast_tamer' ||
     flavor === 'sandbox_god' ||
+    flavor === 'tycoon_cashback' ||
     flavor === 'tycoon' ||
     flavor === 'webnovel' ||
     flavor === 'pokemon' ||
@@ -11363,6 +11908,7 @@ export interface BuildMvuSystemPromptDirectiveOptions {
   cyberpunkProfile?: CyberpunkProfile;
   webnovelProfile?: WebnovelProfile;
   tycoonProfile?: TycoonProfile;
+  tycoonCashbackProfile?: TycoonCashbackProfile;
   sandboxGodProfile?: SandboxGodProfile;
   beastTamerProfile?: BeastTamerProfile;
   realWorldSimProfile?: RealWorldSimProfile;
@@ -11488,6 +12034,7 @@ function buildMvuSystemPromptDirectiveCore(
     cyberpunkProfile,
     webnovelProfile,
     tycoonProfile,
+    tycoonCashbackProfile,
     sandboxGodProfile,
     beastTamerProfile,
     realWorldSimProfile,
@@ -11551,6 +12098,9 @@ function buildMvuSystemPromptDirectiveCore(
         ...(previousMvu.football ? { football: previousMvu.football } : {}),
         ...(previousMvu.webnovel ? { webnovel: previousMvu.webnovel } : {}),
         ...(previousMvu.tycoon ? { tycoon: previousMvu.tycoon } : {}),
+        ...(previousMvu.tycoonCashback
+          ? { tycoonCashback: previousMvu.tycoonCashback }
+          : {}),
         ...(previousMvu.sandboxGod ? { sandboxGod: previousMvu.sandboxGod } : {}),
         ...(previousMvu.beastTamer ? { beastTamer: previousMvu.beastTamer } : {}),
         ...(previousMvu.realWorldSim ? { realWorldSim: previousMvu.realWorldSim } : {}),
@@ -11607,6 +12157,8 @@ function buildMvuSystemPromptDirectiveCore(
             ? 'TRẠNG THÁI MINH KÍNH & NGỰ THÚ ĐẠI LỤC CỦA LƯỢT TRƯỚC (giữ nguyên Vai trò Ngự Thú Sư/Dị Thú Bản Thể, Khu vực, Cảnh giới, Hệ Nguyên tố, Thiên phú/Huyết mạch, 8 chỉ số STR/AGI/INT/CON/SPI/DEF/BLD/LUCK, HP/MP/Sanity, Năng lượng Minh Kính %, Tinh Thạch, Tài sản/Lõi Quái & Đội hình Sủng thú/Khế ước còn hiệu lực; chỉ cập nhật những mục thực tế thay đổi trong lượt mới):'
             : flavor === 'sandbox_god'
             ? 'TRẠNG THÁI TRÙNG SÀO PHÓ NÃO & SÁNG THẾ SA BÀN CỦA LƯỢT TRƯỚC (giữ nguyên Thời gian thực, Tiền mặt thực tế ¥, Tài sản vườn đồi Đồng Thành, Năng lượng Trùng Sào, Tạp chất hương hỏa %, Cảnh giới Ký chủ, 5 Slot Gene, thông số Đại Sa Bàn, Kỷ Nguyên Chi Tử, Tiểu Sa Bàn Game Bào Tử, Hóa Thân & Thu hoạch Gen/Công pháp còn hiệu lực; chỉ cập nhật những mục thực tế thay đổi trong lượt mới):'
+            : flavor === 'tycoon_cashback'
+            ? 'TRẠNG THÁI HỆ THỐNG THẦN HÀO CẨU HUYẾT CỦA LƯỢT TRƯỚC (giữ nguyên systemType đã chọn lúc tạo nhân vật, Quỹ Hệ Thống, Tiền Mặt Cá Nhân, Tổng Tài Sản, Cấp Độ Hệ Thống, Điểm Tích Lũy Hệ Thống, danh sách activeQuests đang chạy/hoàn thành, kênh systemMessages & nhân mạch; chỉ cập nhật những biến đổi thực tế trong lượt mới):'
             : flavor === 'tycoon'
             ? 'TRẠNG THÁI HỒ SƠ ĐẾ CHẾ TÀI CHÍNH & CÔNG NGHỆ CỦA LƯỢT TRƯỚC (giữ nguyên Chế độ Thực Chiến/Hệ Thống Dắt Mối, Xuất thân, Doanh nghiệp/Quỹ, Định giá, Tỷ lệ sở hữu %, Tiền mặt khả dụng $, Net Worth $, Danh mục & Thương vụ M&A, Tài sản thượng lưu, Kèo Hệ Thống & Nhân mạch còn hiệu lực; chỉ cập nhật những mục thực tế thay đổi trong lượt mới):'
             : flavor === 'football'
@@ -11844,6 +12396,119 @@ function buildMvuSystemPromptDirectiveCore(
       'Định dạng JSON BẮT BUỘC bên trong <mvu_state>...</mvu_state>:',
       '<mvu_state>',
       JSON.stringify(tycoonSchema, null, 0),
+      '</mvu_state>',
+    ].join('\n');
+  }
+
+  if (flavor === 'tycoon_cashback') {
+    const normalizedCbProfile = normalizeTycoonCashbackProfile(
+      tycoonCashbackProfile,
+    );
+    const activeMeta =
+      previousMvu?.tycoonCashback ||
+      createDefaultTycoonCashbackMeta(normalizedCbProfile, mcLabel);
+    const resolvedType = resolveTycoonCashbackSystemType({
+      rawSystemType: activeMeta.systemType || normalizedCbProfile.systemMode,
+      profile: normalizedCbProfile,
+    });
+    const branch = getTycoonCashbackBranchRules(resolvedType);
+    const dramaMeta = getTycoonCashbackDramaMeta(
+      activeMeta.dramaMode || normalizedCbProfile.dramaMode,
+    );
+
+    const cashbackSchema = {
+      destiny: {
+        name: mcLabel,
+        title: `Hệ Thống Lv.${activeMeta.systemLevel} · ${branch.shortBadge}`,
+        realm: `${branch.shortBadge} · ${activeMeta.systemPoints}/${activeMeta.systemPointsNext || activeMeta.systemLevel * 1000} Điểm`,
+        aptitude: branch.label,
+        faction: `Quỹ HT ${formatCashbackCompactRmb(activeMeta.systemFund)}`,
+        location: activeMeta.city,
+      },
+      vitals: {
+        hp: { current: 100, max: 100 },
+        condition: `${activeMeta.activeQuests.filter((q) => q.status === 'active' || q.status === 'completed').length} nhiệm vụ đang mở`,
+        currency: formatCashbackCurrencyLabel(activeMeta),
+        reputation: `Tổng tài sản ${formatCashbackCompactRmb(activeMeta.totalAssetsValue)}`,
+      },
+      techniques: [],
+      inventory: [],
+      relations: (activeMeta.relationships || []).map((r) => ({
+        name: r.name,
+        kind: r.role || 'Nhân mạch',
+        realm:
+          typeof r.beautyScore === 'number' && r.beautyScore > 0
+            ? `Nhan sắc ${r.beautyScore}/100`
+            : r.role || 'Nhân vật',
+        faction: activeMeta.city,
+        attitude: r.shockLevel || r.role || 'Bình thường',
+        affinity: r.affinity,
+        statusNote: r.note || r.shockLevel || r.role,
+      })),
+      tycoonCashback: {
+        systemType: resolvedType,
+        systemTypeLabel: branch.label,
+        systemRuleSummary: branch.validSpendRule,
+        city: activeMeta.city,
+        dramaMode: activeMeta.dramaMode,
+        storyDate: activeMeta.storyDate,
+        systemFund: activeMeta.systemFund,
+        personalCash: activeMeta.personalCash,
+        totalAssetsValue: activeMeta.totalAssetsValue,
+        systemLevel: activeMeta.systemLevel,
+        systemPoints: activeMeta.systemPoints,
+        systemPointsNext:
+          activeMeta.systemPointsNext || activeMeta.systemLevel * 1000,
+        ...(resolvedType === 'daily_black_card'
+          ? {
+              dailySpendLimit: activeMeta.dailySpendLimit ?? branch.starterFundRmb,
+              dailySpentAmount: activeMeta.dailySpentAmount ?? 0,
+            }
+          : {}),
+        assets: activeMeta.assets,
+        activeQuests: activeMeta.activeQuests,
+        systemMessages: activeMeta.systemMessages.slice(-8),
+        relationships: activeMeta.relationships,
+      },
+    };
+
+    const userAskedSystem = Boolean(
+      Array.isArray(turns) &&
+        typeof turnIndex === 'number' &&
+        turns[turnIndex]?.user &&
+        /hệ\s*thống|nhiệm\s*vụ|giải\s*ngân|hoàn\s*tiền|quỹ|điều\s*kiện/i.test(
+          turns[turnIndex].user,
+        ),
+    );
+
+    return [
+      '[WORLD SETTING & CORE MVU — THẦN HÀO CẨU HUYẾT · HỆ THỐNG THUẦN TIỀN 100%]',
+      'BẮT BUỘC TUYỆT ĐỐI CHO CHẾ ĐỘ THẦN HÀO CẨU HUYẾT (CÔ LẬP 100% KHỎI SHOWBIZ / THƯƠNG TRƯỜNG TYCOON CŨ):',
+      `1. NHÁNH HỆ THỐNG ĐÃ KHÓA: **${branch.label} (\`systemType: "${resolvedType}"\`)** tại ${activeMeta.city} (Trung Quốc 2026) · Nhịp cẩu huyết: ${dramaMeta.label}.`,
+      `2. LUẬT KIỂM DUYỆT CHI TIÊU CỦA NHÁNH \`${resolvedType}\`:`,
+      `   - Quy tắc Quỹ Hệ Thống: ${branch.fundUsageRule}`,
+      `   - Điều kiện hợp lệ nhiệm vụ: ${branch.validSpendRule}`,
+      resolvedType === 'self_spending'
+        ? '   - CẢNH BÁO ĐỎ NHÁNH "TIÊU CHO BẢN THÂN" (`self_spending`): Khi nhân vật chính dùng Quỹ Hệ Thống mua quà cho mỹ nhân, trả tiền hộ bạn bè/gái hay bao nuôi người khác: TUYỆT ĐỐI KHÔNG cộng số tiền đó vào `spentAmount` của `activeQuests` (và Hệ Thống phải nhắn tin nhắc nhở/trêu chọc từ chối tính tiến độ trong `systemMessages`). CHỈ các khoản chi trực tiếp cho trải nghiệm, ẩm thực, trang phục, đồ xa xỉ, xe, nhà hoặc nâng cấp bản thân của chính main mới được cộng vào `spentAmount`!'
+        : resolvedType === 'daily_black_card'
+          ? '   - QUY TẮC THẺ ĐEN THEO NGÀY (`daily_black_card`): Theo dõi `dailySpentAmount / dailySpendLimit`; phải tiêu hết 100% trước 00:00 mới hoàn thành nhiệm vụ mở khóa bất động sản/cổ phần.'
+          : '   - QUY TẮC GIẢI NGÂN CẨU HUYẾT (`drama_disbursement`): Càng bị coi thường là sinh viên nghèo, bị trà xanh/phú nhị đại khiêu khích hoặc giữ bí mật trước gia đình ở quê, Quỹ Hệ Thống càng ting ting giải ngân và tăng tiến độ nhiệm vụ.',
+      '3. TÁCH BẠCH 3 TÚI TIỀN & CHỈ SỐ HỆ THỐNG (ĐƠN VỊ NHÂN DÂN TỆ ¥):',
+      `   - \`systemFund\` (Quỹ Hệ Thống): Hiện có ${formatCashbackRmb(activeMeta.systemFund)} — CHỈ dùng để giải ngân thực hiện nhiệm vụ tiêu tiền theo quy tắc nhánh \`${resolvedType}\`.`,
+      `   - \`personalCash\` (Tiền Mặt Cá Nhân): Hiện có ${formatCashbackRmb(activeMeta.personalCash)} — tiền thưởng/hoàn tiền hợp pháp được phép tiêu tự do mọi lúc.`,
+      `   - \`totalAssetsValue\` & \`assets\` (Tổng Tài Sản): Hiện có ${formatCashbackRmb(activeMeta.totalAssetsValue)} — liệt kê từng nhà/penthouse, siêu xe, đồng hồ/hàng hiệu, cổ phần công ty kèm \`estimatedValueRmb\`.`,
+      `   - \`systemLevel\` (Cấp Độ Hệ Thống: Lv.${activeMeta.systemLevel}) & \`systemPoints\` (Điểm Tích Lũy: ${activeMeta.systemPoints}/${activeMeta.systemPointsNext || activeMeta.systemLevel * 1000}). Khi đủ điểm lên cấp, tăng \`systemLevel\` +1 và mở hạn mức/hệ số thưởng cao hơn.`,
+      '4. BẮT BUỘC MỖI LƯỢT PHẢI CẬP NHẬT `activeQuests` & `systemMessages`:',
+      '   - `activeQuests`: Luôn duy trì ít nhất 1–2 nhiệm vụ tiêu tiền thực tế (`id`, `title`, `targetAmount`, `spentAmount`, `validCondition`, `deadline`, `reward`, `status`: `"active" | "completed" | "claimed"`). Khi `spentAmount >= targetAmount`, đổi `status` thành `"completed"` để người chơi nhận thưởng hoặc nếu đã nhận trong lượt thì đổi `"claimed"` và tạo nhiệm vụ mới.',
+      `   - \`systemMessages\`: MỖI LƯỢT BẮT BUỘC phải có ít nhất 1 tin nhắn mới từ Hệ Thống (\`sender: "system"\`, \`category\`: \`"dialogue" | "quest" | "cashback" | "tease" | "warning"\`, \`content\`, \`timestampLabel\`) đúng giọng điệu nhánh \`${resolvedType}\` (nhắc nhở, trêu chọc, báo hoàn tiền/giải ngân hoặc phát nhiệm vụ mới).${userAskedSystem ? ' Lượt này người chơi đang trực tiếp hỏi/tương tác với Hệ Thống — BẮT BUỘC viết phản hồi trực tiếp, rõ ràng từ Hệ Thống trong cả chính văn/thẻ `:::system` lẫn `systemMessages`!' : ''}`,
+      '5. ĐIỀU CẤM TUYỆT ĐỐI: KHÔNG thưởng y thuật, võ thuật, nấu ăn, lái xe thần sầu; KHÔNG bắt chạy bàn/khởi nghiệp khổ sai; KHÔNG xuất khóa `showbiz` hay `tycoon` cũ.',
+      '',
+      '[ĐỒNG BỘ BẮT BUỘC VỚI <mvu_state> CUỐI MỖI LƯỢT]',
+      '- Sau khi viết xong toàn bộ chính văn (ngay trước `<lk_choices>`), BẮT BUỘC xuất ĐÚNG 1 khối `<mvu_state>{...}</mvu_state>` chứa JSON thuần hợp lệ có đầy đủ `tycoonCashback` (`systemType`, `systemFund`, `personalCash`, `totalAssetsValue`, `systemLevel`, `systemPoints`, `assets`, `activeQuests`, `systemMessages`, `relationships`).',
+      prevBlock,
+      'Định dạng JSON BẮT BUỘC bên trong <mvu_state>...</mvu_state>:',
+      '<mvu_state>',
+      JSON.stringify(cashbackSchema, null, 0),
       '</mvu_state>',
     ].join('\n');
   }
@@ -14999,6 +15664,31 @@ export function seedInitialMvuFromWorldSetup(params: {
     snapshot.destiny = syncedWn.destiny;
     snapshot.vitals = syncedWn.vitals;
     snapshot.relations = syncedWn.relations;
+  } else if (flavor === 'tycoon_cashback' && !snapshot.tycoonCashback) {
+    const cbProfile =
+      payload.tycoonCashbackProfile || world.tycoonCashbackProfile;
+    const cbMeta = createDefaultTycoonCashbackMeta(
+      cbProfile,
+      mcName,
+      startClockLabel,
+      world,
+      player,
+    );
+    if (seededRelations.length > 0) {
+      cbMeta.relationships = seededRelations.slice(0, 10).map((r) => ({
+        name: r.name,
+        role: r.kind || 'Nhân mạch',
+        affinity: typeof r.affinity === 'number' ? r.affinity : 55,
+        note: r.statusNote || r.attitude,
+      }));
+    }
+    const syncedCb = syncTycoonCashbackSnapshotFromMeta(cbMeta, snapshot, mcName);
+    snapshot.tycoonCashback = syncedCb.tycoonCashback;
+    snapshot.destiny = syncedCb.destiny;
+    snapshot.vitals = syncedCb.vitals;
+    snapshot.relations = syncedCb.relations;
+    delete snapshot.showbiz;
+    delete snapshot.tycoon;
   } else if (flavor === 'tycoon' && !snapshot.tycoon) {
     const tyProfile = payload.tycoonProfile || world.tycoonProfile;
     const tyMeta = createDefaultTycoonMeta(tyProfile, startClockLabel);
@@ -16296,7 +16986,20 @@ export function extractDynamicStatusFromMvuSnapshot(
     if (modLabel) return modLabel;
   }
 
-  // 2. Bảng Destiny chuẩn (Tu Tiên, Tu Tiên VRMMO, Kiếm Hiệp, Huyền Huyễn, One Piece, Đông Kinh, v.v.)
+  // 2. SillyTavern Character Card dynamic stat_data summary (never falls through for normal worlds)
+  if (isSillyTavernCardWorld(world)) {
+    const cardSummary = extractCardDynamicSummary(snapshot);
+    const firstPin = cardSummary.pinnedResources[0];
+    if (firstPin) {
+      return cleanDynamicStatusText(
+        `${firstPin.label}: ${firstPin.displayValue}`,
+      );
+    }
+    const cardLabel = cleanDynamicStatusText(cardSummary.primaryBadge);
+    if (cardLabel) return cardLabel;
+  }
+
+  // 3. Bảng Destiny chuẩn (Tu Tiên, Tu Tiên VRMMO, Kiếm Hiệp, Huyền Huyễn, One Piece, Đông Kinh, v.v.)
   const destiny = snapshot.destiny;
   if (destiny) {
     const realm = cleanDynamicStatusText(destiny.realm);

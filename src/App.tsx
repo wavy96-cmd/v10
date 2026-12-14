@@ -231,6 +231,7 @@ import {
   type ImageProvider,
   type MemoryEntry,
   type MemoryManagerConfig,
+  type MvuSnapshot,
   type PendingImage,
   type PlayerInfo,
   type PortraitBankConfig,
@@ -836,10 +837,14 @@ function sanitizePhoneVenturesForLoadedSave(
 function buildArkShowbizSanitizeContext(arkState: ArkState): ShowbizTurnsSanitizeContext {
   const elig = getMvuEligibility(arkState);
   const boundComp = getStoryBoundCompanionFromState(arkState);
+  const isCashbackWorld =
+    elig.flavor === 'tycoon_cashback' || arkState.world?.genre === 'tycoon_cashback';
   return {
     isShowbiz:
       elig.flavor === 'showbiz' ||
-      (arkState.turns || []).some((t) => Boolean(t?.mvuState?.showbiz)),
+      (!isCashbackWorld &&
+        (arkState.turns || []).some((t) => Boolean(t?.mvuState?.showbiz))),
+    ...(isCashbackWorld ? { worldGenre: 'tycoon_cashback' } : {}),
     mcName: getShowbizMcProfile(arkState).name || arkState.player?.name || '',
     player: arkState.player,
     showbizPhone: arkState.showbizPhone,
@@ -1828,7 +1833,7 @@ export default function App() {
           }
         } catch (err) {
           const errMsg = err instanceof Error ? err.message : String(err);
-          console.error('[TavernHelper Startup Auto-Run]', err);
+          console.warn('[TavernHelper Startup Auto-Run]', err);
           showBanner(
             `Lỗi khi tự chạy Tavern Helper Scripts sau khi tải lại trang (danh sách script đã lưu vẫn được giữ nguyên): ${errMsg}`,
             'err',
@@ -7759,8 +7764,15 @@ export default function App() {
               differentLifeProfile: latest.world?.differentLifeProfile,
               cyberpunkProfile: latest.world?.cyberpunkProfile,
               webnovelProfile: latest.world?.webnovelProfile,
+              tycoonCashbackProfile: latest.world?.tycoonCashbackProfile,
               xianxiaVrmmoProfile: latest.world?.xianxiaVrmmoProfile,
               userText: mvuTurnUserText,
+              cardVars:
+                mvuEligibilityForSave.flavor === 'sillytavern_card'
+                  ? latest.cardVars && Object.keys(latest.cardVars).length > 0
+                    ? latest.cardVars
+                    : readStoredTavernHelperVars()
+                  : undefined,
             },
           );
           if (rawExtractedMvuState && mvuEligibilityForSave.eligible) {
@@ -9106,11 +9118,47 @@ export default function App() {
       });
       const freshPhone = createDefaultShowbizPhoneState();
 
+      const initialTurnMvuState = (() => {
+        const seedSource = [
+          card.systemPrompt,
+          card.postHistoryInstructions,
+          resolvedFirstMes,
+        ]
+          .filter(Boolean)
+          .join('\n');
+        const extracted = extractMvuStateFromText(seedSource, {
+          flavor: 'sillytavern_card',
+          mcName: nextPlayer.name || card.name,
+          cardVars: initialCardVars,
+        });
+        if (extracted) {
+          return extracted;
+        }
+        if (Object.keys(initialCardVars).length > 0) {
+          return {
+            destiny: {
+              name: nextPlayer.name || card.name,
+              title: nextPlayer.role || '',
+              realm: '',
+              aptitude: '',
+              fortune: '',
+              location: nextWorld.region || '',
+            },
+            techniques: [],
+            inventory: [],
+            relations: [],
+            statData: deepCloneSafe(initialCardVars),
+          } satisfies MvuSnapshot;
+        }
+        return undefined;
+      })();
+
       const initialTurn: Turn = {
         id: `turn_stcard_${Date.now()}`,
         user: '',
         assistant: resolvedFirstMes,
         createdAt: Date.now(),
+        ...(initialTurnMvuState ? { mvuState: initialTurnMvuState } : {}),
       };
 
       const slotId = `slot_${Date.now()}`;

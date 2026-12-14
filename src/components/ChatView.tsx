@@ -19,8 +19,10 @@ import {
   ChevronRight,
   ChevronUp,
   Clock,
+  Coins,
   Compass,
   Cpu,
+  Database,
   Download,
   Eye,
   EyeOff,
@@ -119,6 +121,11 @@ import {
   normalizeFootballLevelUpHud,
 } from '../utils/footballMvuHelper';
 import {
+  formatCashbackCompactRmb,
+  getTycoonCashbackBranchRules,
+  resolveTycoonCashbackSystemType,
+} from '../utils/tycoonCashbackMvuHelper';
+import {
   computeAgeFromBirthday,
   formatAgeBirthdayLabel,
   isInvalidNpcPortrait,
@@ -165,10 +172,12 @@ import {
   syncAvatarsTwoWayBetweenPortraitBankAndPhone,
 } from '../utils/storage';
 import {
+  extractCardDynamicSummary,
   getMvuEligibility,
   getMvuFlavorMeta,
   getMvuVitalPercent,
   isMvuVitalDanger,
+  mergeDynamicStatData,
   reconcileMvuSnapshotTechniquesWithLorebook,
   resolveMvuSnapshotForPage,
   sanitizeMvuSnapshotInventory,
@@ -3124,6 +3133,59 @@ export const ChatView = memo(function ChatView({
       isStreamingCurrentPage: false,
       streamingText: '',
     });
+    if (mvuEligibility.flavor === 'sillytavern_card') {
+      const isLatestTurn =
+        turns.length === 0 || settledPageIndex >= turns.length - 1;
+      const liveCardVars =
+        isLatestTurn &&
+        appState.cardVars &&
+        Object.keys(appState.cardVars).length > 0
+          ? appState.cardVars
+          : undefined;
+      if (!base.snapshot) {
+        if (!liveCardVars) {
+          return {
+            ...base,
+            needsTechniqueQualityRepair: false,
+          };
+        }
+        return {
+          ...base,
+          snapshot: {
+            destiny: {
+              name: appState.player?.name || 'Nhân vật chính',
+              title: appState.player?.role || '',
+              realm: '',
+              aptitude: '',
+              fortune: '',
+              location: String(appState.world?.region || ''),
+            },
+            techniques: [],
+            inventory: [],
+            relations: [],
+            statData: liveCardVars,
+          },
+          needsTechniqueQualityRepair: false,
+        };
+      }
+      const cleanCardSnap: MvuSnapshot = {
+        ...base.snapshot,
+        ...(liveCardVars
+          ? {
+              statData: mergeDynamicStatData(
+                base.snapshot.statData,
+                liveCardVars,
+              ),
+            }
+          : {}),
+      };
+      delete cleanCardSnap.showbiz;
+      return {
+        ...base,
+        snapshot: cleanCardSnap,
+        needsTechniqueQualityRepair: false,
+      };
+    }
     if (!base.snapshot) {
       return {
         ...base,
@@ -3202,12 +3264,32 @@ export const ChatView = memo(function ChatView({
     mvuEligibility.eligible,
     mvuEligibility.flavor,
     appState.world?.lorebook,
+    appState.world?.region,
+    appState.player?.name,
+    appState.player?.role,
+    appState.cardVars,
     turns,
     safePage,
     isStreamingCurrentPage,
     currentTurn?.assistant,
     currentTurn?.rawAssistant,
     prevTurnFootballOvr,
+  ]);
+
+  const cardDynamicSummary = useMemo(() => {
+    if (mvuEligibility.flavor !== 'sillytavern_card') return null;
+    const isViewingLatestTurn =
+      turns.length === 0 || safePage >= turns.length - 1;
+    return extractCardDynamicSummary(
+      resolvedMvu.snapshot,
+      isViewingLatestTurn ? appState.cardVars : undefined,
+    );
+  }, [
+    mvuEligibility.flavor,
+    resolvedMvu.snapshot,
+    appState.cardVars,
+    turns.length,
+    safePage,
   ]);
 
   useEffect(() => {
@@ -3271,12 +3353,34 @@ export const ChatView = memo(function ChatView({
       if (targetIdx < 0) return;
 
       onApplyRootState((prev) => {
-        const nextTurns = (prev.turns || []).map((t, i) =>
+        const prevTurns = prev.turns || [];
+        const nextTurns = prevTurns.map((t, i) =>
           i === targetIdx ? { ...t, mvuState: nextSnapshot } : t,
         );
+        const shouldSyncCardVars =
+          mvuEligibility.flavor === 'sillytavern_card' &&
+          targetIdx >= prevTurns.length - 1 &&
+          'statData' in nextSnapshot;
+        const nextCardVars = shouldSyncCardVars
+          ? nextSnapshot.statData
+            ? { ...nextSnapshot.statData }
+            : {}
+          : undefined;
         return {
           ...prev,
           turns: nextTurns,
+          ...(shouldSyncCardVars
+            ? {
+                cardVars: nextCardVars,
+                slots: prev.activeSlotId
+                  ? (prev.slots || []).map((slot) =>
+                      slot.id === prev.activeSlotId
+                        ? { ...slot, cardVars: nextCardVars }
+                        : slot,
+                    )
+                  : prev.slots,
+              }
+            : {}),
         };
       }, 'mvu_equipment_toggle');
 
@@ -3285,6 +3389,7 @@ export const ChatView = memo(function ChatView({
       }
     },
     [
+      mvuEligibility.flavor,
       onApplyRootState,
       onNotify,
       resolvedMvu.sourcePageIndex,
@@ -5331,7 +5436,20 @@ export const ChatView = memo(function ChatView({
                                     {mvuFlavorMeta.panelTitle}
                                   </div>
                                   <div className="truncate text-[11px] text-slate-400 tabular-nums">
-                                    {mvuEligibility.flavor === 'pokemon'
+                                    {mvuEligibility.flavor === 'sillytavern_card'
+                                      ? [
+                                          cardDynamicSummary?.primaryBadge,
+                                          ...((cardDynamicSummary?.pinnedResources || [])
+                                            .slice(0, 2)
+                                            .map((r) => `${r.label}: ${r.displayValue}`)),
+                                          cardDynamicSummary &&
+                                          cardDynamicSummary.totalLeafVars > 0
+                                            ? `${cardDynamicSummary.totalLeafVars} biến`
+                                            : null,
+                                        ]
+                                          .filter(Boolean)
+                                          .join(' · ') || 'Hồ Sơ Dynamic Card · Biến Số & Tài Nguyên'
+                                      : mvuEligibility.flavor === 'pokemon'
                                       ? `${resolvedMvu.snapshot?.pokemon?.party?.length ?? (appState.world?.pokemonStarter ? 1 : 0)}/6 Đội Hình · ${resolvedMvu.snapshot?.pokemon?.pcBox?.length ?? 0} Kho PC · ${resolvedMvu.snapshot?.pokemon?.moneyLabel || '₽ 3.000'}`
                                       : mvuEligibility.flavor === 'showbiz'
                                         ? `${resolvedMvu.snapshot?.showbiz?.starTier || resolvedMvu.snapshot?.destiny.realm || 'Hồ Sơ Đỉnh Lưu'} · Sự Nghiệp · Brand · Tài Sản · Gia Đình`
@@ -5881,7 +5999,9 @@ export const ChatView = memo(function ChatView({
                   onClick={() => setMvuOpen(true)}
                   className="flex min-w-0 items-center gap-1.5 truncate text-left transition-colors hover:text-white"
                 >
-                  {mvuEligibility.flavor === 'pokemon' ? (
+                  {mvuEligibility.flavor === 'sillytavern_card' ? (
+                    <Database className="h-3.5 w-3.5 shrink-0 text-teal-300" />
+                  ) : mvuEligibility.flavor === 'pokemon' ? (
                     <Compass className="h-3.5 w-3.5 shrink-0 text-[#38bdf8]" />
                   ) : mvuEligibility.flavor === 'one_piece' ? (
                     <Anchor className="h-3.5 w-3.5 shrink-0 text-sky-300" />
@@ -5891,6 +6011,8 @@ export const ChatView = memo(function ChatView({
                     <Trophy className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
                   ) : mvuEligibility.flavor === 'webnovel' ? (
                     <Feather className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  ) : mvuEligibility.flavor === 'tycoon_cashback' ? (
+                    <Coins className="h-3.5 w-3.5 shrink-0 text-amber-300" />
                   ) : mvuEligibility.flavor === 'cyberpunk' ? (
                     <Cpu className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
                   ) : (
@@ -5912,7 +6034,9 @@ export const ChatView = memo(function ChatView({
                   )}
                   <span
                     className={`font-semibold truncate ${
-                      mvuEligibility.flavor === 'pokemon'
+                      mvuEligibility.flavor === 'sillytavern_card'
+                        ? 'text-teal-200'
+                        : mvuEligibility.flavor === 'pokemon'
                         ? 'text-sky-200'
                         : mvuEligibility.flavor === 'showbiz'
                           ? 'text-[#f3d98b]'
@@ -5920,7 +6044,9 @@ export const ChatView = memo(function ChatView({
                             ? 'text-emerald-200'
                             : mvuEligibility.flavor === 'webnovel'
                               ? 'text-amber-200'
-                              : mvuEligibility.flavor === 'dong_kinh'
+                              : mvuEligibility.flavor === 'tycoon_cashback'
+                                ? 'text-amber-200'
+                                : mvuEligibility.flavor === 'dong_kinh'
                                 ? 'text-[#f3d9a4]'
                                 : mvuEligibility.flavor === 'different_life'
                                   ? 'text-sky-200'
@@ -5937,7 +6063,9 @@ export const ChatView = memo(function ChatView({
                                             : 'text-amber-200'
                     }`}
                   >
-                    {mvuEligibility.flavor === 'pokemon'
+                    {mvuEligibility.flavor === 'sillytavern_card'
+                      ? cardDynamicSummary?.primaryBadge || 'Hồ Sơ Dynamic Card'
+                      : mvuEligibility.flavor === 'pokemon'
                       ? resolvedMvu.snapshot?.pokemon?.trainerRank ||
                         resolvedMvu.snapshot?.destiny.title ||
                         'Máy Pokédex Rotom OS'
@@ -5956,7 +6084,20 @@ export const ChatView = memo(function ChatView({
                               : appState.world?.webnovelProfile
                                 ? `${appState.world.webnovelProfile.penName} · ${appState.world.webnovelProfile.platform}`
                                 : 'Khởi Điểm 1.3 · Hồ Sơ Tác Giả'
-                            : mvuEligibility.flavor === 'dong_kinh'
+                            : mvuEligibility.flavor === 'tycoon_cashback'
+                              ? (() => {
+                                  const cb = resolvedMvu.snapshot?.tycoonCashback;
+                                  const branch = getTycoonCashbackBranchRules(
+                                    resolveTycoonCashbackSystemType({
+                                      rawSystemType: cb?.systemType,
+                                      profile: appState.world?.tycoonCashbackProfile,
+                                      worldRules: appState.world?.rules,
+                                      personalRules: appState.player?.personalRules,
+                                    }),
+                                  );
+                                  return `Lv.${cb?.systemLevel ?? 1} · ${branch.shortBadge}`;
+                                })()
+                              : mvuEligibility.flavor === 'dong_kinh'
                               ? resolvedMvu.snapshot?.dongKinh
                                 ? [
                                     resolvedMvu.snapshot.dongKinh.time.era,
@@ -5995,11 +6136,36 @@ export const ChatView = memo(function ChatView({
                                           ? 'Chưa ghi nhận thực lực / truy nã'
                                           : 'Chờ đồng bộ cảnh giới MVU')}
                   </span>
+                  {mvuEligibility.flavor === 'sillytavern_card' &&
+                    cardDynamicSummary &&
+                    cardDynamicSummary.pinnedResources.length > 0 && (
+                      <span className="flex shrink-0 items-center gap-1 overflow-hidden">
+                        {cardDynamicSummary.pinnedResources.slice(0, 3).map((res) => (
+                          <span
+                            key={res.path.join('.')}
+                            className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 ring-1 ring-inset ring-amber-400/30 tabular-nums whitespace-nowrap"
+                            title={
+                              res.groupLabel
+                                ? `${res.groupLabel} › ${res.label}: ${res.displayValue}`
+                                : `${res.label}: ${res.displayValue}`
+                            }
+                          >
+                            <Coins className="h-2.5 w-2.5 shrink-0 text-amber-300" />
+                            <span>
+                              {res.label}: {res.displayValue}
+                            </span>
+                          </span>
+                        ))}
+                      </span>
+                    )}
                   <span className="text-slate-500 shrink-0" aria-hidden="true">
                     ·
                   </span>
                   <span className="truncate tabular-nums text-slate-400">
-                    {mvuEligibility.flavor === 'pokemon'
+                    {mvuEligibility.flavor === 'sillytavern_card'
+                      ? cardDynamicSummary?.secondaryChips.join(' · ') ||
+                        'Nhấn để mở toàn bộ biến số động'
+                      : mvuEligibility.flavor === 'pokemon'
                       ? `${resolvedMvu.snapshot?.pokemon?.party?.length ?? (appState.world?.pokemonStarter ? 1 : 0)}/6 Đội Hình · ${resolvedMvu.snapshot?.pokemon?.pcBox?.length ?? 0} Kho PC · ${resolvedMvu.snapshot?.pokemon?.moneyLabel || '₽ 3.000'}`
                       : mvuEligibility.flavor === 'showbiz'
                         ? [
@@ -6031,7 +6197,20 @@ export const ChatView = memo(function ChatView({
                                 }
                                 return `《${wn.novel.title}》 · Khả dụng ¥${(wn.cashBalance ?? 0).toLocaleString('en-US')} tệ · ${wn.novel.progress}`;
                               })()
-                            : mvuEligibility.flavor === 'dong_kinh'
+                            : mvuEligibility.flavor === 'tycoon_cashback'
+                              ? (() => {
+                                  const cb = resolvedMvu.snapshot?.tycoonCashback;
+                                  if (!cb) {
+                                    return 'Quỹ Hệ Thống · Tiền Mặt Cá Nhân · Nhiệm Vụ';
+                                  }
+                                  const openQ = cb.activeQuests.filter(
+                                    (q) =>
+                                      q.status === 'active' ||
+                                      q.status === 'completed',
+                                  ).length;
+                                  return `Quỹ HT ${formatCashbackCompactRmb(cb.systemFund)} · Cá nhân ${formatCashbackCompactRmb(cb.personalCash)} · ${openQ} nhiệm vụ`;
+                                })()
+                              : mvuEligibility.flavor === 'dong_kinh'
                               ? resolvedMvu.snapshot?.dongKinh
                                 ? [
                                     formatDongKinhCurrencyLabel(
@@ -6116,6 +6295,7 @@ export const ChatView = memo(function ChatView({
                     mvuEligibility.flavor !== 'showbiz' &&
                     mvuEligibility.flavor !== 'football' &&
                     mvuEligibility.flavor !== 'webnovel' &&
+                    mvuEligibility.flavor !== 'tycoon_cashback' &&
                     mvuEligibility.flavor !== 'pokemon' &&
                     mvuEligibility.flavor !== 'dong_kinh' &&
                     mvuEligibility.flavor !== 'different_life' &&
@@ -6134,7 +6314,9 @@ export const ChatView = memo(function ChatView({
                   type="button"
                   onClick={() => setMvuOpen(true)}
                   className={`shrink-0 font-semibold transition-colors whitespace-nowrap ${
-                    mvuEligibility.flavor === 'pokemon'
+                    mvuEligibility.flavor === 'sillytavern_card'
+                      ? 'text-teal-300 hover:text-teal-100'
+                      : mvuEligibility.flavor === 'pokemon'
                       ? 'text-[#38bdf8] hover:text-sky-200'
                       : mvuEligibility.flavor === 'showbiz'
                         ? 'text-[#d4af37] hover:text-[#f3d98b]'
@@ -6142,7 +6324,9 @@ export const ChatView = memo(function ChatView({
                           ? 'text-emerald-300 hover:text-emerald-100'
                           : mvuEligibility.flavor === 'webnovel'
                             ? 'text-amber-300 hover:text-amber-100'
-                            : mvuEligibility.flavor === 'dong_kinh'
+                            : mvuEligibility.flavor === 'tycoon_cashback'
+                              ? 'text-amber-300 hover:text-amber-100'
+                              : mvuEligibility.flavor === 'dong_kinh'
                               ? 'text-[#e3b975] hover:text-[#fbe9c8]'
                               : mvuEligibility.flavor === 'different_life'
                                 ? 'text-sky-300 hover:text-sky-100'
@@ -6159,7 +6343,11 @@ export const ChatView = memo(function ChatView({
                                           : 'text-amber-300 hover:text-amber-200'
                   }`}
                 >
-                  {mvuEligibility.flavor === 'pokemon' ? 'Mở Pokédex' : 'Mở MVU'}
+                  {mvuEligibility.flavor === 'pokemon'
+                    ? 'Mở Pokédex'
+                    : mvuEligibility.flavor === 'tycoon_cashback'
+                      ? 'Mở Hệ Thống'
+                      : 'Mở MVU'}
                 </button>
               </div>
             )}
@@ -6419,6 +6607,11 @@ export const ChatView = memo(function ChatView({
           draftPreviewRef={draftPreviewRef}
           onContinueCurrent={onContinueCurrent}
           onCardUpdateMessage={handleCardUpdateTurnAssistant}
+          isSillyTavernCard={
+            mvuEligibility.flavor === 'sillytavern_card' ||
+            Boolean(appState.world?.characterCard) ||
+            /sillytavern/i.test(appState.world?.genreLabel || '')
+          }
         />
       )}
       </div>
@@ -7272,6 +7465,11 @@ export const ChatView = memo(function ChatView({
           memoryBackfillProgress={memoryBackfillProgress}
           onStartMemoryBackfill={onStartMemoryBackfill}
           onStopMemoryBackfill={onStopMemoryBackfill}
+          cardVars={
+            mvuEligibility.flavor === 'sillytavern_card'
+              ? appState.cardVars
+              : undefined
+          }
         />
       )}
 

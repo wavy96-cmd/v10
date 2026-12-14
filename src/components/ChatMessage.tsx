@@ -20,6 +20,8 @@ import {
   Image as ImageIcon,
   ImageOff,
   Loader2,
+  Maximize2,
+  Minimize2,
   MoreHorizontal,
   Sparkles,
   Trash2,
@@ -40,7 +42,9 @@ import {
 } from '../utils/saveParser';
 import {
   applySillyTavernRegexRules,
+  ensureSillyTavernMainWindowPolyfills,
   getActiveCardRegexRules,
+  getLiveArkCardContextSnapshot,
   getSillyTavernRegexVersion,
   getTavernHelperVarsVersion,
   hasActiveLkpDisplayRegexRules,
@@ -433,6 +437,7 @@ const LKP_ALLOWED_TAGS: ReadonlySet<string> = new Set([
   'use',
   'symbol',
   'title',
+  'dialog',
 ]);
 
 const LKP_ALLOWED_ATTRS: ReadonlySet<string> = new Set([
@@ -444,6 +449,7 @@ const LKP_ALLOWED_ATTRS: ReadonlySet<string> = new Set([
   'lang',
   'role',
   'tabindex',
+  'hidden',
   'open',
   'disabled',
   'type',
@@ -704,7 +710,10 @@ function unwrapFencedCardHtml(text: string): string {
   );
 }
 
-function hasInteractiveCardMarkup(text: string): boolean {
+function hasInteractiveCardMarkup(
+  text: string,
+  isSillyTavernCard = false,
+): boolean {
   if (!text || !text.includes('<')) return false;
   const unwrapped = unwrapFencedCardHtml(text);
   const scrubbed = unwrapped
@@ -721,6 +730,20 @@ function hasInteractiveCardMarkup(text: string): boolean {
     /\bdata-(?:command|slash|send|step)\s*=/i.test(scrubbed) ||
     /\brole\s*=\s*["']?button["']?/i.test(scrubbed) ||
     /<!DOCTYPE\b|<html\b/i.test(scrubbed)
+  ) {
+    return true;
+  }
+  if (
+    isSillyTavernCard &&
+    (/<dialog\b/i.test(scrubbed) ||
+      /\bdata-(?:modal|popup|tab|toggle|open|panel|drawer|phone|shop)\s*=/i.test(
+        scrubbed,
+      ) ||
+      (/<details\b(?![^>]*\bark-ui-island\b)/i.test(scrubbed) &&
+        (/<style\b/i.test(scrubbed) ||
+          /\bclass\s*=\s*["'][^"']*(?:phone|shop|store|profile|modal|popup|drawer|panel|hud|card)[^"']*["']/i.test(
+            scrubbed,
+          ))))
   ) {
     return true;
   }
@@ -1531,12 +1554,25 @@ function scriptRequiresAsyncWrapper(code: string): boolean {
   }
 }
 
+const CARD_FRAME_SHADOW_DECL_RE =
+  /(?:^|[;\n\r{}])\s*(?:var|let|const|function(?:\s*\*)?|class)\s+(?:window|self|globalThis|parent|top)\b/;
+
+const CARD_CONSOLE_SHADOW_DECL_RE =
+  /(?:^|[;\n\r{}])\s*(?:var|let|const|function(?:\s*\*)?|class)\s+console\b/;
+
+const CARD_MAGVAR_STATIC_IMPORT_RE =
+  /^[ \t]*import\s+(?:[^;\n]*?\s+from\s+)?(['"])(https?:\/\/[^'"]*magvarupdate[^'"]*)\1\s*;?/gim;
+
 function transformSingleInteractiveCardScript(
   rawAttrs: string,
   rawBody: string,
 ): string {
   const attrs = String(rawAttrs || '');
-  const body = String(rawBody || '');
+  const body = String(rawBody || '').replace(
+    CARD_MAGVAR_STATIC_IMPORT_RE,
+    (_full, _q: string, url: string) =>
+      `/* [Ark Card Compat] bypassed external MVU import: ${url} */`,
+  );
 
   const isModule = /\btype\s*=\s*(['"]?)module\1/i.test(attrs);
   const hasSrc = /\bsrc\s*=\s*(['"]?)[^'"\s>]+/i.test(attrs);
@@ -1553,13 +1589,41 @@ function transformSingleInteractiveCardScript(
         .replace(/\s*\bnomodule\b/gi, '');
 
   if (hasSrc && !body.trim()) {
-    return `<script${cleanedAttrs}></script>`;
+    const safeSrcAttrs = /\bonerror\s*=/i.test(cleanedAttrs)
+      ? cleanedAttrs
+      : `${cleanedAttrs} onerror="console.debug('[Ark Card Compat] External script failed:',this&&this.src);return true;"`;
+    return `<script${safeSrcAttrs}></script>`;
   }
   if (!body.trim()) {
     return `<script${cleanedAttrs}></script>`;
   }
 
   if (hasEsImportStmt) {
+    const canShadowModuleFrame =
+      !/^\s*export\b/m.test(body) && !CARD_FRAME_SHADOW_DECL_RE.test(body);
+    const leadingModuleMatch = body.match(
+      /^((?:\s*(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/)?\s*import\s+(?:[\s\S]*?\bfrom\s+)?['"][^'"]+['"]\s*;?)+)([\s\S]*)$/,
+    );
+    if (
+      canShadowModuleFrame &&
+      leadingModuleMatch &&
+      !/^\s*import\b/m.test(leadingModuleMatch[2])
+    ) {
+      const importHeader = leadingModuleMatch[1];
+      const moduleBody = leadingModuleMatch[2];
+      const canShadowConsoleMod = !CARD_CONSOLE_SHADOW_DECL_RE.test(moduleBody);
+      const frameParamHeader = canShadowConsoleMod
+        ? 'const __arkW=(typeof window!=="undefined"&&window.__arkSafeFrameProxy)||window;const __arkC=(typeof window!=="undefined"&&window.__arkSafeConsole)||console;'
+        : 'const __arkW=(typeof window!=="undefined"&&window.__arkSafeFrameProxy)||window;';
+      const params = canShadowConsoleMod
+        ? 'window,self,globalThis,parent,top,console'
+        : 'window,self,globalThis,parent,top';
+      const args = canShadowConsoleMod
+        ? '__arkW,__arkW,__arkW,__arkW,__arkW,__arkC'
+        : '__arkW,__arkW,__arkW,__arkW,__arkW';
+      const wrappedModuleBody = `${frameParamHeader}\nawait (async function(${params}){\ntry {\n${moduleBody}\n} catch (e) {\n  if (typeof __arkW.__arkIsSuppressedCdnError === 'function' && __arkW.__arkIsSuppressedCdnError(e)) {\n    console.debug('[Ark Card Compat]', e);\n  } else {\n    console.warn('[Card Script]', e);\n    if (typeof __arkW.__arkReportCardError === 'function') { __arkW.__arkReportCardError(e, 'Card Script'); }\n  }\n}\n})(${args});`;
+      return `<script${cleanedAttrs}>\n${importHeader}\n${wrappedModuleBody}\n</script>`;
+    }
     return `<script${cleanedAttrs}>\n${body}\n</script>`;
   }
 
@@ -1593,16 +1657,34 @@ function transformSingleInteractiveCardScript(
     )
     .join('\n');
 
+  const canShadowFrame = !CARD_FRAME_SHADOW_DECL_RE.test(normalizedBody);
+  const canShadowConsole = !CARD_CONSOLE_SHADOW_DECL_RE.test(normalizedBody);
   const needsAsync = scriptRequiresAsyncWrapper(normalizedBody);
-  if (needsAsync) {
-    return `<script${cleanedAttrs}>\n(async function(){\ntry {\n${normalizedBody}\n${inTryExports}\n} catch (e) {\n  console.warn('[Card Script]', e);\n  if (typeof window.__arkReportCardError === 'function') { window.__arkReportCardError(e, 'Card Script'); }\n}${
-      inFinallyFnExports ? ` finally {\n${inFinallyFnExports}\n}` : ''
-    }\n})();\n</script>`;
+  const execBlock = `try {\n${normalizedBody}\n${inTryExports}\n} catch (e) {\n  if (typeof window.__arkIsSuppressedCdnError === 'function' && window.__arkIsSuppressedCdnError(e)) {\n    console.debug('[Ark Card Compat]', e);\n  } else {\n    console.warn('[Card Script]', e);\n    if (typeof window.__arkReportCardError === 'function') { window.__arkReportCardError(e, 'Card Script'); }\n  }\n}${
+    inFinallyFnExports ? ` finally {\n${inFinallyFnExports}\n}` : ''
+  }`;
+
+  if (canShadowFrame) {
+    const frameParamHeader = canShadowConsole
+      ? 'var __arkW=(typeof window!=="undefined"&&window.__arkSafeFrameProxy)||window;var __arkC=(typeof window!=="undefined"&&window.__arkSafeConsole)||console;'
+      : 'var __arkW=(typeof window!=="undefined"&&window.__arkSafeFrameProxy)||window;';
+    const params = canShadowConsole
+      ? 'window,self,globalThis,parent,top,console'
+      : 'window,self,globalThis,parent,top';
+    const args = canShadowConsole
+      ? '__arkW,__arkW,__arkW,__arkW,__arkW,__arkC'
+      : '__arkW,__arkW,__arkW,__arkW,__arkW';
+    if (needsAsync) {
+      return `<script${cleanedAttrs}>\n(function(){${frameParamHeader}return (async function(${params}){\n${execBlock}\n})(${args});})();\n</script>`;
+    }
+    return `<script${cleanedAttrs}>\n(function(){${frameParamHeader}(function(${params}){\n${execBlock}\n})(${args});})();\n</script>`;
   }
 
-  return `<script${cleanedAttrs}>\ntry {\n${normalizedBody}\n${inTryExports}\n} catch (e) {\n  console.warn('[Card Script]', e);\n  if (typeof window.__arkReportCardError === 'function') { window.__arkReportCardError(e, 'Card Script'); }\n}${
-    inFinallyFnExports ? ` finally {\n${inFinallyFnExports}\n}` : ''
-  }\n</script>`;
+  if (needsAsync) {
+    return `<script${cleanedAttrs}>\n(async function(){\n${execBlock}\n})();\n</script>`;
+  }
+
+  return `<script${cleanedAttrs}>\n${execBlock}\n</script>`;
 }
 
 function extractAndTransformCardScripts(cardHtml: string): {
@@ -1732,23 +1814,54 @@ function buildInteractiveCardSrcDoc(
   cardBodyHtml: string,
   instanceId: string,
   initialVars: Record<string, unknown> = {},
+  cardContextMeta?: {
+    name1?: string;
+    name2?: string;
+    description?: string;
+    chat?: Array<Record<string, unknown>>;
+  } | null,
 ): string {
   const safeId = safeJsonForInlineScript(instanceId);
   const safeInitialVars = safeJsonForInlineScript(
     initialVars && typeof initialVars === 'object' ? initialVars : {},
   );
   const safeInitialHtml = safeJsonForInlineScript(cardBodyHtml || '');
+  const resolvedPlayerName = cardContextMeta?.name1?.trim() || 'Người chơi';
+  const resolvedCharName = cardContextMeta?.name2?.trim() || 'Thế giới';
+  const resolvedCharDesc = cardContextMeta?.description || '';
+  const safeCardMeta = safeJsonForInlineScript({
+    name1: resolvedPlayerName,
+    name2: resolvedCharName,
+    description: resolvedCharDesc,
+    chat: Array.isArray(cardContextMeta?.chat) ? cardContextMeta.chat : [],
+  });
   const { htmlWithoutScripts, deferredScriptsHtml } =
     extractAndTransformCardScripts(cardBodyHtml);
 
   const bridgeScript = `<script data-ark-sys="1">
 (function(){
   var INSTANCE_ID = ${safeId};
+  var __arkMeta = ${safeCardMeta};
+  var _realParentWin = null;
+  try {
+    if (window.parent && window.parent !== window) _realParentWin = window.parent;
+  } catch (e) {}
+  if (_realParentWin) {
+    try {
+      if (_realParentWin.z) window.z = _realParentWin.z;
+      if (typeof window._ === 'undefined' && _realParentWin._) window._ = _realParentWin._;
+    } catch (e) {}
+  }
+
   window.__cardVars = Object.assign({}, ${safeInitialVars}, window.__cardVars || {}, window.__arkCardVars || {});
   window.__arkCardVars = window.__cardVars;
-  window.__arkChatMessages = window.__arkChatMessages || [
-    { message_id: 0, role: 'assistant', is_user: false, name: 'Thế giới', message: ${safeInitialHtml}, mes: ${safeInitialHtml}, data: {} }
-  ];
+  window.__arkChatMessages = window.__arkChatMessages || (
+    Array.isArray(__arkMeta.chat) && __arkMeta.chat.length > 0
+      ? __arkMeta.chat.map(function(entry, idx) {
+          return Object.assign({ message_id: idx, role: entry.is_user ? 'user' : 'assistant', message: entry.mes || '' }, entry);
+        })
+      : [{ message_id: 0, role: 'assistant', is_user: false, name: __arkMeta.name2 || 'Thế giới', message: ${safeInitialHtml}, mes: ${safeInitialHtml}, data: {} }]
+  );
   var sentTimestamp = 0;
   var screenSwappedAt = 0;
   var messageUpdateTimestamp = 0;
@@ -1759,7 +1872,7 @@ function buildInteractiveCardSrcDoc(
   var pendingLocalRenderTimer = null;
   var capturedErrors = [];
 
-  // Polyfill localStorage & sessionStorage safely inside sandboxed iframe (allow-scripts without allow-same-origin)
+  // Polyfill localStorage & sessionStorage safely inside sandboxed iframe
   function createMemoryStorage() {
     var store = Object.create(null);
     return {
@@ -1786,9 +1899,555 @@ function buildInteractiveCardSrcDoc(
     } catch (_e2) {}
   }
 
+  var _origConsoleError = typeof console !== 'undefined' && typeof console.error === 'function' ? console.error.bind(console) : null;
+  var _origConsoleWarn = typeof console !== 'undefined' && typeof console.warn === 'function' ? console.warn.bind(console) : null;
+  var _origConsoleDebug = typeof console !== 'undefined' && typeof console.debug === 'function' ? console.debug.bind(console) : null;
+
+  var EXTERNAL_CDN_RE = /(?:magvarupdate|jsdelivr\\.net|unpkg\\.com|cdnjs\\.cloudflare\\.com|esm\\.sh|cdn\\.skypack\\.dev|fastly\\.jsdelivr\\.net|testingcf\\.jsdelivr\\.net|gcore\\.jsdelivr\\.net|raw\\.githubusercontent\\.com\\/[^\\s"']*(?:mvu|magvarupdate|tavern|sillytavern|cp32))/i;
+  var SUPPRESSED_ERR_RE = /(?:magvarupdate|jsdelivr\\.net|unpkg\\.com|cdnjs\\.cloudflare\\.com|esm\\.sh|cdn\\.skypack\\.dev|SecurityError|cross-origin frame|Blocked a frame with origin|Failed to read a named property .* from 'Window'|Failed to set a named property .* on 'Window')/i;
+  var CARD_INTERNAL_NOISE_RE = /(?:\\[CP32|\\bCP32(?:Runtime|Healer|Context|V5)?\\b|MVU\\]\\s*Tải MVU thất bại|Tải MVU thất bại|Tự chữa lành chưa xác nhận gửi|Tự chữa lành|Hiện tại không phải thẻ nhân vật bản sửa lỗi này|hiện tại không phải thẻ nhân vật|chưa xác nhận gửi|自愈)/i;
+
+  function isExternalCdnUrl(url) {
+    return typeof url === 'string' && Boolean(url) && EXTERNAL_CDN_RE.test(url);
+  }
+  function extractErrTxt(err) {
+    if (err == null) return '';
+    if (typeof err === 'string') return err;
+    if (typeof err === 'object') {
+      var joined = [err.name, err.message, err.filename, err.stack, err.reason]
+        .filter(function(v) { return v != null; })
+        .map(function(v) { return String(v); })
+        .join(' ');
+      if (joined.trim()) return joined;
+      try { return JSON.stringify(err) || String(err); } catch (e) { return String(err); }
+    }
+    return String(err);
+  }
+  function isSuppressedCdnOrFrameError(err) {
+    var txt = extractErrTxt(err);
+    if (!txt) return false;
+    if (SUPPRESSED_ERR_RE.test(txt)) return true;
+    if (/(?:dynamically imported module|Failed to fetch|Load failed|NetworkError)/i.test(txt) &&
+        /(?:jsdelivr|unpkg|cdnjs|esm\\.sh|skypack|magvarupdate|mvu)/i.test(txt)) {
+      return true;
+    }
+    return false;
+  }
+  function isCardInternalNoise(err) {
+    var txt = extractErrTxt(err);
+    return Boolean(txt && CARD_INTERNAL_NOISE_RE.test(txt));
+  }
+  window.__arkIsSuppressedCdnError = isSuppressedCdnOrFrameError;
+  window.__arkIsCardInternalNoise = isCardInternalNoise;
+
+  var _wrappedCardConsoleError = function() {
+    var args = Array.prototype.slice.call(arguments);
+    var joined = args.map(extractErrTxt).join(' ');
+    if (isCardInternalNoise(joined)) {
+      return;
+    }
+    if (isSuppressedCdnOrFrameError(joined)) {
+      if (_origConsoleDebug) _origConsoleDebug.apply(console, ['[Ark Card Compat]'].concat(args));
+      return;
+    }
+    if (_origConsoleWarn) {
+      _origConsoleWarn.apply(console, ['[Ark Card Script]'].concat(args));
+    } else if (_origConsoleDebug) {
+      _origConsoleDebug.apply(console, ['[Ark Card Script]'].concat(args));
+    }
+  };
+  if (typeof console !== 'undefined' && !console.__arkCardErrorWrapped) {
+    try {
+      console.error = _wrappedCardConsoleError;
+      console.__arkCardErrorWrapped = true;
+    } catch (_ce) {}
+  }
+  var safeCardConsole = typeof Proxy === 'function' && typeof console !== 'undefined'
+    ? new Proxy(console, {
+        get: function(t, prop) {
+          if (prop === 'error') return _wrappedCardConsoleError;
+          var v = Reflect.get(t, prop, t);
+          return typeof v === 'function' ? v.bind(t) : v;
+        }
+      })
+    : console;
+  window.__arkSafeConsole = safeCardConsole;
+
+  function createEmptyCdnResponse() {
+    var emptyText = '/* Ark Lite internal MVU compat stub */';
+    try {
+      if (typeof Response === 'function') {
+        var r = new Response(emptyText, { status: 200, headers: { 'Content-Type': 'application/javascript' } });
+        r.json = function() { return Promise.resolve({}); };
+        return r;
+      }
+    } catch (e) {}
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: function() { return Promise.resolve(emptyText); },
+      json: function() { return Promise.resolve({}); },
+      arrayBuffer: function() { return Promise.resolve(new ArrayBuffer(0)); },
+      blob: function() { return Promise.resolve(new Blob([])); },
+      clone: createEmptyCdnResponse
+    };
+  }
+
+  if (typeof window.fetch === 'function') {
+    var _origFetch = window.fetch.bind(window);
+    window.fetch = function(input, init) {
+      var urlStr = '';
+      try {
+        if (typeof input === 'string') urlStr = input;
+        else if (input && typeof input.url === 'string') urlStr = input.url;
+        else if (input && typeof input.href === 'string') urlStr = input.href;
+        else urlStr = String(input || '');
+      } catch (e) {}
+      if (isExternalCdnUrl(urlStr)) {
+        return _origFetch(input, init).then(function(res) {
+          if (!res || !res.ok) {
+            console.debug('[Ark Card Compat] External CDN non-OK bypassed:', urlStr, res && res.status);
+            return createEmptyCdnResponse();
+          }
+          return res;
+        }).catch(function(err) {
+          console.debug('[Ark Card Compat] External CDN fetch bypassed:', urlStr, err);
+          return createEmptyCdnResponse();
+        });
+      }
+      return _origFetch(input, init);
+    };
+  }
+
+  function createSafeCompatProxy(target, label) {
+    if (typeof Proxy !== 'function' || !target || (typeof target !== 'object' && typeof target !== 'function')) {
+      return target;
+    }
+    return new Proxy(target, {
+      get: function(t, prop) {
+        try {
+          return Reflect.get(t, prop, t);
+        } catch (err) {
+          console.debug('[Ark ST Compat:' + label + '] safe get', String(prop), err);
+          return undefined;
+        }
+      },
+      set: function(t, prop, val) {
+        try {
+          return Reflect.set(t, prop, val, t);
+        } catch (err) {
+          console.debug('[Ark ST Compat:' + label + '] safe set', String(prop), err);
+          return true;
+        }
+      },
+      has: function(t, prop) {
+        try { return Reflect.has(t, prop); } catch (e) { return false; }
+      },
+      deleteProperty: function(t, prop) {
+        try { return Reflect.deleteProperty(t, prop); } catch (e) { return true; }
+      },
+      apply: function(t, thisArg, args) {
+        try {
+          var res = Reflect.apply(t, thisArg, args);
+          if (res && typeof res === 'object' && typeof res.catch === 'function') {
+            return res.catch(function(err) {
+              console.debug('[Ark ST Compat:' + label + '] async call', err);
+              return undefined;
+            });
+          }
+          return res;
+        } catch (err) {
+          console.debug('[Ark ST Compat:' + label + '] call', err);
+          return undefined;
+        }
+      }
+    });
+  }
+
+  var NATIVE_BOUND_PROPS = {
+    addEventListener: 1, removeEventListener: 1, dispatchEvent: 1,
+    setTimeout: 1, clearTimeout: 1, setInterval: 1, clearInterval: 1,
+    requestAnimationFrame: 1, cancelAnimationFrame: 1, queueMicrotask: 1,
+    getComputedStyle: 1, matchMedia: 1, scrollTo: 1, scrollBy: 1,
+    focus: 1, blur: 1, postMessage: 1, atob: 1, btoa: 1, fetch: 1
+  };
+  if (typeof Proxy === 'function') {
+    var safeFrameProxy = new Proxy(window, {
+      get: function(t, prop) {
+        if (prop === 'window' || prop === 'self' || prop === 'globalThis' || prop === 'parent' || prop === 'top') {
+          return safeFrameProxy;
+        }
+        if (prop === 'console') {
+          return safeCardConsole;
+        }
+        try {
+          var val = Reflect.get(t, prop, t);
+          if (typeof val === 'function' && NATIVE_BOUND_PROPS[prop]) {
+            return val.bind(t);
+          }
+          return val;
+        } catch (err) {
+          console.debug('[Ark Card Compat:window] safe get', String(prop), err);
+          return undefined;
+        }
+      },
+      set: function(t, prop, val) {
+        if (prop === 'window' || prop === 'self' || prop === 'globalThis' || prop === 'parent' || prop === 'top') {
+          return true;
+        }
+        try { return Reflect.set(t, prop, val, t); } catch (e) { return true; }
+      },
+      has: function(t, prop) {
+        if (prop === 'window' || prop === 'self' || prop === 'globalThis' || prop === 'parent' || prop === 'top') return true;
+        try { return Reflect.has(t, prop); } catch (e) { return false; }
+      }
+    });
+    window.__arkSafeFrameProxy = safeFrameProxy;
+  } else {
+    window.__arkSafeFrameProxy = window;
+  }
+
+  // Pre-declare safe local SillyTavern & CP32 v4/v5 globals immediately before any card script executes
+  // so scripts (e.g. [Gắn HUD]) never probe window.parent / window.top and trigger cross-origin warnings.
+  try {
+    var storedExt = window.localStorage.getItem('ark_st_tavern_helper_extension_settings_v1');
+    window.__arkExtensionSettings = window.__arkExtensionSettings || (storedExt ? JSON.parse(storedExt) : {});
+  } catch (e) {
+    window.__arkExtensionSettings = window.__arkExtensionSettings || {};
+  }
+  window.__arkExtensionPrompts = window.__arkExtensionPrompts || Object.create(null);
+  window.extension_prompts = window.extension_prompts || Object.create(null);
+
+  var _saveSettingsTimer = null;
+  function saveSettingsDebounced() {
+    if (_saveSettingsTimer !== null) window.clearTimeout(_saveSettingsTimer);
+    _saveSettingsTimer = window.setTimeout(function() {
+      _saveSettingsTimer = null;
+      try {
+        window.localStorage.setItem('ark_st_tavern_helper_extension_settings_v1', JSON.stringify(window.__arkExtensionSettings || {}));
+      } catch (e) {}
+    }, 200);
+  }
+  window.saveSettingsDebounced = saveSettingsDebounced;
+
+  if (typeof window.setExtensionPrompt !== 'function') {
+    window.setExtensionPrompt = createSafeCompatProxy(function(key, value, position, depth, scan, role) {
+      var promptKey = String(key == null ? '' : key);
+      var promptVal = String(value == null ? '' : value);
+      if (!promptVal) {
+        delete window.__arkExtensionPrompts[promptKey];
+        delete window.extension_prompts[promptKey];
+        return;
+      }
+      var entry = {
+        value: promptVal,
+        position: position,
+        depth: depth,
+        scan: scan,
+        role: role,
+        updatedAt: Date.now()
+      };
+      window.__arkExtensionPrompts[promptKey] = entry;
+      window.extension_prompts[promptKey] = entry;
+    }, 'setExtensionPrompt');
+  }
+  if (typeof window.getExtensionPrompt !== 'function') {
+    window.getExtensionPrompt = function(key) {
+      var promptKey = String(key == null ? '' : key);
+      return window.__arkExtensionPrompts[promptKey] || window.extension_prompts[promptKey];
+    };
+  }
+
+  window.__arkGetStContext = window.__arkGetStContext || function() {
+    var charName = __arkMeta.name2 || 'Thế giới';
+    var playerName = __arkMeta.name1 || 'Người chơi';
+    return createSafeCompatProxy({
+      name1: playerName,
+      name2: charName,
+      this_chid: 0,
+      characterId: 0,
+      characters: [
+        {
+          name: charName,
+          description: __arkMeta.description || '',
+          avatar: 'default.png',
+          data: {
+            name: charName,
+            description: __arkMeta.description || '',
+            extensions: {}
+          }
+        }
+      ],
+      groupId: null,
+      groups: [],
+      chatId: 'ark_lite_active',
+      getCurrentChatId: function() { return 'ark_lite_active'; },
+      chat: window.__arkChatMessages || [],
+      variables: window.__cardVars || {},
+      extensionSettings: window.__arkExtensionSettings || {},
+      extensionPrompts: window.extension_prompts || {},
+      extension_prompts: window.extension_prompts || {},
+      saveSettingsDebounced: saveSettingsDebounced,
+      setExtensionPrompt: window.setExtensionPrompt,
+      getExtensionPrompt: window.getExtensionPrompt,
+      eventSource: window.eventSource,
+      event_types: window.tavern_events,
+      eventTypes: window.tavern_events,
+      executeSlashCommands: window.triggerSlash,
+      executeSlashCommandsWithOptions: window.executeSlashCommandsWithOptions,
+      substituteParams: typeof substituteStMacros === 'function' ? substituteStMacros : function(t) { return String(t || ''); },
+      chatMetadata: {},
+      chat_metadata: {},
+      onlineStatus: 'connected',
+      callGenericPopup: function() { return Promise.resolve(null); }
+    }, 'SillyTavern.context');
+  };
+
+  if (!window.SillyTavern || typeof window.SillyTavern !== 'object') {
+    window.SillyTavern = {};
+  }
+  window.SillyTavern.getContext = function() {
+    return window.__arkGetStContext();
+  };
+  if (typeof window.SillyTavern.setExtensionPrompt !== 'function') {
+    window.SillyTavern.setExtensionPrompt = window.setExtensionPrompt;
+  }
+  if (typeof window.SillyTavern.getExtensionPrompt !== 'function') {
+    window.SillyTavern.getExtensionPrompt = window.getExtensionPrompt;
+  }
+  window.SillyTavern.extensionSettings = window.SillyTavern.extensionSettings || window.__arkExtensionSettings;
+  window.SillyTavern.extensionPrompts = window.SillyTavern.extensionPrompts || window.extension_prompts;
+  window.SillyTavern.extension_prompts = window.SillyTavern.extension_prompts || window.extension_prompts;
+  window.SillyTavern.saveSettingsDebounced = window.SillyTavern.saveSettingsDebounced || saveSettingsDebounced;
+  window.SillyTavern.isArkCompatStub = true;
+  try {
+    Object.defineProperties(window.SillyTavern, {
+      characters: { configurable: true, enumerable: true, get: function() { return window.__arkGetStContext().characters; } },
+      this_chid: { configurable: true, enumerable: true, get: function() { return 0; } },
+      chat: { configurable: true, enumerable: true, get: function() { return window.__arkChatMessages; } },
+      name1: { configurable: true, enumerable: true, get: function() { return __arkMeta.name1 || 'Người chơi'; } },
+      name2: { configurable: true, enumerable: true, get: function() { return __arkMeta.name2 || 'Thế giới'; } }
+    });
+  } catch (e) {}
+  window.SillyTavern = createSafeCompatProxy(window.SillyTavern, 'SillyTavern');
+
+  if (typeof window.CP32Healer === 'undefined') {
+    (function initCp32HealerStub() {
+      var healerErrors = [];
+      var healer = {
+        version: '5.0.0',
+        VERSION: '5.0.0',
+        ready: true,
+        isReady: true,
+        initialized: true,
+        enabled: true,
+        active: true,
+        isArkCompatStub: true,
+        init: function() { return Promise.resolve(healer); },
+        start: function() { return healer; },
+        stop: function() { return healer; },
+        enable: function() { return healer; },
+        disable: function() { return healer; },
+        heal: function() { return Promise.resolve({ ok: true, healed: 0, issues: [] }); },
+        repair: function() { return Promise.resolve({ ok: true, repaired: 0, issues: [] }); },
+        fix: function() { return Promise.resolve({ ok: true, fixed: 0, issues: [] }); },
+        check: function() { return { ok: true, healthy: true, issues: [] }; },
+        diagnose: function() { return { ok: true, healthy: true, issues: [] }; },
+        scan: function() { return { ok: true, healthy: true, issues: [] }; },
+        recover: function() { return Promise.resolve({ ok: true, recovered: false }); },
+        run: function() { return Promise.resolve({ ok: true, healed: 0 }); },
+        tick: function() { return true; },
+        pulse: function() { return true; },
+        ping: function() { return true; },
+        watch: function() { return { stop: function() {} }; },
+        unwatch: function() {},
+        reset: function() {},
+        getStatus: function() {
+          return { ready: true, healthy: true, enabled: true, errorCount: healerErrors.length };
+        },
+        status: function() {
+          return { ready: true, healthy: true, enabled: true, errorCount: healerErrors.length };
+        },
+        getReport: function() { return { ok: true, healthy: true, errors: healerErrors.slice() }; },
+        getErrors: function() { return healerErrors.slice(); },
+        clearErrors: function() { healerErrors.length = 0; },
+        logError: function(err) { healerErrors.push(err); },
+        whenReady: function(cb) {
+          if (typeof cb === 'function') {
+            try { cb(healer); } catch (err) { if (window.__arkReportCardError) window.__arkReportCardError(err, 'CP32Healer'); }
+          }
+          return Promise.resolve(healer);
+        },
+        onReady: function(cb) { return healer.whenReady(cb); },
+        on: function(ev, cb) { return window.eventOn ? window.eventOn(ev, cb) : { stop: function() {} }; },
+        once: function(ev, cb) { return window.eventOnce ? window.eventOnce(ev, cb) : { stop: function() {} }; },
+        off: function(ev, cb) { if (window.eventRemoveListener) window.eventRemoveListener(ev, cb); },
+        emit: function(ev) {
+          if (!window.eventEmit) return Promise.resolve();
+          return window.eventEmit.apply(null, arguments);
+        }
+      };
+      window.CP32Healer = healer;
+    })();
+  }
+
+  if (typeof window.CP32Context === 'undefined') {
+    (function initCp32ContextStub() {
+      var ctxStub = {
+        version: '5.0.0',
+        VERSION: '5.0.0',
+        ready: true,
+        isReady: true,
+        initialized: true,
+        isArkCompatStub: true,
+        getContext: function() { return window.SillyTavern.getContext(); },
+        getSillyTavernContext: function() { return window.SillyTavern.getContext(); },
+        get TavernHelper() { return window.TavernHelper; },
+        get SillyTavern() { return window.SillyTavern; },
+        get CP32Runtime() { return window.CP32Runtime; },
+        get chat() { return window.SillyTavern.getContext().chat; },
+        get characters() { return window.SillyTavern.getContext().characters || []; },
+        get name1() { return window.SillyTavern.getContext().name1; },
+        get name2() { return window.SillyTavern.getContext().name2; },
+        get extensionSettings() { return window.__arkExtensionSettings || {}; },
+        get extensionPrompts() { return window.extension_prompts || {}; },
+        get chatMetadata() { return {}; },
+        get chat_metadata() { return {}; },
+        setExtensionPrompt: function() { return window.setExtensionPrompt.apply(null, arguments); },
+        getExtensionPrompt: function(k) { return window.getExtensionPrompt(k); },
+        getChatMessages: function(r) { return window.getChatMessages ? window.getChatMessages(r) : (window.__arkChatMessages || []); },
+        setChatMessages: function() { return window.setChatMessages ? window.setChatMessages.apply(null, arguments) : Promise.resolve(); },
+        setChatMessage: function() { return window.setChatMessage ? window.setChatMessage.apply(null, arguments) : Promise.resolve(); },
+        getLastMessageId: function() { return window.getLastMessageId ? window.getLastMessageId() : 0; },
+        getVariables: function() { return window.getVariables ? window.getVariables() : Object.assign({}, window.__cardVars || {}); },
+        getVars: function() { return window.getVariables ? window.getVariables() : Object.assign({}, window.__cardVars || {}); },
+        getState: function() { return window.getVariables ? window.getVariables() : Object.assign({}, window.__cardVars || {}); },
+        getVar: function(k, fb) {
+          var v = window.getVar ? window.getVar(k) : (window.__cardVars ? window.__cardVars[k] : undefined);
+          return v !== undefined ? v : fb;
+        },
+        setVar: function(k, v) { return window.setVar ? window.setVar(k, v) : v; },
+        setVars: function(p) { return window.insertOrAssignVariables ? window.insertOrAssignVariables(p) : p; },
+        setVariables: function(p) { return window.insertOrAssignVariables ? window.insertOrAssignVariables(p) : p; },
+        replaceVariables: function(n) { return window.replaceVariables ? window.replaceVariables(n) : n; },
+        insertOrAssignVariables: function(p) { return window.insertOrAssignVariables ? window.insertOrAssignVariables(p) : p; },
+        deleteVariable: function(k) { return window.deleteVariable ? window.deleteVariable(k) : undefined; },
+        triggerSlash: function(c) { return window.triggerSlash ? window.triggerSlash(c) : Promise.resolve(''); },
+        slash: function(c) { return window.triggerSlash ? window.triggerSlash(c) : Promise.resolve(''); },
+        exec: function(c) { return window.triggerSlash ? window.triggerSlash(c) : Promise.resolve(''); },
+        eventOn: function(ev, cb) { return window.eventOn ? window.eventOn(ev, cb) : { stop: function() {} }; },
+        eventOnce: function(ev, cb) { return window.eventOnce ? window.eventOnce(ev, cb) : { stop: function() {} }; },
+        eventEmit: function() { return window.eventEmit ? window.eventEmit.apply(null, arguments) : Promise.resolve(); },
+        eventRemoveListener: function(ev, cb) { if (window.eventRemoveListener) window.eventRemoveListener(ev, cb); },
+        on: function(ev, cb) { return window.eventOn ? window.eventOn(ev, cb) : { stop: function() {} }; },
+        once: function(ev, cb) { return window.eventOnce ? window.eventOnce(ev, cb) : { stop: function() {} }; },
+        off: function(ev, cb) { if (window.eventRemoveListener) window.eventRemoveListener(ev, cb); },
+        emit: function() { return window.eventEmit ? window.eventEmit.apply(null, arguments) : Promise.resolve(); },
+        init: function() { return Promise.resolve(ctxStub); },
+        whenReady: function(cb) {
+          if (typeof cb === 'function') {
+            try { cb(ctxStub); } catch (err) { if (window.__arkReportCardError) window.__arkReportCardError(err, 'CP32Context'); }
+          }
+          return Promise.resolve(ctxStub);
+        },
+        onReady: function(cb) { return ctxStub.whenReady(cb); }
+      };
+      window.CP32Context = ctxStub;
+    })();
+  }
+
+  if (typeof window.CP32V5 === 'undefined') {
+    (function initCp32V5Stub() {
+      var v5Stub = {
+        version: '5.0.0',
+        VERSION: '5.0.0',
+        ver: '5.0',
+        major: 5,
+        minor: 0,
+        apiVersion: 5,
+        ready: true,
+        isReady: true,
+        initialized: true,
+        isArkCompatStub: true,
+        get runtime() { return window.CP32Runtime; },
+        get context() { return window.CP32Context; },
+        get healer() { return window.CP32Healer; },
+        get SillyTavern() { return window.SillyTavern; },
+        get TavernHelper() { return window.TavernHelper; },
+        getContext: function() { return window.SillyTavern.getContext(); },
+        setExtensionPrompt: function() { return window.setExtensionPrompt.apply(null, arguments); },
+        getExtensionPrompt: function(k) { return window.getExtensionPrompt(k); },
+        init: function() { return Promise.resolve(v5Stub); },
+        whenReady: function(cb) {
+          if (typeof cb === 'function') {
+            try { cb(v5Stub); } catch (err) { if (window.__arkReportCardError) window.__arkReportCardError(err, 'CP32V5'); }
+          }
+          return Promise.resolve(v5Stub);
+        },
+        onReady: function(cb) { return v5Stub.whenReady(cb); },
+        checkVersion: function(minVer) {
+          var parts = String(minVer || '5.0').split('.').map(function(n) { return parseInt(n, 10) || 0; });
+          return (parts[0] || 0) <= 5;
+        },
+        hasTavernHelper: function() { return Boolean(window.TavernHelper); },
+        getVars: function() { return window.getVariables ? window.getVariables() : Object.assign({}, window.__cardVars || {}); },
+        getVariables: function() { return window.getVariables ? window.getVariables() : Object.assign({}, window.__cardVars || {}); },
+        getState: function() { return window.getVariables ? window.getVariables() : Object.assign({}, window.__cardVars || {}); },
+        getData: function() { return window.getVariables ? window.getVariables() : Object.assign({}, window.__cardVars || {}); },
+        setVars: function(p) { return window.insertOrAssignVariables ? window.insertOrAssignVariables(p) : p; },
+        setVariables: function(p) { return window.insertOrAssignVariables ? window.insertOrAssignVariables(p) : p; },
+        setState: function(p) { return window.insertOrAssignVariables ? window.insertOrAssignVariables(p) : p; },
+        replaceVariables: function(n) { return window.replaceVariables ? window.replaceVariables(n) : n; },
+        insertOrAssignVariables: function(p) { return window.insertOrAssignVariables ? window.insertOrAssignVariables(p) : p; },
+        getVar: function(k, fb) {
+          var v = window.getVar ? window.getVar(k) : (window.__cardVars ? window.__cardVars[k] : undefined);
+          return v !== undefined ? v : fb;
+        },
+        setVar: function(k, v) { return window.setVar ? window.setVar(k, v) : v; },
+        deleteVar: function(k) { return window.deleteVariable ? window.deleteVariable(k) : undefined; },
+        deleteVariable: function(k) { return window.deleteVariable ? window.deleteVariable(k) : undefined; },
+        getChatMessages: function(r) { return window.getChatMessages ? window.getChatMessages(r) : (window.__arkChatMessages || []); },
+        setChatMessages: function() { return window.setChatMessages ? window.setChatMessages.apply(null, arguments) : Promise.resolve(); },
+        setChatMessage: function() { return window.setChatMessage ? window.setChatMessage.apply(null, arguments) : Promise.resolve(); },
+        getLastMessageId: function() { return window.getLastMessageId ? window.getLastMessageId() : 0; },
+        triggerSlash: function(c) { return window.triggerSlash ? window.triggerSlash(c) : Promise.resolve(''); },
+        slash: function(c) { return window.triggerSlash ? window.triggerSlash(c) : Promise.resolve(''); },
+        exec: function(c) { return window.triggerSlash ? window.triggerSlash(c) : Promise.resolve(''); },
+        on: function(ev, cb) { return window.eventOn ? window.eventOn(ev, cb) : { stop: function() {} }; },
+        once: function(ev, cb) { return window.eventOnce ? window.eventOnce(ev, cb) : { stop: function() {} }; },
+        off: function(ev, cb) { if (window.eventRemoveListener) window.eventRemoveListener(ev, cb); },
+        emit: function() { return window.eventEmit ? window.eventEmit.apply(null, arguments) : Promise.resolve(); },
+        getHudContainer: function() {
+          return document.querySelector('[data-fv="hud"]') || document.querySelector('[data-fv]');
+        },
+        mount: function(target, data) {
+          if (window.CP32Runtime && typeof window.CP32Runtime.mount === 'function') {
+            return window.CP32Runtime.mount(target, data);
+          }
+          return v5Stub.getHudContainer();
+        },
+        mountHud: function(target, data) { return v5Stub.mount(target || '[data-fv="hud"]', data); },
+        render: function(target, data) { return v5Stub.mount(target, data); },
+        renderHud: function(target, data) { return v5Stub.mountHud(target, data); },
+        refresh: function() { if (window.CP32Runtime && window.CP32Runtime.refresh) window.CP32Runtime.refresh(); return v5Stub; },
+        update: function() { if (window.CP32Runtime && window.CP32Runtime.update) window.CP32Runtime.update(); return v5Stub; },
+        toast: function(msg, level) { showCardToast(msg, level || 'info'); },
+        notify: function(msg, level) { showCardToast(msg, level || 'info'); },
+        register: function() { return v5Stub; },
+        registerPlugin: function() { return v5Stub; },
+        use: function() { return v5Stub; }
+      };
+      window.CP32V5 = v5Stub;
+    })();
+  }
+
   function postToParent(payload) {
     try {
-      window.parent.postMessage(Object.assign({ instanceId: INSTANCE_ID }, payload), '*');
+      var targetParent = _realParentWin || (window.parent && window.parent !== window ? window.parent : null);
+      if (targetParent && typeof targetParent.postMessage === 'function') {
+        targetParent.postMessage(Object.assign({ instanceId: INSTANCE_ID }, payload), '*');
+      }
     } catch (e) {}
   }
 
@@ -1846,6 +2505,13 @@ function buildInteractiveCardSrcDoc(
   }
 
   window.__arkReportCardError = function(err, contextLabel) {
+    if (isSuppressedCdnOrFrameError(err)) {
+      console.debug('[Ark Card Compat] Suppressed card CDN/frame error:', contextLabel || '', err);
+      return;
+    }
+    if (isCardInternalNoise(err)) {
+      return;
+    }
     var msg = '';
     if (err && typeof err === 'object') {
       if (typeof err.message === 'string' && err.message) msg = err.message;
@@ -1857,6 +2523,13 @@ function buildInteractiveCardSrcDoc(
       }
     } else {
       msg = String(err || 'Lỗi không xác định');
+    }
+    if (isSuppressedCdnOrFrameError(msg)) {
+      console.debug('[Ark Card Compat] Suppressed card CDN/frame message:', msg);
+      return;
+    }
+    if (isCardInternalNoise(msg)) {
+      return;
     }
     if (contextLabel && msg.indexOf(contextLabel) === -1) {
       msg = contextLabel + ': ' + msg;
@@ -1870,16 +2543,61 @@ function buildInteractiveCardSrcDoc(
     renderErrorBanner();
   };
 
+  var _prevCardOnError = window.onerror;
+  window.onerror = function(message, source, lineno, colno, error) {
+    var candidate = error || message || source;
+    if (isSuppressedCdnOrFrameError(candidate)) {
+      console.debug('[Ark Card Compat] Suppressed card onerror:', candidate);
+      return true;
+    }
+    if (isCardInternalNoise(candidate)) {
+      return true;
+    }
+    if (typeof _prevCardOnError === 'function') {
+      return _prevCardOnError.call(this, message, source, lineno, colno, error);
+    }
+    return false;
+  };
+
   window.addEventListener('error', function(ev) {
+    var tgt = ev && ev.target;
+    var tgtSrc = tgt && tgt.getAttribute ? (tgt.getAttribute('src') || tgt.getAttribute('href') || '') : '';
+    var errObj = ev && (ev.error || ev.message || ev.filename);
+    if ((tgtSrc && isExternalCdnUrl(tgtSrc)) || isSuppressedCdnOrFrameError(errObj)) {
+      if (ev.preventDefault) ev.preventDefault();
+      if (ev.stopPropagation) ev.stopPropagation();
+      if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+      console.debug('[Ark Card Compat] Suppressed external CDN/frame error event:', tgtSrc || (ev && (ev.message || ev.error)));
+      return;
+    }
+    if (isCardInternalNoise(errObj)) {
+      if (ev.preventDefault) ev.preventDefault();
+      if (ev.stopPropagation) ev.stopPropagation();
+      if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+      return;
+    }
     if (ev && (ev.error || ev.message)) {
       window.__arkReportCardError(ev.error || ev);
     }
-  });
+  }, true);
   window.addEventListener('unhandledrejection', function(ev) {
+    if (ev && isSuppressedCdnOrFrameError(ev.reason)) {
+      if (ev.preventDefault) ev.preventDefault();
+      if (ev.stopPropagation) ev.stopPropagation();
+      if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+      console.debug('[Ark Card Compat] Suppressed unhandled external CDN rejection:', ev.reason);
+      return;
+    }
+    if (ev && isCardInternalNoise(ev.reason)) {
+      if (ev.preventDefault) ev.preventDefault();
+      if (ev.stopPropagation) ev.stopPropagation();
+      if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+      return;
+    }
     if (ev && ev.reason !== undefined) {
       window.__arkReportCardError(ev.reason, 'Async');
     }
-  });
+  }, true);
 
   (function wrapReadyListeners() {
     var origDocAdd = document.addEventListener.bind(document);
@@ -1915,6 +2633,13 @@ function buildInteractiveCardSrcDoc(
   function showCardToast(msg, level) {
     var clean = String(msg || '').replace(/\\s+/g, ' ').trim();
     if (!clean) return;
+    if (isSuppressedCdnOrFrameError(clean)) {
+      console.debug('[Ark Card Compat]', clean);
+      return;
+    }
+    if (isCardInternalNoise(clean)) {
+      return;
+    }
     try {
       var mount = function() {
         var host = document.body || document.documentElement;
@@ -2124,19 +2849,38 @@ function buildInteractiveCardSrcDoc(
         var item = pendingScripts[k];
         var newScript = document.createElement('script');
         if (item.src && !item.code.trim()) {
+          if (isExternalCdnUrl(item.src)) {
+            newScript.onerror = function(ev) {
+              if (ev && ev.preventDefault) ev.preventDefault();
+              console.debug('[Ark Card Compat] External script CDN load bypassed:', item.src);
+              return true;
+            };
+          }
           newScript.src = item.src;
           host.appendChild(newScript);
           continue;
         }
         var normCode = String(item.code || '')
+          .replace(/^[ \\t]*import\\s+(?:[^;\\n]*?\\s+from\\s+)?(['"])(https?:\\/\\/[^'"]*magvarupdate[^'"]*)\\1\\s*;?/gim, '/* [Ark Card Compat] bypassed external MVU import */')
           .replace(/^([ \\t]*)export\\s+default\\s+(?=(?:async\\s+)?function\\b|class\\b)/gm, '$1')
           .replace(/^([ \\t]*)export\\s+(?=(?:async\\s+)?function\\b|const\\b|let\\b|var\\b|class\\b)/gm, '$1');
         var exp = exportTopLevelIdentifiersFromSource(normCode);
-        newScript.textContent =
+        var innerCode =
           'try {\\n' + normCode + '\\n' + exp.inTry + '\\n} catch (e) {\\n' +
-          '  console.warn("[Card Script]", e);\\n' +
-          '  if (typeof window.__arkReportCardError === "function") { window.__arkReportCardError(e, "Card Script"); }\\n' +
+          '  if (typeof window.__arkIsSuppressedCdnError === "function" && window.__arkIsSuppressedCdnError(e)) {\\n' +
+          '    console.debug("[Ark Card Compat]", e);\\n' +
+          '  } else {\\n' +
+          '    console.warn("[Card Script]", e);\\n' +
+          '    if (typeof window.__arkReportCardError === "function") { window.__arkReportCardError(e, "Card Script"); }\\n' +
+          '  }\\n' +
           '}' + (exp.inFinally ? ' finally {\\n' + exp.inFinally + '\\n}' : '');
+        var hasFrameDecl = /(?:^|[;\\n\\r{}])\\s*(?:var|let|const|function(?:\\s*\\*)?|class)\\s+(?:window|self|globalThis|parent|top)\\b/.test(normCode);
+        var hasConsoleDecl = /(?:^|[;\\n\\r{}])\\s*(?:var|let|const|function(?:\\s*\\*)?|class)\\s+console\\b/.test(normCode);
+        newScript.textContent = hasFrameDecl
+          ? innerCode
+          : hasConsoleDecl
+            ? '(function(){var __arkW=window.__arkSafeFrameProxy||window;(function(window,self,globalThis,parent,top){\\n' + innerCode + '\\n})(__arkW,__arkW,__arkW,__arkW,__arkW);})();'
+            : '(function(){var __arkW=window.__arkSafeFrameProxy||window;var __arkC=window.__arkSafeConsole||console;(function(window,self,globalThis,parent,top,console){\\n' + innerCode + '\\n})(__arkW,__arkW,__arkW,__arkW,__arkW,__arkC);})();';
         host.appendChild(newScript);
       }
 
@@ -2300,17 +3044,17 @@ function buildInteractiveCardSrcDoc(
     syncVarsToParent(false);
     return v;
   };
-  window.getVariables = function() {
+  window.getVariables = createSafeCompatProxy(function() {
     return Object.assign({}, window.__cardVars);
-  };
+  }, 'getVariables');
   window.getAllVariables = window.getVariables;
-  window.replaceVariables = function(nextVars) {
+  window.replaceVariables = createSafeCompatProxy(function(nextVars) {
     if (nextVars && typeof nextVars === 'object') {
       window.__cardVars = Object.assign({}, nextVars);
       syncVarsToParent(true);
     }
     return window.__cardVars;
-  };
+  }, 'replaceVariables');
   window.insertOrAssignVariables = function(patch) {
     if (patch && typeof patch === 'object') {
       window.__cardVars = Object.assign({}, window.__cardVars, patch);
@@ -2449,46 +3193,48 @@ function buildInteractiveCardSrcDoc(
   };
 
   var _listeners = {};
-  window.eventOn = function(ev, cb) {
+  window.eventOn = createSafeCompatProxy(function(ev, cb) {
     if (!ev || typeof cb !== 'function') return { stop: function(){} };
     (_listeners[ev] = _listeners[ev] || []).push(cb);
     return {
       stop: function() { window.eventRemoveListener(ev, cb); }
     };
-  };
-  window.eventOnce = function(ev, cb) {
+  }, 'eventOn');
+  window.eventOnce = createSafeCompatProxy(function(ev, cb) {
     if (!ev || typeof cb !== 'function') return { stop: function(){} };
     var wrap = function() {
       window.eventRemoveListener(ev, wrap);
       return cb.apply(null, arguments);
     };
     return window.eventOn(ev, wrap);
-  };
-  window.eventRemoveListener = function(ev, cb) {
+  }, 'eventOnce');
+  window.eventRemoveListener = createSafeCompatProxy(function(ev, cb) {
     var list = _listeners[ev];
     if (!list) return;
     var idx = list.indexOf(cb);
     if (idx >= 0) list.splice(idx, 1);
-  };
+  }, 'eventRemoveListener');
   window.eventClearEvent = function(ev) {
     delete _listeners[ev];
   };
-  window.eventEmit = function(ev) {
+  window.eventEmit = createSafeCompatProxy(function(ev) {
     var args = Array.prototype.slice.call(arguments, 1);
     var list = (_listeners[ev] || []).slice();
     for (var i = 0; i < list.length; i++) {
       try { list[i].apply(null, args); } catch (e) { window.__arkReportCardError(e, 'Event ' + ev); }
     }
     return Promise.resolve();
-  };
-  window.eventSource = {
+  }, 'eventEmit');
+  window.eventSource = createSafeCompatProxy({
     on: window.eventOn,
     once: window.eventOnce,
     emit: window.eventEmit,
     removeListener: window.eventRemoveListener,
+    off: window.eventRemoveListener,
     makeLast: window.eventOn,
-    makeFirst: window.eventOn
-  };
+    makeFirst: window.eventOn,
+    clearEvent: window.eventClearEvent
+  }, 'eventSource');
   window.tavern_events = {
     APP_READY: 'app_ready',
     CHAT_CHANGED: 'chat_id_changed',
@@ -2540,6 +3286,8 @@ function buildInteractiveCardSrcDoc(
     getScriptButtons: function() { return []; },
     replaceScriptButtons: function() {},
     formatAsTavernRegexedString: function(s) { return String(s == null ? '' : s); },
+    setExtensionPrompt: window.setExtensionPrompt,
+    getExtensionPrompt: window.getExtensionPrompt,
     errorCatched: function(fn) { return fn; },
     generate: function(opts) {
       var promptText = typeof opts === 'string' ? opts : (opts && (opts.user_input || opts.prompt || opts.injects && opts.injects[0] && opts.injects[0].content) || '');
@@ -2602,12 +3350,15 @@ function buildInteractiveCardSrcDoc(
     };
   }
 
-  // Lightweight lodash (_) shim for cards expecting SillyTavern's global lodash
+  // Expose real Lodash (_) from parent window when available; fallback to lightweight shim otherwise
+  if (typeof window._ === 'undefined' && _realParentWin && _realParentWin._) {
+    try { window._ = _realParentWin._; } catch (e) {}
+  }
   if (typeof window._ === 'undefined') {
-    window._ = {
+    window._ = createSafeCompatProxy({
       get: function(obj, path, def) {
         if (obj == null) return def;
-        var parts = Array.isArray(path) ? path : String(path || '').replace(/\\[(\\d+)\\]/g, '.$1').split('.').filter(Boolean);
+        var parts = Array.isArray(path) ? path : String(path || '').replace(/\\[(\\d+)\\]/g, '.$1').replace(/\\[['"]([^'"]+)['"]\\]/g, '.$1').split('.').filter(Boolean);
         var cur = obj;
         for (var i = 0; i < parts.length; i++) {
           if (cur != null && typeof cur === 'object' && parts[i] in cur) cur = cur[parts[i]];
@@ -2617,10 +3368,12 @@ function buildInteractiveCardSrcDoc(
       },
       set: function(obj, path, val) {
         if (!obj || typeof obj !== 'object') return obj;
-        var parts = Array.isArray(path) ? path : String(path || '').replace(/\\[(\\d+)\\]/g, '.$1').split('.').filter(Boolean);
+        var parts = Array.isArray(path) ? path : String(path || '').replace(/\\[(\\d+)\\]/g, '.$1').replace(/\\[['"]([^'"]+)['"]\\]/g, '.$1').split('.').filter(Boolean);
         var cur = obj;
         for (var i = 0; i < parts.length - 1; i++) {
-          if (!cur[parts[i]] || typeof cur[parts[i]] !== 'object') cur[parts[i]] = {};
+          if (!cur[parts[i]] || typeof cur[parts[i]] !== 'object') {
+            cur[parts[i]] = /^\\d+$/.test(parts[i + 1]) ? [] : {};
+          }
           cur = cur[parts[i]];
         }
         if (parts.length > 0) cur[parts[parts.length - 1]] = val;
@@ -2647,6 +3400,21 @@ function buildInteractiveCardSrcDoc(
         }
         return out;
       },
+      defaultsDeep: function(target) {
+        var out = target && typeof target === 'object' ? target : {};
+        for (var i = 1; i < arguments.length; i++) {
+          var src = arguments[i];
+          if (!src || typeof src !== 'object') continue;
+          Object.keys(src).forEach(function(k) {
+            if (out[k] === undefined) {
+              out[k] = window._.cloneDeep(src[k]);
+            } else if (src[k] && typeof src[k] === 'object' && !Array.isArray(src[k]) && out[k] && typeof out[k] === 'object' && !Array.isArray(out[k])) {
+              window._.defaultsDeep(out[k], src[k]);
+            }
+          });
+        }
+        return out;
+      },
       isEqual: function(a, b) {
         if (a === b) return true;
         try { return JSON.stringify(a) === JSON.stringify(b); } catch (e) { return false; }
@@ -2662,11 +3430,13 @@ function buildInteractiveCardSrcDoc(
       },
       debounce: function(fn, wait) {
         var t = null;
-        return function() {
+        var d = function() {
           var ctx = this, args = arguments;
           window.clearTimeout(t);
-          t = window.setTimeout(function() { fn.apply(ctx, args); }, wait || 0);
+          t = window.setTimeout(function() { t = null; fn.apply(ctx, args); }, wait || 0);
         };
+        d.cancel = function() { window.clearTimeout(t); t = null; };
+        return d;
       },
       throttle: function(fn, wait) {
         var last = 0;
@@ -2677,8 +3447,34 @@ function buildInteractiveCardSrcDoc(
             return fn.apply(this, arguments);
           }
         };
+      },
+      uniq: function(arr) {
+        if (!Array.isArray(arr)) return [];
+        var out = [];
+        for (var i = 0; i < arr.length; i++) if (out.indexOf(arr[i]) === -1) out.push(arr[i]);
+        return out;
+      },
+      flatten: function(arr) {
+        if (!Array.isArray(arr)) return [];
+        return Array.prototype.concat.apply([], arr);
+      },
+      pick: function(obj, keys) {
+        var out = {};
+        if (!obj || typeof obj !== 'object' || !Array.isArray(keys)) return out;
+        for (var i = 0; i < keys.length; i++) if (keys[i] in obj) out[keys[i]] = obj[keys[i]];
+        return out;
+      },
+      omit: function(obj, keys) {
+        var out = obj && typeof obj === 'object' ? Object.assign({}, obj) : {};
+        if (Array.isArray(keys)) for (var i = 0; i < keys.length; i++) delete out[keys[i]];
+        return out;
       }
-    };
+    }, '_');
+  }
+
+  // Expose real Zod v4 (window.z) from parent window (no manual Zod stub needed)
+  if (typeof window.z === 'undefined' && _realParentWin && _realParentWin.z) {
+    try { window.z = _realParentWin.z; } catch (e) {}
   }
 
   // CP32Runtime v4.0 compatibility bridge:
@@ -2687,8 +3483,8 @@ function buildInteractiveCardSrcDoc(
   (function installCp32RuntimeBridge() {
     var parentRealCp32 = null;
     try {
-      if (window.parent && window.parent !== window && window.parent.CP32Runtime && !window.parent.CP32Runtime.isArkCompatStub) {
-        parentRealCp32 = window.parent.CP32Runtime;
+      if (_realParentWin && _realParentWin.CP32Runtime && !_realParentWin.CP32Runtime.isArkCompatStub) {
+        parentRealCp32 = _realParentWin.CP32Runtime;
       }
     } catch (e) {}
 
@@ -2797,6 +3593,8 @@ function buildInteractiveCardSrcDoc(
           try { window.localStorage.removeItem('cp32_' + String(k)); } catch (e) {}
         }
       },
+      setExtensionPrompt: window.setExtensionPrompt,
+      getExtensionPrompt: window.getExtensionPrompt,
       toast: function(msg, level) { showCardToast(msg, level || 'info'); },
       notify: function(msg, level) { showCardToast(msg, level || 'info'); }
     };
@@ -2810,53 +3608,115 @@ function buildInteractiveCardSrcDoc(
     }, { once: true });
   })();
 
-  window.SillyTavern = {
-    getContext: function() {
-      return {
-        name1: 'Người chơi',
-        name2: 'Thế giới',
-        chat: window.__arkChatMessages,
-        variables: window.__cardVars,
-        eventSource: window.eventSource,
-        event_types: window.tavern_events,
-        executeSlashCommands: window.triggerSlash,
-        executeSlashCommandsWithOptions: window.executeSlashCommandsWithOptions,
-        substituteParams: substituteStMacros,
-        saveChat: function() {
-          var first = window.__arkChatMessages && window.__arkChatMessages[0];
-          if (first) {
-            var nextHtml = first.mes !== undefined ? first.mes : first.message;
-            if (typeof nextHtml === 'string') {
-              return window.setChatMessages([{ message_id: 0, message: nextHtml }]);
-            }
+  window.__arkGetStContext = function() {
+    var charName = __arkMeta.name2 || 'Thế giới';
+    var playerName = __arkMeta.name1 || 'Người chơi';
+    return createSafeCompatProxy({
+      name1: playerName,
+      name2: charName,
+      this_chid: 0,
+      characterId: 0,
+      characters: [
+        {
+          name: charName,
+          description: __arkMeta.description || '',
+          avatar: 'default.png',
+          data: {
+            name: charName,
+            description: __arkMeta.description || '',
+            extensions: {}
           }
-          return Promise.resolve();
-        },
-        reloadCurrentChat: function() {
-          var first = window.__arkChatMessages && window.__arkChatMessages[0];
-          if (first) {
-            var nextHtml = first.mes !== undefined ? first.mes : first.message;
-            if (typeof nextHtml === 'string') {
-              return window.setChatMessages([{ message_id: 0, message: nextHtml }]);
-            }
-          }
-          return Promise.resolve();
-        },
-        updateMessageBlock: function(id, msgObj) {
-          return window.setChatMessage(msgObj, typeof id === 'number' ? id : 0);
         }
-      };
-    }
+      ],
+      groupId: null,
+      groups: [],
+      chatId: 'ark_lite_active',
+      getCurrentChatId: function() { return 'ark_lite_active'; },
+      chat: window.__arkChatMessages,
+      variables: window.__cardVars,
+      extensionSettings: window.__arkExtensionSettings || {},
+      extensionPrompts: window.extension_prompts || {},
+      extension_prompts: window.extension_prompts || {},
+      saveSettingsDebounced: saveSettingsDebounced,
+      setExtensionPrompt: window.setExtensionPrompt,
+      getExtensionPrompt: window.getExtensionPrompt,
+      eventSource: window.eventSource,
+      event_types: window.tavern_events,
+      eventTypes: window.tavern_events,
+      executeSlashCommands: window.triggerSlash,
+      executeSlashCommandsWithOptions: window.executeSlashCommandsWithOptions,
+      substituteParams: substituteStMacros,
+      chatMetadata: {},
+      chat_metadata: {},
+      onlineStatus: 'connected',
+      callGenericPopup: function() { return Promise.resolve(null); },
+      saveChat: function() {
+        var first = window.__arkChatMessages && window.__arkChatMessages[0];
+        if (first) {
+          var nextHtml = first.mes !== undefined ? first.mes : first.message;
+          if (typeof nextHtml === 'string') {
+            return window.setChatMessages([{ message_id: 0, message: nextHtml }]);
+          }
+        }
+        return Promise.resolve();
+      },
+      reloadCurrentChat: function() {
+        var first = window.__arkChatMessages && window.__arkChatMessages[0];
+        if (first) {
+          var nextHtml = first.mes !== undefined ? first.mes : first.message;
+          if (typeof nextHtml === 'string') {
+            return window.setChatMessages([{ message_id: 0, message: nextHtml }]);
+          }
+        }
+        return Promise.resolve();
+      },
+      updateMessageBlock: function(id, msgObj) {
+        return window.setChatMessage(msgObj, typeof id === 'number' ? id : 0);
+      }
+    }, 'SillyTavern.context');
   };
-  window.toastr = {
+  var stCompatBase = {
+    getContext: window.__arkGetStContext,
+    setExtensionPrompt: window.setExtensionPrompt,
+    getExtensionPrompt: window.getExtensionPrompt,
+    extensionSettings: window.__arkExtensionSettings || {},
+    extensionPrompts: window.extension_prompts || {},
+    extension_prompts: window.extension_prompts || {},
+    saveSettingsDebounced: saveSettingsDebounced,
+    eventSource: window.eventSource,
+    event_types: window.tavern_events,
+    eventTypes: window.tavern_events,
+    isArkCompatStub: true
+  };
+  try {
+    Object.defineProperties(stCompatBase, {
+      characters: { configurable: true, enumerable: true, get: function() { return window.__arkGetStContext().characters; } },
+      this_chid: { configurable: true, enumerable: true, get: function() { return 0; } },
+      chat: { configurable: true, enumerable: true, get: function() { return window.__arkChatMessages; } },
+      name1: { configurable: true, enumerable: true, get: function() { return __arkMeta.name1 || 'Người chơi'; } },
+      name2: { configurable: true, enumerable: true, get: function() { return __arkMeta.name2 || 'Thế giới'; } }
+    });
+  } catch (e) {}
+  window.SillyTavern = createSafeCompatProxy(stCompatBase, 'SillyTavern');
+  window.toastr = createSafeCompatProxy({
     options: {},
     success: function(m, t){ showCardToast(t ? t + ': ' + m : m, 'success'); },
     info: function(m, t){ showCardToast(t ? t + ': ' + m : m, 'info'); },
     warning: function(m, t){ showCardToast(t ? t + ': ' + m : m, 'warning'); },
-    error: function(m, t){ showCardToast(t ? t + ': ' + m : m, 'error'); },
+    error: function(m, t){
+      var combined = [t, m].filter(Boolean).join(': ');
+      if (isSuppressedCdnOrFrameError(combined)) {
+        console.debug('[Ark Card Compat] Suppressed toastr error:', combined);
+        return;
+      }
+      if (isCardInternalNoise(combined)) {
+        return;
+      }
+      showCardToast(combined, 'error');
+    },
     clear: function(){ var el = document.getElementById('__ark_card_toast'); if (el) el.style.opacity = '0'; },
     remove: function(){ var el = document.getElementById('__ark_card_toast'); if (el) el.style.opacity = '0'; }
-  };
+  }, 'toastr');
   window.alert = function(m){ showCardToast(m, 'info'); };
   window.confirm = function(){ return true; };
 
@@ -3452,7 +4312,16 @@ function buildInteractiveCardSrcDoc(
   function isActionButtonCandidate(el) {
     if (!el || el.nodeType !== 1) return false;
     var tag = el.tagName.toLowerCase();
-    if (tag === 'button' || tag === 'summary' || tag === 'a') return true;
+    if (tag === 'summary' || tag === 'label') {
+      return (
+        el.hasAttribute('onclick') ||
+        el.hasAttribute('data-command') ||
+        el.hasAttribute('data-slash') ||
+        el.hasAttribute('data-send') ||
+        el.hasAttribute('data-choice')
+      );
+    }
+    if (tag === 'button' || tag === 'a') return true;
     if (tag === 'input') {
       var it = (el.getAttribute('type') || '').toLowerCase();
       return it === 'button' || it === 'submit';
@@ -3490,9 +4359,20 @@ function buildInteractiveCardSrcDoc(
     var classCandidate = null;
     while (cur && cur !== document.body && cur !== document.documentElement) {
       var tag = cur.tagName ? cur.tagName.toLowerCase() : '';
+      if (tag === 'summary' || tag === 'label') {
+        if (
+          cur.hasAttribute('onclick') ||
+          cur.hasAttribute('data-command') ||
+          cur.hasAttribute('data-slash') ||
+          cur.hasAttribute('data-send') ||
+          cur.hasAttribute('data-choice')
+        ) {
+          return cur;
+        }
+        return null;
+      }
       if (
         tag === 'button' ||
-        tag === 'summary' ||
         tag === 'a' ||
         (tag === 'input' && /^(?:button|submit)$/i.test(cur.getAttribute('type') || '')) ||
         (cur.getAttribute('role') || '').toLowerCase() === 'button' ||
@@ -3704,12 +4584,23 @@ function buildInteractiveCardSrcDoc(
     }
 
     // 2. Static / unhandled button fallback: reveal next hidden DOM step OR send button label as step command
-    if (
-      !btn.hasAttribute('aria-expanded') &&
-      !btn.hasAttribute('aria-controls') &&
-      !btn.hasAttribute('data-toggle') &&
-      !/^(?:x|×|✕)$/i.test(txt)
-    ) {
+    var isUiControlTrigger =
+      btn.hasAttribute('aria-expanded') ||
+      btn.hasAttribute('aria-controls') ||
+      btn.hasAttribute('data-toggle') ||
+      btn.hasAttribute('data-tab') ||
+      btn.hasAttribute('data-modal') ||
+      btn.hasAttribute('data-popup') ||
+      btn.hasAttribute('data-open') ||
+      btn.hasAttribute('data-panel') ||
+      btn.hasAttribute('data-view') ||
+      btn.hasAttribute('data-page') ||
+      btn.hasAttribute('data-screen') ||
+      (btn.getAttribute('role') || '').toLowerCase() === 'tab' ||
+      Boolean(btn.closest && btn.closest('[role="tablist"], .tabs, .tab-bar, .nav-tabs')) ||
+      (btn.tagName.toLowerCase() === 'a' && (btn.getAttribute('href') || '').trim().charAt(0) === '#');
+
+    if (!isUiControlTrigger && !/^(?:x|×|✕)$/i.test(txt)) {
       window.setTimeout(function() {
         if (
           sentTimestamp >= clickAt - 5 ||
@@ -3729,13 +4620,18 @@ function buildInteractiveCardSrcDoc(
           emitSendToParent(summary ? summary + '\\n\\n' + txt : txt, 'send');
         }
       }, 180);
+    } else {
+      window.setTimeout(reportHeight, 60);
     }
   }, true);
 
   document.addEventListener('keydown', function(ev) {
     if (ev.key !== 'Escape') return;
-    var overlays = document.querySelectorAll('[role="dialog"], .modal, .overlay, .popup, .dialog, [class*="modal"], [class*="overlay"]');
+    var overlays = document.querySelectorAll('[role="dialog"], dialog[open], .modal, .overlay, .popup, .popover, .drawer, .dialog, [class*="modal"], [class*="overlay"], [class*="popup"], [class*="drawer"]');
     for (var i = 0; i < overlays.length; i++) {
+      if (overlays[i].tagName === 'DIALOG' && typeof overlays[i].close === 'function') {
+        try { overlays[i].close(); } catch (e) {}
+      }
       forceCloseOverlay(overlays[i]);
     }
     reportHeight();
@@ -3749,24 +4645,81 @@ function buildInteractiveCardSrcDoc(
     });
   });
 
+  var OVERLAY_CANDIDATE_SELECTOR = '[role="dialog"], dialog[open], .modal, .overlay, .popup, .popover, .drawer, .dialog, [class*="modal"], [class*="overlay"], [class*="popup"], [class*="phone"], [class*="shop"], [class*="store"], [class*="profile"], [class*="drawer"], [id*="phone"], [id*="modal"], [id*="popup"], [id*="shop"], [data-fv]';
+  var lastOverlayReportKey = '';
+
   function reportHeight() {
     try {
       var h = Math.max(
         document.documentElement ? document.documentElement.scrollHeight : 0,
         document.body ? document.body.scrollHeight : 0
       );
-      var fixedEls = document.querySelectorAll('[role="dialog"], .modal, .overlay, [class*="modal"], [class*="overlay"], [data-fv]');
-      for (var i = 0; i < fixedEls.length; i++) {
-        var el = fixedEls[i];
-        if (el.id === '__ark_card_error_bar' || el.id === '__ark_card_toast' || el.id === '__ark_card_debug_toast') continue;
+      var candidates = document.querySelectorAll(OVERLAY_CANDIDATE_SELECTOR);
+      var seen = [];
+      var activePopupSig = '';
+      var hasRecentClick = lastUserClickAt > 0 && (Date.now() - lastUserClickAt) < 30000;
+
+      function inspectEl(el) {
+        if (!el || el.nodeType !== 1) return;
+        if (seen.indexOf(el) !== -1) return;
+        seen.push(el);
+        if (el.getAttribute && el.getAttribute('data-ark-sys') === '1') return;
+        if (el.id === '__ark_card_error_bar' || el.id === '__ark_card_toast' || el.id === '__ark_card_debug_toast') return;
         var cs = window.getComputedStyle(el);
-        if (cs.display !== 'none' && cs.visibility !== 'hidden') {
-          var rect = el.getBoundingClientRect();
-          if (rect.height > 40) {
-            h = Math.max(h, Math.ceil(rect.bottom + 24), Math.ceil(el.scrollHeight + 24));
+        if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return;
+        var rect = el.getBoundingClientRect();
+        if (rect.height <= 24) return;
+        var neededH = Math.max(
+          Math.ceil(rect.bottom + 24),
+          Math.ceil(el.scrollHeight + 24),
+          cs.position === 'fixed' ? Math.ceil(rect.height + 40) : 0
+        );
+        if (neededH > h) h = neededH;
+
+        var isPopupLike =
+          cs.position === 'fixed' ||
+          el.tagName === 'DIALOG' ||
+          rect.top < 0 ||
+          (cs.position === 'absolute' && rect.height >= 260 && /modal|overlay|popup|phone|shop|store|profile|drawer|dialog/i.test((el.className || '') + ' ' + (el.id || '')));
+
+        if (
+          !activePopupSig &&
+          isPopupLike &&
+          rect.height >= 220 &&
+          rect.width >= 200 &&
+          (hasRecentClick || rect.top < 0 || el.tagName === 'DIALOG')
+        ) {
+          activePopupSig = (el.tagName || '') + '#' + (el.id || '') + '.' + (typeof el.className === 'string' ? el.className.slice(0, 60) : '');
+        }
+      }
+
+      for (var i = 0; i < candidates.length; i++) {
+        inspectEl(candidates[i]);
+      }
+
+      // Also catch dynamically styled fixed/absolute card widgets without standard class names
+      if (document.body) {
+        var allEls = document.body.querySelectorAll('div, section, aside, dialog, nav');
+        var limit = Math.min(allEls.length, 160);
+        for (var j = 0; j < limit; j++) {
+          var node = allEls[j];
+          var nStyle = node.style;
+          if (nStyle && (nStyle.position === 'fixed' || nStyle.position === 'absolute')) {
+            inspectEl(node);
           }
         }
       }
+
+      var overlayStateKey = activePopupSig ? '1:' + activePopupSig : '0';
+      if (overlayStateKey !== lastOverlayReportKey) {
+        lastOverlayReportKey = overlayStateKey;
+        postToParent({
+          type: 'ark-card-overlay',
+          open: Boolean(activePopupSig),
+          sig: activePopupSig
+        });
+      }
+
       if (h > 0) {
         postToParent({ type: 'ark-card-resize', height: h });
       }
@@ -3779,6 +4732,22 @@ function buildInteractiveCardSrcDoc(
     if (!el || !el.closest) return false;
     return Boolean(el.closest('[data-ark-sys="1"]'));
   }
+
+  document.addEventListener('toggle', function() {
+    domMutationTimestamp = Date.now();
+    reportHeight();
+    window.setTimeout(reportHeight, 50);
+  }, true);
+
+  document.addEventListener('change', function() {
+    domMutationTimestamp = Date.now();
+    reportHeight();
+    window.setTimeout(reportHeight, 50);
+  }, true);
+
+  document.addEventListener('transitionend', function() {
+    reportHeight();
+  }, true);
 
   document.addEventListener('DOMContentLoaded', function() {
     hideReadOnlyBadges();
@@ -3812,20 +4781,27 @@ function buildInteractiveCardSrcDoc(
 </script>`;
 
   const baseCss = `<style data-ark-sys="1">
+html {
+  -webkit-text-size-adjust: 100%;
+}
 html, body {
   position: relative;
   pointer-events: auto;
   margin: 0;
   padding: 0;
+  width: 100%;
+  max-width: 100%;
   background: transparent;
   color: #e2e8f0;
   font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   line-height: 1.65;
   overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  -webkit-tap-highlight-color: transparent;
 }
 *, *::before, *::after { box-sizing: border-box; }
 img { max-width: 100%; height: auto; }
-button, [role="button"], input[type="button"], input[type="submit"], select, a, [onclick], [data-command], [data-slash], [data-send], [data-step], [data-choice], [class*="btn"], [class*="button"], [class*="choice"], [class*="option"] {
+button, [role="button"], [role="tab"], summary, details, label, input[type="button"], input[type="submit"], select, a, [onclick], [data-command], [data-slash], [data-send], [data-step], [data-choice], [data-toggle], [data-tab], [data-target], [data-modal], [data-popup], [data-open], [class*="btn"], [class*="button"], [class*="choice"], [class*="option"] {
   pointer-events: auto !important;
   cursor: pointer;
   touch-action: manipulation;
@@ -3833,6 +4809,19 @@ button, [role="button"], input[type="button"], input[type="submit"], select, a, 
 input, textarea {
   pointer-events: auto !important;
   touch-action: manipulation;
+}
+dialog[open] {
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: max(16px, 1em);
+  }
 }
 .ark-card-prose { margin: 0 0 0.75rem 0; }
 .ark-card-heading { margin: 0.9rem 0 0.45rem 0; font-weight: 700; color: #bae6fd; }
@@ -3926,6 +4915,7 @@ interface InteractiveCardIframeProps {
   html: string;
   turnId: string;
   isGenerating: boolean;
+  isSillyTavernCard?: boolean;
   hasVarDependentContent?: boolean;
   onTriggerAi?: () => void;
   onUpdateMessage?: (nextAssistant: string) => void;
@@ -3940,6 +4930,7 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
   html,
   turnId,
   isGenerating,
+  isSillyTavernCard = false,
   hasVarDependentContent = false,
   onTriggerAi,
   onUpdateMessage,
@@ -3951,10 +4942,53 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
     [turnId],
   );
   const [frameHeight, setFrameHeight] = useState(540);
-  const srcDoc = useMemo(
-    () => buildInteractiveCardSrcDoc(html, instanceId, readStoredCardIframeVars()),
-    [html, instanceId],
-  );
+  const [manualModalOpen, setManualModalOpen] = useState(false);
+  const [autoPopupOpen, setAutoPopupOpen] = useState(false);
+  const [activeOverlaySig, setActiveOverlaySig] = useState('');
+  const [suppressedOverlaySig, setSuppressedOverlaySig] = useState('');
+
+  const isModalOpen = isSillyTavernCard && (manualModalOpen || autoPopupOpen);
+
+  const handleCollapseModal = useCallback(() => {
+    setManualModalOpen(false);
+    setAutoPopupOpen(false);
+    if (activeOverlaySig) {
+      setSuppressedOverlaySig(activeOverlaySig);
+    }
+  }, [activeOverlaySig]);
+
+  useEffect(() => {
+    setManualModalOpen(false);
+    setAutoPopupOpen(false);
+    setActiveOverlaySig('');
+    setSuppressedOverlaySig('');
+  }, [turnId]);
+
+  useEffect(() => {
+    if (!isModalOpen || typeof document === 'undefined') return;
+    const prevOverflow = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = 'hidden';
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        handleCollapseModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.documentElement.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isModalOpen, handleCollapseModal]);
+
+  const srcDoc = useMemo(() => {
+    ensureSillyTavernMainWindowPolyfills();
+    return buildInteractiveCardSrcDoc(
+      html,
+      instanceId,
+      readStoredCardIframeVars(),
+      isSillyTavernCard ? getLiveArkCardContextSnapshot() : null,
+    );
+  }, [html, instanceId, isSillyTavernCard]);
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
@@ -3969,7 +5003,28 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
       if (e.data.instanceId === instanceId && e.data.type === 'ark-card-resize') {
         const nextH = Number(e.data.height);
         if (Number.isFinite(nextH) && nextH > 0) {
-          setFrameHeight(Math.max(260, Math.min(4800, Math.ceil(nextH) + 8)));
+          setFrameHeight(Math.max(240, Math.min(6400, Math.ceil(nextH) + 12)));
+        }
+        return;
+      }
+
+      if (e.data.instanceId === instanceId && e.data.type === 'ark-card-overlay') {
+        if (!isSillyTavernCard) return;
+        const isOpen = Boolean(e.data.open);
+        const sig = typeof e.data.sig === 'string' ? e.data.sig : '';
+        if (isOpen) {
+          setActiveOverlaySig(sig);
+          setSuppressedOverlaySig((prevSuppressed) => {
+            if (prevSuppressed && prevSuppressed === sig) {
+              return prevSuppressed;
+            }
+            setAutoPopupOpen(true);
+            return '';
+          });
+        } else {
+          setAutoPopupOpen(false);
+          setActiveOverlaySig('');
+          setSuppressedOverlaySig('');
         }
         return;
       }
@@ -4027,22 +5082,116 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
   }, [
     instanceId,
     isGenerating,
+    isSillyTavernCard,
     hasVarDependentContent,
     onTriggerAi,
     onUpdateMessage,
     onRequestVarRefresh,
   ]);
 
+  if (!isSillyTavernCard) {
+    return (
+      <div className="relative z-20 my-2 w-full overflow-hidden rounded-xl border border-slate-700/45 bg-slate-950/30 pointer-events-auto">
+        <iframe
+          ref={iframeRef}
+          title="Trình khởi tạo tương tác Character Card"
+          sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
+          srcDoc={srcDoc}
+          style={{ height: `${frameHeight}px` }}
+          className="relative z-20 block w-full border-0 bg-transparent pointer-events-auto transition-[height] duration-150 ease-out"
+        />
+      </div>
+    );
+  }
+
   return (
-    <div className="relative z-20 my-2 w-full overflow-hidden rounded-xl border border-slate-700/45 bg-slate-950/30 pointer-events-auto">
-      <iframe
-        ref={iframeRef}
-        title="Trình khởi tạo tương tác Character Card"
-        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
-        srcDoc={srcDoc}
-        style={{ height: `${frameHeight}px` }}
-        className="relative z-20 block w-full border-0 bg-transparent pointer-events-auto transition-[height] duration-150 ease-out"
-      />
+    <div
+      onClick={(e) => {
+        if (isModalOpen && e.target === e.currentTarget) {
+          handleCollapseModal();
+        }
+      }}
+      className={
+        isModalOpen
+          ? 'fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/82 p-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:p-5 pointer-events-auto'
+          : 'relative z-20 my-2 w-full min-w-0 max-w-full overflow-visible pointer-events-auto'
+      }
+    >
+      <div
+        className={
+          isModalOpen
+            ? 'flex h-[92dvh] max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-sky-400/35 bg-[#0b1220] shadow-[0_24px_70px_rgba(2,6,23,0.92)]'
+            : 'relative w-full min-w-0 max-w-full overflow-visible rounded-xl border border-slate-700/45 bg-slate-950/30'
+        }
+      >
+        <div
+          className={
+            isModalOpen
+              ? 'flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#101a2e] px-3.5 py-2'
+              : 'flex items-center justify-end px-2 pt-1.5 pb-0.5'
+          }
+        >
+          {isModalOpen && (
+            <span className="truncate text-xs font-semibold text-sky-200">
+              Giao diện tương tác Character Card
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (isModalOpen) {
+                handleCollapseModal();
+              } else {
+                setManualModalOpen(true);
+              }
+            }}
+            title={
+              isModalOpen
+                ? 'Thu gọn về trang truyện'
+                : 'Mở rộng thành Popup toàn khung'
+            }
+            aria-label={
+              isModalOpen
+                ? 'Thu gọn giao diện Character Card'
+                : 'Mở rộng giao diện Character Card'
+            }
+            className={
+              isModalOpen
+                ? 'inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg bg-white/[0.08] px-2.5 text-xs font-semibold text-slate-100 ring-1 ring-inset ring-white/[0.12] transition-colors hover:bg-white/[0.14] active:scale-[0.98]'
+                : 'inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-lg bg-slate-900/80 px-2 py-0.5 text-[11px] font-medium text-slate-300 ring-1 ring-inset ring-white/[0.08] transition-colors hover:bg-slate-800 hover:text-white active:scale-[0.98]'
+            }
+          >
+            {isModalOpen ? (
+              <>
+                <Minimize2 className="h-3.5 w-3.5 text-sky-300" />
+                <span>Thu gọn</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="h-3 w-3 text-sky-300" />
+                <span>Mở rộng</span>
+              </>
+            )}
+          </button>
+        </div>
+        <iframe
+          ref={iframeRef}
+          title="Trình khởi tạo tương tác Character Card"
+          sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
+          srcDoc={srcDoc}
+          style={{
+            height: isModalOpen ? '100%' : `${frameHeight}px`,
+            width: '100%',
+            minWidth: '100%',
+            maxWidth: '100%',
+          }}
+          className={
+            isModalOpen
+              ? 'relative z-20 block min-h-0 flex-1 border-0 bg-transparent pointer-events-auto'
+              : 'relative z-20 block rounded-b-xl border-0 bg-transparent pointer-events-auto transition-[height] duration-150 ease-out'
+          }
+        />
+      </div>
     </div>
   );
 });
@@ -4327,12 +5476,36 @@ function isLkpBlockSibling(node: ChildNode | null): boolean {
   return LKP_BLOCK_BOUNDARY_TAGS.has(tag);
 }
 
-function isLkpWidgetElement(el: Element): boolean {
+function isLkpWidgetElement(el: Element, isSillyTavernCard = false): boolean {
   if (el.hasAttribute('data-ark-fate-slot')) return true;
   const tag = el.tagName.toLowerCase();
   if (LKP_WIDGET_TAGS.has(tag)) return true;
+  if (isSillyTavernCard) {
+    if (tag === 'dialog') return true;
+    if (
+      el.hasAttribute('data-modal') ||
+      el.hasAttribute('data-popup') ||
+      el.hasAttribute('data-tab') ||
+      el.hasAttribute('data-toggle') ||
+      el.hasAttribute('data-open') ||
+      el.hasAttribute('data-target') ||
+      el.hasAttribute('data-fv')
+    ) {
+      return true;
+    }
+  }
   const cls = el.getAttribute('class') || '';
-  return Boolean(cls && LKP_WIDGET_CLASS_RE.test(cls));
+  if (cls && LKP_WIDGET_CLASS_RE.test(cls)) return true;
+  if (
+    isSillyTavernCard &&
+    cls &&
+    /\b(?:modal|popup|popover|drawer|phone|shop|store|profile|tab|tabs|sheet)\b/i.test(
+      cls,
+    )
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function isLkpOuterProseShellDiv(el: Element): boolean {
@@ -4522,11 +5695,12 @@ function compileLkpDisplayHtml(
   useCache: boolean,
   preExtractedFateBlocks: LkpFateBlockList[] = [],
   charMatcher: CharacterMatcher = EMPTY_CHAR_MATCHER,
+  isSillyTavernCard = false,
 ): LkpCompiledDisplayResult {
   const query = highlightQuery.trim();
   const canUseCache = useCache && preExtractedFateBlocks.length === 0;
   const cacheKey = canUseCache
-    ? `${query}\u0001${charMatcher.signature}\u0001${rawHtml}`
+    ? `${isSillyTavernCard ? 1 : 0}\u0001${query}\u0001${charMatcher.signature}\u0001${rawHtml}`
     : '';
   if (canUseCache) {
     const cached = lkpHtmlCache.get(cacheKey);
@@ -4794,7 +5968,8 @@ function compileLkpDisplayHtml(
         }
       }
 
-      const nextInsideWidget = insideLkpWidget || isLkpWidgetElement(el);
+      const nextInsideWidget =
+        insideLkpWidget || isLkpWidgetElement(el, isSillyTavernCard);
       const isOuterProseShell =
         !skipProseFormat && !insideLkpWidget && isLkpOuterProseShellDiv(el);
       sanitizeNodeTree(
@@ -6816,6 +7991,7 @@ export interface ChatMessageProps {
   draftPreviewRef: React.RefObject<HTMLDivElement | null>;
   onContinueCurrent?: () => void;
   onCardUpdateMessage?: (nextAssistant: string) => void;
+  isSillyTavernCard?: boolean;
 }
 
 function areBeatMapsEqual(
@@ -6870,6 +8046,7 @@ function areChatMessagePropsEqual(
     prev.configuredBeatCount === next.configuredBeatCount &&
     prev.activeTargetSummary === next.activeTargetSummary &&
     prev.verifyingStoryBeatKey === next.verifyingStoryBeatKey &&
+    prev.isSillyTavernCard === next.isSillyTavernCard &&
     (!next.isStreamingCurrentPage || prev.isDraftExpanded === next.isDraftExpanded) &&
     prev.currentAttachKey === next.currentAttachKey &&
     areStringArraysEqual(
@@ -6936,6 +8113,7 @@ export const ChatMessage = memo(function ChatMessage({
   draftPreviewRef,
   onContinueCurrent,
   onCardUpdateMessage,
+  isSillyTavernCard = false,
 }: ChatMessageProps) {
   // Keep turn-editing drafts & collapsible panel states strictly local inside ChatMessage
   // so tapping [Thế giới song song], [Xem nháp], or mobile actions never re-renders ChatView or App
@@ -7036,12 +8214,12 @@ export const ChatMessage = memo(function ChatMessage({
       const rawFinal = hasVarDependentCardContent
         ? substituteDisplayCardMacros(rawRegexApplied, readStoredTavernHelperVars())
         : rawRegexApplied;
-      if (hasInteractiveCardMarkup(rawFinal)) {
+      if (hasInteractiveCardMarkup(rawFinal, isSillyTavernCard)) {
         return prepareInteractiveCardHtmlForIframe(rawFinal);
       }
     }
 
-    if (hasInteractiveCardMarkup(regexFilteredMainText)) {
+    if (hasInteractiveCardMarkup(regexFilteredMainText, isSillyTavernCard)) {
       return prepareInteractiveCardHtmlForIframe(regexFilteredMainText);
     }
     if (turn.assistant) {
@@ -7052,7 +8230,7 @@ export const ChatMessage = memo(function ChatMessage({
       const finalFallback = hasVarDependentCardContent
         ? substituteDisplayCardMacros(regexFallback, readStoredTavernHelperVars())
         : regexFallback;
-      if (hasInteractiveCardMarkup(finalFallback)) {
+      if (hasInteractiveCardMarkup(finalFallback, isSillyTavernCard)) {
         return prepareInteractiveCardHtmlForIframe(finalFallback);
       }
     }
@@ -7066,6 +8244,7 @@ export const ChatMessage = memo(function ChatMessage({
     hasVarDependentCardContent,
     effectiveVarsVersion,
     stRegexVersion,
+    isSillyTavernCard,
   ]);
 
   useEffect(() => {
@@ -7144,6 +8323,7 @@ export const ChatMessage = memo(function ChatMessage({
       !isStreamingCurrentPage,
       preExtractedFateBlocks,
       charMatcher,
+      isSillyTavernCard,
     );
     return {
       ...compiled,
@@ -7160,6 +8340,7 @@ export const ChatMessage = memo(function ChatMessage({
     charMatcher,
     isStreamingCurrentPage,
     interactiveCardIframeHtml,
+    isSillyTavernCard,
   ]);
 
   const lkpRootRef = useRef<HTMLDivElement | null>(null);
@@ -7326,10 +8507,83 @@ export const ChatMessage = memo(function ChatMessage({
       }
 
       // 4. SillyTavern Character Card interactive buttons & Character Creator forms + anti-stuck modal close
+      if (
+        isSillyTavernCard &&
+        target.closest?.('summary, label, input:not([type="button"]):not([type="submit"]), select, textarea, a[href]')
+      ) {
+        return;
+      }
+
       const cardBtn = target.closest?.(
-        'button, [role="button"], input[type="button"], .close, .modal-close, [data-close], [data-dismiss]',
+        'button, [role="button"], input[type="button"], .close, .modal-close, [data-close], [data-dismiss], [data-tab], [data-modal], [data-popup], [data-open]',
       ) as HTMLElement | null;
       if (cardBtn && lkpRootRef.current?.contains(cardBtn)) {
+        const hasInlineToggleAttr =
+          cardBtn.hasAttribute('aria-expanded') ||
+          cardBtn.hasAttribute('aria-controls') ||
+          cardBtn.hasAttribute('data-toggle') ||
+          cardBtn.hasAttribute('data-tab') ||
+          cardBtn.hasAttribute('data-modal') ||
+          cardBtn.hasAttribute('data-popup') ||
+          cardBtn.hasAttribute('data-open') ||
+          cardBtn.getAttribute('role') === 'tab';
+
+        if (
+          isSillyTavernCard &&
+          hasInlineToggleAttr &&
+          !cardBtn.hasAttribute('data-send') &&
+          !cardBtn.hasAttribute('data-choice') &&
+          !cardBtn.hasAttribute('data-ark-click-text') &&
+          !cardBtn.hasAttribute('data-submit')
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          const targetKey = (
+            cardBtn.getAttribute('data-target') ||
+            cardBtn.getAttribute('data-modal') ||
+            cardBtn.getAttribute('data-popup') ||
+            cardBtn.getAttribute('data-open') ||
+            cardBtn.getAttribute('data-tab') ||
+            cardBtn.getAttribute('aria-controls') ||
+            ''
+          ).trim();
+          if (targetKey && lkpRootRef.current) {
+            const rawId = targetKey.replace(/^[#.]/, '');
+            const escIdent =
+              typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+                ? CSS.escape(rawId)
+                : rawId.replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+            const escAttr = rawId.replace(/["\\]/g, '\\$&');
+            let targetPanel: HTMLElement | null = null;
+            try {
+              targetPanel = lkpRootRef.current.querySelector<HTMLElement>(
+                `#${escIdent}, .${escIdent}, [data-tab-panel="${escAttr}"], [data-panel="${escAttr}"], [data-modal-id="${escAttr}"]`,
+              );
+            } catch {
+              targetPanel = null;
+            }
+            if (targetPanel) {
+              const isHidden =
+                targetPanel.hasAttribute('hidden') ||
+                window.getComputedStyle(targetPanel).display === 'none';
+              if (isHidden) {
+                targetPanel.removeAttribute('hidden');
+                targetPanel.classList.add('active', 'open', 'show');
+                targetPanel.style.removeProperty('display');
+                if (window.getComputedStyle(targetPanel).display === 'none') {
+                  targetPanel.style.setProperty('display', 'block', 'important');
+                }
+                targetPanel.setAttribute('aria-hidden', 'false');
+              } else {
+                targetPanel.classList.remove('active', 'open', 'show');
+                targetPanel.style.setProperty('display', 'none', 'important');
+                targetPanel.setAttribute('aria-hidden', 'true');
+              }
+            }
+          }
+          return;
+        }
+
         e.preventDefault();
         e.stopPropagation();
 
@@ -7355,7 +8609,7 @@ export const ChatMessage = memo(function ChatMessage({
             }
             if (
               role === 'dialog' ||
-              /\b(?:modal|overlay|backdrop|popup|dialog)\b/i.test(cls) ||
+              /\b(?:modal|overlay|backdrop|popup|dialog|drawer)\b/i.test(cls) ||
               pos === 'fixed'
             ) {
               return cur;
@@ -7479,11 +8733,7 @@ export const ChatMessage = memo(function ChatMessage({
         }
 
         // Ignore pure accordion/collapse toggles without send payload
-        if (
-          cardBtn.hasAttribute('aria-expanded') ||
-          cardBtn.hasAttribute('aria-controls') ||
-          cardBtn.hasAttribute('data-toggle')
-        ) {
+        if (hasInlineToggleAttr) {
           return;
         }
 
@@ -7494,7 +8744,7 @@ export const ChatMessage = memo(function ChatMessage({
         }
       }
     },
-    [onCharacterClick, isGenerating],
+    [onCharacterClick, isGenerating, isSillyTavernCard],
   );
 
   // Memoize story beat slots so beat image cards never re-create unnecessarily
@@ -8197,6 +9447,7 @@ export const ChatMessage = memo(function ChatMessage({
                       html={interactiveCardIframeHtml}
                       turnId={turn.id}
                       isGenerating={isGenerating}
+                      isSillyTavernCard={isSillyTavernCard}
                       hasVarDependentContent={hasVarDependentCardContent}
                       onTriggerAi={onContinueCurrent}
                       onUpdateMessage={onCardUpdateMessage}

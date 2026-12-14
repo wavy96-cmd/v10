@@ -1,5 +1,5 @@
 import type { WorldLorebookEntry } from '../types/ark';
-import { parseSillyTavernLorebookJson } from './lorebook';
+import { extractCharacterCardLorebookEntries } from './lorebook';
 import {
   applySillyTavernRegexRules,
   extractEmbeddedSillyTavernRegexRules,
@@ -309,15 +309,8 @@ function normalizeParsedCardObject(
   const systemPrompt = asString(data.system_prompt);
   const postHistoryInstructions = asString(data.post_history_instructions);
 
-  // Extract character_book -> WorldLorebookEntry[]
-  const characterBook = data.character_book ?? raw.character_book;
-  const lorebookEntries = characterBook
-    ? parseSillyTavernLorebookJson(
-        typeof characterBook === 'string'
-          ? characterBook
-          : JSON.stringify(characterBook),
-      ).entries
-    : [];
+  // Extract 100% of character_book.entries + extended card lorebook fields -> WorldLorebookEntry[]
+  const lorebookEntries = extractCharacterCardLorebookEntries(raw, data);
 
   // Extract extensions.regex_scripts & TavernHelper embedded scripts/variables from BOTH data.extensions and raw.extensions
   const dataExt =

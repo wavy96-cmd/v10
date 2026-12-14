@@ -4073,6 +4073,8 @@ export interface MvuSnapshot {
   webnovel?: MvuWebnovelMeta;
   /** Dữ liệu mở rộng dành riêng cho Thương Trường · Đế Chế Tài Chính & Công Nghệ MVU */
   tycoon?: MvuTycoonMeta;
+  /** Dữ liệu mở rộng dành riêng cho Thần Hào · Hệ Thống Hoàn Tiền Cẩu Huyết MVU */
+  tycoonCashback?: MvuTycoonCashbackMeta;
   /** Dữ liệu mở rộng dành riêng cho Chăn Nuôi Toàn Nhân Loại · Sa Bàn Sáng Thế MVU */
   sandboxGod?: MvuSandboxGodMeta;
   /** Dữ liệu mở rộng dành riêng cho Ngự Thú Sư · Ngự Thú Đại Lục MVU */
@@ -5039,6 +5041,10 @@ export interface WorldLorebookEntry {
   id: string;
   name: string;
   keywords: string[];
+  secondaryKeywords?: string[];
+  selective?: boolean;
+  selectiveLogic?: number;
+  sourceBook?: string;
   content: string;
   enabled: boolean;
   constant: boolean;
@@ -5456,9 +5462,97 @@ export type TycoonCashbackCity =
   | 'Thành Đô';
 
 export type TycoonCashbackModeId =
+  | 'self_spending'
   | 'cashback_x2_x10'
   | 'drama_disbursement'
   | 'daily_black_card';
+
+export type MvuTycoonCashbackQuestStatus =
+  | 'active'
+  | 'completed'
+  | 'claimed'
+  | 'failed';
+
+export interface MvuTycoonCashbackQuestItem {
+  id: string;
+  title: string;
+  targetAmount: number;
+  spentAmount: number;
+  validCondition: string;
+  deadline: string;
+  reward: string;
+  cashbackMultiplier?: number;
+  status: MvuTycoonCashbackQuestStatus;
+}
+
+export type MvuTycoonCashbackMessageSender = 'system' | 'mc';
+
+export type MvuTycoonCashbackMessageCategory =
+  | 'dialogue'
+  | 'quest'
+  | 'cashback'
+  | 'tease'
+  | 'warning'
+  | 'user_query';
+
+export interface MvuTycoonCashbackMessageItem {
+  id: string;
+  sender: MvuTycoonCashbackMessageSender;
+  category: MvuTycoonCashbackMessageCategory;
+  content: string;
+  timestampLabel?: string;
+  amountDelta?: number;
+}
+
+export type MvuTycoonCashbackAssetCategory =
+  | 'real_estate'
+  | 'supercar'
+  | 'luxury'
+  | 'equity'
+  | 'other';
+
+export interface MvuTycoonCashbackAssetItem {
+  name: string;
+  category: MvuTycoonCashbackAssetCategory;
+  estimatedValueRmb: number;
+  note?: string;
+}
+
+export interface MvuTycoonCashbackRelationItem {
+  name: string;
+  role: string;
+  beautyScore?: number;
+  affinity: number;
+  shockLevel?: string;
+  note?: string;
+}
+
+export interface MvuTycoonCashbackMeta {
+  systemType: TycoonCashbackModeId;
+  systemTypeLabel: string;
+  systemRuleSummary: string;
+  city: TycoonCashbackCity;
+  dramaMode: TycoonCashbackDramaMode;
+  storyDate: string;
+  /** Quỹ Hệ Thống: chỉ dùng để giải ngân làm nhiệm vụ tiêu tiền theo đúng quy tắc nhánh đã chọn */
+  systemFund: number;
+  /** Tiền Mặt Cá Nhân: tiền thưởng/hoàn tiền được phép tiêu tự do */
+  personalCash: number;
+  /** Tổng Tài Sản ước tính (¥ tệ): nhà, xe, hàng hiệu, cổ phần */
+  totalAssetsValue: number;
+  /** Cấp Độ Hệ Thống */
+  systemLevel: number;
+  /** Điểm Tích Lũy Hệ Thống */
+  systemPoints: number;
+  systemPointsNext?: number;
+  dailySpendLimit?: number;
+  dailySpentAmount?: number;
+  assets: MvuTycoonCashbackAssetItem[];
+  activeQuests: MvuTycoonCashbackQuestItem[];
+  systemMessages: MvuTycoonCashbackMessageItem[];
+  relationships: MvuTycoonCashbackRelationItem[];
+  headline?: string;
+}
 
 export type TycoonCashbackDramaMode = 'balanced_fun' | 'heavy_dogblood';
 

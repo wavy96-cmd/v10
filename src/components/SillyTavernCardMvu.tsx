@@ -41,14 +41,17 @@ import type {
   WorldLorebookEntry,
 } from '../types/ark';
 import {
+  extractCardDynamicSummary,
   extractMvuStateFromText,
   getMvuVitalPercent,
+  isCardInternalMetaKey,
   mergeDynamicStatData,
   mergeMvuSnapshotPreservingHistory,
 } from '../utils/mvuState';
 
 export interface SillyTavernCardMvuProps {
   snapshot: MvuSnapshot | null;
+  cardVars?: Record<string, unknown> | null;
   world?: WorldInfo;
   lorebook?: WorldLorebookEntry[];
   player?: PlayerInfo;
@@ -135,11 +138,26 @@ function formatScalarPreview(val: unknown): string {
   if (isCurrentMaxObject(val)) {
     return `${val.current} / ${val.max}${val.label ? ` · ${val.label}` : ''}`;
   }
+  if (isPlainRecord(val)) {
+    const rawAmount = val.amount ?? val.value ?? val.count;
+    const rawUnit = val.unit ?? val.currency ?? val.label;
+    if (
+      (typeof rawAmount === 'number' || typeof rawAmount === 'string') &&
+      typeof rawUnit === 'string' &&
+      rawUnit.trim() &&
+      Object.keys(val).length <= 3
+    ) {
+      const formattedAmount =
+        typeof rawAmount === 'number' && Number.isInteger(rawAmount)
+          ? rawAmount.toLocaleString('vi-VN')
+          : String(rawAmount);
+      return `${formattedAmount} ${rawUnit.trim()}`;
+    }
+    const visibleKeys = Object.keys(val).filter((k) => !isCardInternalMetaKey(k));
+    return `${visibleKeys.length} trường`;
+  }
   if (Array.isArray(val)) {
     return `${val.length} mục`;
-  }
-  if (isPlainRecord(val)) {
-    return `${Object.keys(val).length} trường`;
   }
   return String(val);
 }
@@ -267,6 +285,7 @@ function getAffinityColor(affinity?: number): {
 
 export function SillyTavernCardMvu({
   snapshot,
+  cardVars,
   world,
   lorebook,
   player,
@@ -282,6 +301,7 @@ export function SillyTavernCardMvu({
   onUpdateSnapshot,
 }: SillyTavernCardMvuProps) {
   const [activeTab, setActiveTab] = useState<CardMvuTabId>('overview');
+  const [selectedStatGroup, setSelectedStatGroup] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [showScenario, setShowScenario] = useState(false);
@@ -361,7 +381,11 @@ export function SillyTavernCardMvu({
     player?.name?.trim() ||
     'Nhân vật chính';
 
-  const localVars = useMemo(() => readLocalCardVariables(), [snapshot, currentPageIndex]);
+  const localVars = useMemo(() => readLocalCardVariables(), [snapshot, cardVars, currentPageIndex]);
+  const isLatestTurnView =
+    !Array.isArray(turns) ||
+    turns.length === 0 ||
+    currentPageIndex >= turns.length - 1;
 
   // Extract fallback dynamic stat_data directly from the active turn if snapshot lacks statData
   const inferredTurnSnapshot = useMemo(() => {
@@ -374,8 +398,9 @@ export function SillyTavernCardMvu({
       flavor: 'sillytavern_card',
       previousMvu: snapshot,
       mcName: displayName,
+      cardVars: isLatestTurnView ? cardVars : undefined,
     });
-  }, [turns, currentPageIndex, snapshot, displayName]);
+  }, [turns, currentPageIndex, snapshot, displayName, isLatestTurnView, cardVars]);
 
   const effectiveSnapshot: MvuSnapshot = useMemo(() => {
     const base: MvuSnapshot = snapshot
@@ -402,30 +427,55 @@ export function SillyTavernCardMvu({
   const combinedStatData = useMemo(() => {
     const fromSnap = effectiveSnapshot.statData || null;
     const fromTurn = inferredTurnSnapshot?.statData || null;
-    const fromLocal = Object.keys(localVars).length > 0 ? localVars : null;
+    const fromCardVars =
+      isLatestTurnView && cardVars && Object.keys(cardVars).length > 0
+        ? cardVars
+        : null;
+    const fromLocal =
+      isLatestTurnView && Object.keys(localVars).length > 0 ? localVars : null;
     return (
       mergeDynamicStatData(
-        mergeDynamicStatData(fromLocal, fromTurn),
-        fromSnap,
+        mergeDynamicStatData(
+          mergeDynamicStatData(fromLocal, fromTurn),
+          fromSnap,
+        ),
+        fromCardVars,
       ) || {}
     );
-  }, [effectiveSnapshot.statData, inferredTurnSnapshot?.statData, localVars]);
+  }, [
+    effectiveSnapshot.statData,
+    inferredTurnSnapshot?.statData,
+    isLatestTurnView,
+    cardVars,
+    localVars,
+  ]);
+
+  const cardDynamicSummary = useMemo(
+    () => extractCardDynamicSummary(effectiveSnapshot, combinedStatData),
+    [effectiveSnapshot, combinedStatData],
+  );
 
   const statEntries = useMemo(
-    () => Object.entries(combinedStatData),
+    () =>
+      Object.entries(combinedStatData).filter(
+        ([k]) => !isCardInternalMetaKey(k),
+      ),
     [combinedStatData],
   );
 
   // Count total leaf variables inside stat_data
   const totalStatCount = useMemo(() => {
     const countLeaves = (v: unknown, depth = 0): number => {
-      if (depth > 5) return 1;
+      if (depth > 8) return 1;
       if (isCurrentMaxObject(v)) return 1;
       if (Array.isArray(v)) return Math.max(1, v.length);
       if (isPlainRecord(v)) {
-        const vals = Object.values(v);
-        if (vals.length === 0) return 0;
-        return vals.reduce<number>((sum, child) => sum + countLeaves(child, depth + 1), 0);
+        const entries = Object.entries(v).filter(([k]) => !isCardInternalMetaKey(k));
+        if (entries.length === 0) return 0;
+        return entries.reduce<number>(
+          (sum, [, child]) => sum + countLeaves(child, depth + 1),
+          0,
+        );
       }
       return 1;
     };
@@ -445,6 +495,16 @@ export function SillyTavernCardMvu({
     }
     return { scalarHighlights: scalars, sectionGroups: groups };
   }, [statEntries]);
+
+  useEffect(() => {
+    if (
+      selectedStatGroup !== 'all' &&
+      selectedStatGroup !== '__scalars__' &&
+      !sectionGroups.some(([gk]) => gk === selectedStatGroup)
+    ) {
+      setSelectedStatGroup('all');
+    }
+  }, [selectedStatGroup, sectionGroups]);
 
   useEffect(() => {
     if (!syncNotice) return;
@@ -534,6 +594,7 @@ export function SillyTavernCardMvu({
             flavor: 'sillytavern_card',
             previousMvu: acc,
             mcName: displayName,
+            cardVars: i === 0 ? turn?.mvuState?.statData : undefined,
           })
         : null;
       if (extracted) {
@@ -557,7 +618,12 @@ export function SillyTavernCardMvu({
     }
 
     const latestLocal = readLocalCardVariables();
-    if (Object.keys(latestLocal).length > 0) {
+    if (isLatestTurnView && cardVars && Object.keys(cardVars).length > 0) {
+      acc = {
+        ...(acc || effectiveSnapshot),
+        statData: mergeDynamicStatData(acc?.statData, cardVars),
+      };
+    } else if (isLatestTurnView && Object.keys(latestLocal).length > 0) {
       acc = {
         ...(acc || effectiveSnapshot),
         statData: mergeDynamicStatData(acc?.statData, latestLocal),
@@ -848,16 +914,39 @@ export function SillyTavernCardMvu({
     }
 
     if (Array.isArray(val)) {
+      const arrayCollapsed =
+        val.length > 4 &&
+        !qLower &&
+        (pathId in collapsedGroups ? collapsedGroups[pathId] : true);
       return (
         <div
           key={pathId}
-          className="rounded-lg border border-slate-800/80 bg-slate-900/60 px-3 py-2.5"
+          className="sm:col-span-2 rounded-lg border border-slate-800/80 bg-slate-900/60 px-3 py-2.5"
         >
           <div className="mb-1.5 flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-300">
-              {formatKeyLabel(key)}{' '}
-              <span className="text-[11px] text-slate-500">({val.length})</span>
-            </span>
+            <button
+              type="button"
+              onClick={() => {
+                if (val.length > 4) {
+                  setCollapsedGroups((prev) => ({
+                    ...prev,
+                    [pathId]: !arrayCollapsed,
+                  }));
+                }
+              }}
+              className="flex items-center gap-1.5 text-left text-xs font-medium text-slate-300"
+            >
+              {val.length > 4 &&
+                (arrayCollapsed ? (
+                  <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 text-teal-300" />
+                ))}
+              <span>{formatKeyLabel(key)}</span>
+              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                {val.length} mục
+              </span>
+            </button>
             {onUpdateSnapshot && (
               <div className="flex items-center gap-1.5">
                 <button
@@ -884,6 +973,10 @@ export function SillyTavernCardMvu({
           </div>
           {val.length === 0 ? (
             <p className="text-xs italic text-slate-500">Trống</p>
+          ) : arrayCollapsed ? (
+            <p className="text-[11px] text-slate-400">
+              Nhấn để mở {val.length} mục trong danh sách...
+            </p>
           ) : (
             <div className="space-y-1.5">
               {val.map((entry, idx) =>
@@ -892,19 +985,21 @@ export function SillyTavernCardMvu({
                     key={`${pathId}_${idx}`}
                     className="rounded-md border border-slate-800/70 bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-200"
                   >
-                    {Object.entries(entry).map(([ek, ev]) => (
-                      <div key={ek} className="flex items-start justify-between gap-2 py-0.5">
-                        <span className="text-slate-400">{formatKeyLabel(ek)}:</span>
-                        <span className="text-right text-slate-100">
-                          {formatScalarPreview(ev)}
-                        </span>
-                      </div>
-                    ))}
+                    {Object.entries(entry)
+                      .filter(([ek]) => !isCardInternalMetaKey(ek))
+                      .map(([ek, ev]) => (
+                        <div key={ek} className="flex items-start justify-between gap-2 py-0.5">
+                          <span className="text-slate-400">{formatKeyLabel(ek)}:</span>
+                          <span className="text-right text-slate-100 break-words">
+                            {formatScalarPreview(ev)}
+                          </span>
+                        </div>
+                      ))}
                   </div>
                 ) : (
                   <div
                     key={`${pathId}_${idx}`}
-                    className="rounded-md bg-slate-950/60 px-2.5 py-1 text-xs text-slate-200"
+                    className="rounded-md bg-slate-950/60 px-2.5 py-1 text-xs text-slate-200 break-words"
                   >
                     {formatScalarPreview(entry)}
                   </div>
@@ -916,37 +1011,78 @@ export function SillyTavernCardMvu({
       );
     }
 
-    if (isPlainRecord(val) && depth < 4) {
-      const entries = Object.entries(val);
+    if (isPlainRecord(val) && depth < 8) {
+      const entries = Object.entries(val).filter(
+        ([ck, cv]) =>
+          !isCardInternalMetaKey(ck) &&
+          (!qLower ||
+            matchesSearchQuery(ck, cv, qLower) ||
+            key.toLowerCase().includes(qLower)),
+      );
+      const defaultCollapsed = depth >= 2 && !qLower;
+      const isNestedCollapsed =
+        pathId in collapsedGroups
+          ? Boolean(collapsedGroups[pathId])
+          : defaultCollapsed;
+      const scalarPreviewChunks = entries
+        .filter(([, cv]) => !isPlainRecord(cv) && !Array.isArray(cv))
+        .slice(0, 3)
+        .map(([ck, cv]) => `${formatKeyLabel(ck)}: ${formatScalarPreview(cv)}`);
       return (
         <div
           key={pathId}
-          className="rounded-lg border border-slate-800/80 bg-slate-950/55 p-2.5"
+          className="sm:col-span-2 rounded-lg border border-slate-800/85 bg-slate-950/55"
         >
-          <div className="mb-2 flex items-center justify-between gap-2 border-b border-slate-800/70 pb-1.5">
-            <span className="text-xs font-semibold text-sky-200">
-              {formatKeyLabel(key)}
-            </span>
+          <div className="flex items-center justify-between gap-2 px-3 py-2">
+            <button
+              type="button"
+              onClick={() =>
+                setCollapsedGroups((prev) => ({
+                  ...prev,
+                  [pathId]: !isNestedCollapsed,
+                }))
+              }
+              className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            >
+              {isNestedCollapsed ? (
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-teal-300" />
+              )}
+              <span className="truncate text-xs font-semibold text-sky-200">
+                {formatKeyLabel(key)}
+              </span>
+              <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                {entries.length}
+              </span>
+              {isNestedCollapsed && scalarPreviewChunks.length > 0 && (
+                <span className="truncate text-[11px] text-slate-400">
+                  · {scalarPreviewChunks.join(' · ')}
+                </span>
+              )}
+            </button>
             {onUpdateSnapshot && (
               <button
                 type="button"
                 onClick={() => handleDeleteStatKey(path)}
-                className="text-slate-500 hover:text-rose-300"
+                className="shrink-0 text-slate-500 hover:text-rose-300"
                 title="Xóa nhóm này"
               >
                 <Trash2 className="h-3 w-3" />
               </button>
             )}
           </div>
-          <div className="space-y-1.5">
-            {entries.length === 0 ? (
-              <p className="text-xs italic text-slate-500">Không có trường con</p>
-            ) : (
-              entries.map(([ck, cv]) =>
-                renderStatValueNode(ck, cv, [...path, ck], depth + 1),
-              )
-            )}
-          </div>
+          {!isNestedCollapsed && (
+            <div className="grid grid-cols-1 gap-1.5 border-t border-slate-800/70 p-2.5 sm:grid-cols-2">
+              {entries.length === 0 ? (
+                <p className="text-xs italic text-slate-500">Không có trường con</p>
+              ) : (
+                entries.map(([ck, cv]) =>
+                  renderStatValueNode(ck, cv, [...path, ck], depth + 1),
+                )
+              )}
+            </div>
+          )}
         </div>
       );
     }
@@ -1410,26 +1546,36 @@ export function SillyTavernCardMvu({
                         Thời gian & Địa điểm
                       </span>
                       <p className="mt-1 text-xs font-medium text-slate-100">
-                        {destiny.fortune || storyDateLabel || 'Theo diễn biến hiện tại'}
+                        {destiny.fortune ||
+                          cardDynamicSummary.secondaryChips[0] ||
+                          storyDateLabel ||
+                          'Theo diễn biến hiện tại'}
                       </p>
                       <p className="mt-0.5 inline-flex items-center gap-1 text-xs text-slate-400">
                         <MapPin className="h-3 w-3 shrink-0 text-sky-400" />
-                        <span>{destiny.location || world?.region || 'Chưa xác định'}</span>
+                        <span>
+                          {destiny.location ||
+                            cardDynamicSummary.secondaryChips[1] ||
+                            world?.region ||
+                            'Chưa xác định'}
+                        </span>
                       </p>
                     </div>
 
-                    <div className="rounded-lg border border-slate-800/85 bg-slate-950/60 p-3">
-                      <span className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wider text-slate-400">
-                        <Shield className="h-3 w-3 text-indigo-300" />
-                        Cấp bậc & Thế lực
-                      </span>
-                      <p className="mt-1 text-xs font-semibold text-indigo-200">
-                        {destiny.realm || 'Theo hệ thống của Card'}
-                      </p>
-                      {destiny.faction && (
-                        <p className="mt-0.5 text-xs text-slate-400">{destiny.faction}</p>
-                      )}
-                    </div>
+                    {(destiny.realm || destiny.faction || cardDynamicSummary.primaryBadge) && (
+                      <div className="rounded-lg border border-slate-800/85 bg-slate-950/60 p-3">
+                        <span className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wider text-slate-400">
+                          <Shield className="h-3 w-3 text-indigo-300" />
+                          Trạng thái & Thế lực
+                        </span>
+                        <p className="mt-1 text-xs font-semibold text-indigo-200">
+                          {destiny.realm || cardDynamicSummary.primaryBadge}
+                        </p>
+                        {destiny.faction && (
+                          <p className="mt-0.5 text-xs text-slate-400">{destiny.faction}</p>
+                        )}
+                      </div>
+                    )}
 
                     {(destiny.aptitude || destiny.bodyStatus || vitals?.condition) && (
                       <div className="rounded-lg border border-slate-800/85 bg-slate-950/60 p-3 sm:col-span-2 lg:col-span-3">
@@ -1461,9 +1607,34 @@ export function SillyTavernCardMvu({
                   </div>
                 )}
 
-                {/* Vitals & Resources Row */}
-                {(hpStat || qiStat || vitals?.currency || vitals?.reputation) && (
+                {/* Vitals & Pinned Resources Row */}
+                {(hpStat ||
+                  qiStat ||
+                  vitals?.currency ||
+                  vitals?.reputation ||
+                  cardDynamicSummary.pinnedResources.length > 0) && (
                   <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                    {cardDynamicSummary.pinnedResources.map((res) => (
+                      <div
+                        key={res.path.join('.')}
+                        className="rounded-lg border border-amber-400/30 bg-amber-500/[0.08] p-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="inline-flex items-center gap-1 text-[11px] text-amber-200/90">
+                            <Coins className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                            {res.label}
+                          </span>
+                          {res.groupLabel && (
+                            <span className="truncate rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-200/80">
+                              {res.groupLabel}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs font-bold text-amber-100 tabular-nums">
+                          {res.displayValue}
+                        </p>
+                      </div>
+                    ))}
                     {hpStat && (
                       <div className="rounded-lg border border-slate-800/85 bg-slate-950/60 p-2.5">
                         <div className="mb-1 flex items-center justify-between text-xs">
@@ -1502,7 +1673,7 @@ export function SillyTavernCardMvu({
                         </div>
                       </div>
                     )}
-                    {vitals?.currency && (
+                    {vitals?.currency && cardDynamicSummary.pinnedResources.length === 0 && (
                       <div className="rounded-lg border border-slate-800/85 bg-slate-950/60 p-2.5">
                         <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
                           <Coins className="h-3.5 w-3.5 text-amber-300" />
@@ -1530,11 +1701,11 @@ export function SillyTavernCardMvu({
 
               {/* Dynamic Card Variables Preview */}
               <div className="rounded-xl border border-slate-800 bg-slate-900/65 p-4">
-                <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Database className="h-4 w-4 text-teal-300" />
                     <h3 className="text-sm font-semibold text-white">
-                      Trạng Thái Động Của Card (`stat_data`)
+                      Trạng Thái Động Của Card (<code className="text-teal-300">stat_data</code>)
                     </h3>
                     {totalStatCount > 0 && (
                       <span className="rounded bg-teal-500/15 px-1.5 py-0.5 text-[11px] font-medium text-teal-200">
@@ -1547,15 +1718,16 @@ export function SillyTavernCardMvu({
                     onClick={() => setActiveTab('stats')}
                     className="text-xs font-medium text-sky-300 hover:text-sky-200"
                   >
-                    Quản lý chi tiết →
+                    Sửa &amp; JSON →
                   </button>
                 </div>
 
                 {statEntries.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-slate-800 bg-slate-950/50 px-4 py-5 text-center">
                     <p className="text-xs text-slate-300">
-                      Chưa ghi nhận biến số riêng nào từ <code className="text-teal-300">stat_data</code> hoặc{' '}
-                      <code className="text-teal-300">&lt;UpdateVariable&gt;</code> ở lượt này.
+                      Chưa ghi nhận biến số riêng nào từ <code className="text-teal-300">stat_data</code>,{' '}
+                      <code className="text-teal-300">&lt;UpdateVariable&gt;</code> hoặc{' '}
+                      <code className="text-teal-300">&lt;JSONPatch&gt;</code> ở lượt này.
                     </p>
                     <p className="mt-1 text-[11px] text-slate-500">
                       Bảng sẽ tự động cập nhật ngay khi AI sinh thẻ trạng thái mới hoặc bạn có thể tự thêm biến số tùy chỉnh trong tab Biến Số Card.
@@ -1563,43 +1735,116 @@ export function SillyTavernCardMvu({
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    {scalarHighlights.length > 0 && (
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                        {scalarHighlights.slice(0, 9).map(([k, v]) =>
-                          renderStatValueNode(k, v, [k], 0),
-                        )}
-                      </div>
-                    )}
-                    {sectionGroups.length > 0 && (
-                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                        {sectionGroups.slice(0, 6).map(([groupKey, groupObj]) => (
-                          <div
-                            key={groupKey}
-                            className="rounded-lg border border-slate-800/90 bg-slate-950/65 p-3"
+                    {(sectionGroups.length > 1 ||
+                      (sectionGroups.length === 1 && scalarHighlights.length > 0)) && (
+                      <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-800/80 pb-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedStatGroup('all')}
+                          className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                            selectedStatGroup === 'all'
+                              ? 'bg-teal-500/20 text-teal-100 ring-1 ring-inset ring-teal-400/45'
+                              : 'bg-slate-950/70 text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          Tất cả ({statEntries.length})
+                        </button>
+                        {scalarHighlights.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedStatGroup('__scalars__')}
+                            className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                              selectedStatGroup === '__scalars__'
+                                ? 'bg-teal-500/20 text-teal-100 ring-1 ring-inset ring-teal-400/45'
+                                : 'bg-slate-950/70 text-slate-400 hover:text-slate-200'
+                            }`}
                           >
-                            <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-teal-200">
-                              {formatKeyLabel(groupKey)}
-                            </h4>
-                            <div className="space-y-1.5">
-                              {Object.entries(groupObj)
-                                .slice(0, 6)
-                                .map(([ck, cv]) =>
-                                  renderStatValueNode(ck, cv, [groupKey, ck], 1),
-                                )}
-                              {Object.keys(groupObj).length > 6 && (
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveTab('stats')}
-                                  className="text-[11px] text-sky-300 hover:underline"
-                                >
-                                  + Xem thêm {Object.keys(groupObj).length - 6} trường...
-                                </button>
-                              )}
-                            </div>
-                          </div>
+                            Chỉ số chung ({scalarHighlights.length})
+                          </button>
+                        )}
+                        {sectionGroups.map(([groupKey, groupObj]) => (
+                          <button
+                            key={groupKey}
+                            type="button"
+                            onClick={() => setSelectedStatGroup(groupKey)}
+                            className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                              selectedStatGroup === groupKey
+                                ? 'bg-teal-500/20 text-teal-100 ring-1 ring-inset ring-teal-400/45'
+                                : 'bg-slate-950/70 text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            {formatKeyLabel(groupKey)} (
+                            {Object.keys(groupObj).filter((k) => !isCardInternalMetaKey(k)).length})
+                          </button>
                         ))}
                       </div>
                     )}
+
+                    {(selectedStatGroup === 'all' || selectedStatGroup === '__scalars__') &&
+                      scalarHighlights.length > 0 && (
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                          {scalarHighlights.map(([k, v]) =>
+                            renderStatValueNode(k, v, [k], 0),
+                          )}
+                        </div>
+                      )}
+
+                    {sectionGroups
+                      .filter(
+                        ([groupKey]) =>
+                          selectedStatGroup === 'all' ||
+                          selectedStatGroup === groupKey,
+                      )
+                      .map(([groupKey, groupObj]) => {
+                        const groupKeyId = `ov::${groupKey}`;
+                        const isCollapsed =
+                          selectedStatGroup === 'all' && sectionGroups.length > 2
+                            ? groupKeyId in collapsedGroups
+                              ? Boolean(collapsedGroups[groupKeyId])
+                              : false
+                            : false;
+                        const childEntries = Object.entries(groupObj).filter(
+                          ([ck]) => !isCardInternalMetaKey(ck),
+                        );
+                        return (
+                          <div
+                            key={groupKey}
+                            className="rounded-xl border border-slate-800/90 bg-slate-950/65"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCollapsedGroups((prev) => ({
+                                  ...prev,
+                                  [groupKeyId]: !isCollapsed,
+                                }))
+                              }
+                              className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left"
+                            >
+                              <span className="flex items-center gap-2">
+                                {isCollapsed ? (
+                                  <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                                ) : (
+                                  <ChevronDown className="h-3.5 w-3.5 text-teal-300" />
+                                )}
+                                <span className="text-xs font-semibold uppercase tracking-wider text-teal-200">
+                                  {formatKeyLabel(groupKey)}
+                                </span>
+                                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                                  {childEntries.length}
+                                </span>
+                              </span>
+                            </button>
+                            {!isCollapsed && (
+                              <div className="grid grid-cols-1 gap-2 border-t border-slate-800/75 p-3 sm:grid-cols-2">
+                                {childEntries.map(([ck, cv]) =>
+                                  renderStatValueNode(ck, cv, [groupKey, ck], 1),
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                   </div>
                 )}
               </div>
@@ -1792,6 +2037,80 @@ export function SillyTavernCardMvu({
                 </div>
               )}
 
+              {!rawJsonMode && cardDynamicSummary.pinnedResources.length > 0 && (
+                <div className="rounded-xl border border-amber-400/25 bg-amber-500/[0.06] p-3">
+                  <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-200">
+                    <Coins className="h-3.5 w-3.5 text-amber-300" />
+                    <span>Tài Nguyên &amp; Tiền Tệ Ghim</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                    {cardDynamicSummary.pinnedResources.map((res) => (
+                      <div
+                        key={res.path.join('.')}
+                        className="rounded-lg border border-amber-400/25 bg-slate-950/70 px-2.5 py-2"
+                      >
+                        <div className="flex items-center justify-between gap-1 text-[10px] text-amber-200/80">
+                          <span className="truncate">{res.label}</span>
+                          {res.groupLabel && (
+                            <span className="truncate text-slate-400">{res.groupLabel}</span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 text-xs font-bold text-amber-100 tabular-nums">
+                          {res.displayValue}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {!rawJsonMode &&
+                !qLower &&
+                (sectionGroups.length > 1 ||
+                  (sectionGroups.length === 1 && scalarHighlights.length > 0)) && (
+                  <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-800/80 pb-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedStatGroup('all')}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                        selectedStatGroup === 'all'
+                          ? 'bg-teal-500/20 text-teal-100 ring-1 ring-inset ring-teal-400/45'
+                          : 'bg-slate-900/80 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Tất cả ({statEntries.length})
+                    </button>
+                    {scalarHighlights.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedStatGroup('__scalars__')}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                          selectedStatGroup === '__scalars__'
+                            ? 'bg-teal-500/20 text-teal-100 ring-1 ring-inset ring-teal-400/45'
+                            : 'bg-slate-900/80 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        Chỉ số chung ({scalarHighlights.length})
+                      </button>
+                    )}
+                    {sectionGroups.map(([groupKey, groupObj]) => (
+                      <button
+                        key={groupKey}
+                        type="button"
+                        onClick={() => setSelectedStatGroup(groupKey)}
+                        className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                          selectedStatGroup === groupKey
+                            ? 'bg-teal-500/20 text-teal-100 ring-1 ring-inset ring-teal-400/45'
+                            : 'bg-slate-900/80 text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {formatKeyLabel(groupKey)} (
+                        {Object.keys(groupObj).filter((k) => !isCardInternalMetaKey(k)).length})
+                      </button>
+                    ))}
+                  </div>
+                )}
+
               {rawJsonMode ? (
                 <div className="space-y-2.5">
                   <textarea
@@ -1833,69 +2152,100 @@ export function SillyTavernCardMvu({
                       : 'Chưa có dữ liệu biến số stat_data trong Save Slot này.'}
                   </p>
                   <p className="mt-1 text-[11px] text-slate-500">
-                    Mọi biến số từ thẻ &lt;mvu_state&gt;, &lt;stat_data&gt; và &lt;UpdateVariable&gt; của Character Card sẽ tự động hiển thị tại đây.
+                    Mọi biến số từ thẻ &lt;mvu_state&gt;, &lt;stat_data&gt;, &lt;UpdateVariable&gt; và &lt;JSONPatch&gt; của Character Card sẽ tự động hiển thị tại đây.
                   </p>
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {filteredStatEntries.map(([topKey, topVal]) => {
-                    if (isPlainRecord(topVal) && !isCurrentMaxObject(topVal)) {
-                      const isCollapsed = Boolean(collapsedGroups[topKey]);
-                      const childEntries = Object.entries(topVal).filter(([ck, cv]) =>
-                        matchesSearchQuery(ck, cv, qLower) ||
-                        topKey.toLowerCase().includes(qLower),
-                      );
-                      return (
-                        <div
-                          key={topKey}
-                          className="rounded-xl border border-slate-800 bg-slate-900/65"
-                        >
-                          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setCollapsedGroups((prev) => ({
-                                  ...prev,
-                                  [topKey]: !prev[topKey],
-                                }))
-                              }
-                              className="flex flex-1 items-center gap-2 text-left"
-                            >
-                              {isCollapsed ? (
-                                <ChevronRight className="h-4 w-4 text-slate-400" />
-                              ) : (
-                                <ChevronDown className="h-4 w-4 text-teal-300" />
-                              )}
-                              <span className="text-xs font-semibold uppercase tracking-wider text-teal-200">
-                                {formatKeyLabel(topKey)}
-                              </span>
-                              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
-                                {childEntries.length}
-                              </span>
-                            </button>
-                            {onUpdateSnapshot && (
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteStatKey([topKey])}
-                                className="text-slate-500 hover:text-rose-300"
-                                title="Xóa nhóm biến này"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
+                  {(() => {
+                    const visibleEntries = qLower
+                      ? filteredStatEntries
+                      : selectedStatGroup === 'all'
+                        ? filteredStatEntries
+                        : selectedStatGroup === '__scalars__'
+                          ? filteredStatEntries.filter(
+                              ([, v]) => !isPlainRecord(v) || isCurrentMaxObject(v),
+                            )
+                          : filteredStatEntries.filter(([k]) => k === selectedStatGroup);
+                    const topScalars = visibleEntries.filter(
+                      ([, v]) => !isPlainRecord(v) || isCurrentMaxObject(v),
+                    );
+                    const topGroups = visibleEntries.filter(
+                      ([, v]) => isPlainRecord(v) && !isCurrentMaxObject(v),
+                    ) as Array<[string, Record<string, unknown>]>;
+
+                    return (
+                      <>
+                        {topScalars.length > 0 && (
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            {topScalars.map(([topKey, topVal]) =>
+                              renderStatValueNode(topKey, topVal, [topKey], 0),
                             )}
                           </div>
-                          {!isCollapsed && (
-                            <div className="grid grid-cols-1 gap-2 border-t border-slate-800/80 p-3 sm:grid-cols-2">
-                              {childEntries.map(([ck, cv]) =>
-                                renderStatValueNode(ck, cv, [topKey, ck], 1),
+                        )}
+                        {topGroups.map(([topKey, topVal]) => {
+                          const isCollapsed =
+                            !qLower &&
+                            selectedStatGroup === 'all' &&
+                            Boolean(collapsedGroups[topKey]);
+                          const childEntries = Object.entries(topVal).filter(
+                            ([ck, cv]) =>
+                              !isCardInternalMetaKey(ck) &&
+                              (matchesSearchQuery(ck, cv, qLower) ||
+                                topKey.toLowerCase().includes(qLower)),
+                          );
+                          return (
+                            <div
+                              key={topKey}
+                              className="rounded-xl border border-slate-800 bg-slate-900/65"
+                            >
+                              <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCollapsedGroups((prev) => ({
+                                      ...prev,
+                                      [topKey]: !isCollapsed,
+                                    }))
+                                  }
+                                  className="flex flex-1 items-center gap-2 text-left"
+                                >
+                                  {isCollapsed ? (
+                                    <ChevronRight className="h-4 w-4 text-slate-400" />
+                                  ) : (
+                                    <ChevronDown className="h-4 w-4 text-teal-300" />
+                                  )}
+                                  <span className="text-xs font-semibold uppercase tracking-wider text-teal-200">
+                                    {formatKeyLabel(topKey)}
+                                  </span>
+                                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                                    {childEntries.length}
+                                  </span>
+                                </button>
+                                {onUpdateSnapshot && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteStatKey([topKey])}
+                                    className="text-slate-500 hover:text-rose-300"
+                                    title="Xóa nhóm biến này"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                              {!isCollapsed && (
+                                <div className="grid grid-cols-1 gap-2 border-t border-slate-800/80 p-3 sm:grid-cols-2">
+                                  {childEntries.map(([ck, cv]) =>
+                                    renderStatValueNode(ck, cv, [topKey, ck], 1),
+                                  )}
+                                </div>
                               )}
                             </div>
-                          )}
-                        </div>
-                      );
-                    }
-                    return renderStatValueNode(topKey, topVal, [topKey], 0);
-                  })}
+                          );
+                        })}
+                      </>
+                    );
+                  })()}
                 </div>
               )}
             </div>

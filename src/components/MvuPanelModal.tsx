@@ -148,6 +148,7 @@ import { CyberpunkMvu } from './CyberpunkMvu';
 import { FootballCareerMvu } from './FootballCareerMvu';
 import { WebnovelCareerMvu } from './WebnovelCareerMvu';
 import { TycoonMvu } from './TycoonMvu';
+import { TycoonCashbackMvu } from './TycoonCashbackMvu';
 import { SandboxGodMvu } from './SandboxGodMvu';
 import { BeastTamerMvu } from './BeastTamerMvu';
 import { RealWorldSimMvu } from './RealWorldSimMvu';
@@ -214,6 +215,7 @@ interface MvuPanelModalProps {
   memoryBackfillProgress?: MemoryBackfillProgress | null;
   onStartMemoryBackfill?: (options?: { forceOverwrite?: boolean }) => void;
   onStopMemoryBackfill?: () => void;
+  cardVars?: Record<string, unknown> | null;
 }
 
 interface QuickActionDef {
@@ -1124,6 +1126,7 @@ export function MvuPanelModal({
   memoryBackfillProgress = null,
   onStartMemoryBackfill,
   onStopMemoryBackfill,
+  cardVars,
 }: MvuPanelModalProps) {
   const [activeTab, setActiveTab] = useState<MvuTabId>('destiny');
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
@@ -3314,6 +3317,7 @@ export function MvuPanelModal({
     return renderGenrePortal(
       <SillyTavernCardMvu
         snapshot={snapshot}
+        cardVars={cardVars}
         world={world}
         lorebook={lorebook}
         player={player}
@@ -3577,6 +3581,24 @@ export function MvuPanelModal({
         isLiveStream={isLiveStream}
         onClose={onClose}
         onInjectAction={onInjectAction}
+      />
+    );
+  }
+
+  if (flavor === 'tycoon_cashback') {
+    return renderGenrePortal(
+      <TycoonCashbackMvu
+        snapshot={snapshot}
+        profile={world?.tycoonCashbackProfile}
+        mcName={displayName}
+        mcAvatarData={mcAvatarData}
+        storyDateLabel={storyDateLabel}
+        currentPageIndex={currentPageIndex}
+        sourcePageIndex={sourcePageIndex}
+        isLiveStream={isLiveStream}
+        onClose={onClose}
+        onInjectAction={onInjectAction}
+        onUpdateSnapshot={onUpdateSnapshot}
       />
     );
   }

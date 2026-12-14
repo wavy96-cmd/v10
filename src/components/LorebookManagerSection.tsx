@@ -39,6 +39,7 @@ export function LorebookManagerSection({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState('');
   const [keywordsDraft, setKeywordsDraft] = useState('');
+  const [secondaryKeywordsDraft, setSecondaryKeywordsDraft] = useState('');
   const [contentDraft, setContentDraft] = useState('');
   const [enabledDraft, setEnabledDraft] = useState(true);
   const [constantDraft, setConstantDraft] = useState(false);
@@ -85,6 +86,7 @@ export function LorebookManagerSection({
     setEditingId(null);
     setNameDraft('');
     setKeywordsDraft('');
+    setSecondaryKeywordsDraft('');
     setContentDraft('');
     setEnabledDraft(true);
     setConstantDraft(false);
@@ -99,6 +101,9 @@ export function LorebookManagerSection({
     setEditingId(entry.id);
     setNameDraft(entry.name || '');
     setKeywordsDraft(formatKeywordsInput(entry.keywords || []));
+    setSecondaryKeywordsDraft(
+      formatKeywordsInput(entry.secondaryKeywords || []),
+    );
     setContentDraft(entry.content || '');
     setEnabledDraft(entry.enabled);
     setConstantDraft(entry.constant);
@@ -108,16 +113,18 @@ export function LorebookManagerSection({
   const handleSaveEntry = () => {
     const cleanContent = contentDraft.trim();
     const parsedKeys = parseKeywordsInput(keywordsDraft);
+    const parsedSecondaryKeys = parseKeywordsInput(secondaryKeywordsDraft);
     const cleanName =
       nameDraft.trim() ||
       parsedKeys[0] ||
+      parsedSecondaryKeys[0] ||
       `Mục Lorebook #${safeEntries.length + 1}`;
 
     if (!cleanContent) {
       emitNotice('Vui lòng nhập nội dung mô tả cho mục Lorebook.', true);
       return;
     }
-    if (!constantDraft && parsedKeys.length === 0) {
+    if (!constantDraft && parsedKeys.length === 0 && parsedSecondaryKeys.length === 0) {
       emitNotice(
         'Hãy nhập ít nhất 1 từ khóa kích hoạt (hoặc bật "Luôn kích hoạt").',
         true,
@@ -133,6 +140,9 @@ export function LorebookManagerSection({
               ...item,
               name: cleanName,
               keywords: parsedKeys,
+              ...(parsedSecondaryKeys.length > 0
+                ? { secondaryKeywords: parsedSecondaryKeys }
+                : { secondaryKeywords: undefined }),
               content: cleanContent,
               enabled: enabledDraft,
               constant: constantDraft,
@@ -409,6 +419,24 @@ export function LorebookManagerSection({
             </div>
           </div>
 
+          {secondaryKeywordsDraft.trim().length > 0 && (
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-300">
+                Từ khóa phụ (Card){' '}
+                <span className="font-normal text-slate-400">
+                  (ngăn cách bởi dấu phẩy)
+                </span>
+              </label>
+              <input
+                type="text"
+                value={secondaryKeywordsDraft}
+                onChange={(e) => setSecondaryKeywordsDraft(e.target.value)}
+                placeholder="Từ khóa phụ từ Character Card..."
+                className="min-h-[38px] w-full rounded-xl border border-white/[0.09] bg-[#0a1120] px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/75 focus:outline-none focus:ring-2 focus:ring-sky-400/20"
+              />
+            </div>
+          )}
+
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-300">
               Nội dung mô tả (chèn vào System Prompt khi kích hoạt)
@@ -558,6 +586,21 @@ export function LorebookManagerSection({
                         Chưa đặt từ khóa kích hoạt
                       </div>
                     ) : null}
+
+                    {Array.isArray(entry.secondaryKeywords) &&
+                      entry.secondaryKeywords.length > 0 && (
+                        <div className="mt-0.5 truncate text-[11px] text-slate-400">
+                          Từ khóa phụ:{' '}
+                          <span className="text-sky-200/80">
+                            {formatKeywordsInput(entry.secondaryKeywords)}
+                          </span>
+                          {entry.selective && (
+                            <span className="ml-1.5 text-amber-300/85">
+                              (Lọc kết hợp)
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                     <p
                       className={`mt-1 text-xs leading-relaxed text-slate-300/90 ${

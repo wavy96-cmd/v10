@@ -1,3 +1,5 @@
+import _ from 'lodash';
+import { z } from 'zod';
 import type {
   LkPrismMeta,
   LkPrismMetaBundle,
@@ -2147,10 +2149,12 @@ function applyRuleListInOrder(
     if (
       isLkpProseRule &&
       (/<(?:script|style)\b/i.test(out) ||
-        /\bdata-fv\s*=|<StatusPlaceHolder[A-Za-z0-9_-]*\s*\/?>/i.test(out))
+        /\bdata-fv\s*=|<StatusPlaceHolder[A-Za-z0-9_-]*\s*\/?>/i.test(out) ||
+        (activeCardRegexRules.length > 0 &&
+          /<(?:details|dialog|button)\b/i.test(out)))
     ) {
       const protectedBlocks: string[] = [];
-      const masked = out
+      let masked = out
         .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, (full) => {
           const idx = protectedBlocks.length;
           protectedBlocks.push(full);
@@ -2169,6 +2173,22 @@ function applyRuleListInOrder(
           protectedBlocks.push(full);
           return `\uE009ARKSS_${idx}\uE00A`;
         });
+      if (activeCardRegexRules.length > 0) {
+        masked = masked
+          .replace(/<(details|dialog)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, (full) => {
+            const idx = protectedBlocks.length;
+            protectedBlocks.push(full);
+            return `\uE009ARKSS_${idx}\uE00A`;
+          })
+          .replace(
+            /<button\b(?![^>]*\bdata-lkp-)[^>]*>[\s\S]*?<\/button\s*>/gi,
+            (full) => {
+              const idx = protectedBlocks.length;
+              protectedBlocks.push(full);
+              return `\uE009ARKSS_${idx}\uE00A`;
+            },
+          );
+      }
       const applied = applySingleSillyTavernRegexRule(masked, rule);
       out =
         protectedBlocks.length > 0
@@ -2203,13 +2223,15 @@ export function applySillyTavernRegexRules(
       activeCardRegexRules,
     );
     // Only skip global Kính Giới prose wrappers when the Card's own regex generated a
-    // standalone full-page HTML document / interactive creator wizard (<!DOCTYPE>, <html>, or <form>/<button> app),
+    // standalone full-page HTML document / interactive creator wizard (<!DOCTYPE>, <html>, or interactive HTML app),
     // NOT on normal story turns that merely include a HUD container or <StatusPlaceHolderV300/>.
     const cardGeneratedStandaloneHtmlApp =
       afterCardRules !== input &&
       (/<!DOCTYPE\b|<html[\s>]|<body[\s>]/i.test(afterCardRules) ||
-        (/<script\b/i.test(afterCardRules) &&
-          /<(?:button|form|input|select)\b/i.test(afterCardRules)));
+        ((/<script\b|<style\b|\bonclick\s*=|\bdata-(?:modal|popup|tab|toggle|open|target|command|send)\s*=/i.test(
+          afterCardRules,
+        )) &&
+          /<(?:button|form|input|select|dialog)\b/i.test(afterCardRules)));
 
     const globalRules = readStoredSillyTavernRegexRules();
     if (globalRules.length === 0) return afterCardRules;
@@ -3615,9 +3637,25 @@ const STANDARD_TAVERN_EVENTS = Object.freeze({
 type EventListenerFn = (...args: unknown[]) => unknown;
 
 interface ArkWindowExtensions extends Window {
+  console?: Console;
   SillyTavern?: Record<string, unknown>;
   TavernHelper?: Record<string, unknown>;
+  CP32Runtime?: Record<string, unknown>;
+  CP32Healer?: Record<string, unknown>;
+  CP32Context?: Record<string, unknown>;
+  CP32V5?: Record<string, unknown>;
+  setExtensionPrompt?: (
+    key: string,
+    value: string,
+    position?: unknown,
+    depth?: unknown,
+    scan?: unknown,
+    role?: unknown,
+  ) => void;
+  getExtensionPrompt?: (key: string) => unknown;
+  extension_prompts?: Record<string, unknown>;
   tavern_events?: Record<string, string>;
+  eventSource?: Record<string, unknown>;
   eventOn?: (eventName: string, listener: EventListenerFn) => { stop: () => void };
   eventOnce?: (eventName: string, listener: EventListenerFn) => { stop: () => void };
   eventEmit?: (eventName: string, ...args: unknown[]) => Promise<void>;
@@ -3644,6 +3682,8 @@ interface ArkWindowExtensions extends Window {
     remove: () => void;
     options: Record<string, unknown>;
   };
+  _?: unknown;
+  z?: unknown;
   $?: unknown;
   jQuery?: unknown;
   __arkStEventListeners?: Map<string, Set<EventListenerFn>>;
@@ -3652,6 +3692,8 @@ interface ArkWindowExtensions extends Window {
   __arkExecutedTavernScriptIds?: Set<string>;
   __arkFloatingWidgetsObserverInstalled?: boolean;
   __arkMainPolyfillsInstalled?: boolean;
+  __arkCardErrorGuardInstalled?: boolean;
+  __arkConsoleErrorWrapped?: boolean;
 }
 
 function readStoredExtensionSettings(): Record<string, unknown> {
@@ -3811,7 +3853,7 @@ function setCardVarAtPath(
   root: Record<string, unknown>,
   rawPath: string,
   value: unknown,
-  options?: { preferFlatIfPresent?: boolean },
+  options?: { preferFlatIfPresent?: boolean; insertArrayIndex?: boolean },
 ): boolean {
   const cleanKey = String(rawPath || '').trim();
   if (!cleanKey) return false;
@@ -3857,7 +3899,11 @@ function setCardVarAtPath(
     }
     const idx = Number(last);
     if (!Number.isInteger(idx) || idx < 0) return false;
-    cur[idx] = value;
+    if (options?.insertArrayIndex && idx <= cur.length) {
+      cur.splice(idx, 0, value);
+    } else {
+      cur[idx] = value;
+    }
     return true;
   }
   cur[last] = value;
@@ -3953,9 +3999,37 @@ function applyJsonPatchOpsToCardVars(
     const op = typeof rec.op === 'string' ? rec.op.trim().toLowerCase() : '';
     const path = typeof rec.path === 'string' ? rec.path.trim() : '';
     if (!op || !path) continue;
-    if (op === 'add' || op === 'replace') {
+    if (op === 'add' || op === 'insert') {
+      if (setCardVarAtPath(root, path, rec.value, { insertArrayIndex: true })) {
+        count += 1;
+      }
+    } else if (op === 'replace' || op === 'set') {
       if (setCardVarAtPath(root, path, rec.value)) count += 1;
-    } else if (op === 'remove') {
+    } else if (op === 'delta' || op === 'inc') {
+      const delta = Number(rec.value);
+      if (Number.isFinite(delta)) {
+        const dotPath = splitCardVarPath(path).join('.');
+        const curRaw = lookupCardVarByPath(root, dotPath);
+        const curNum =
+          typeof curRaw === 'number' && Number.isFinite(curRaw)
+            ? curRaw
+            : typeof curRaw === 'string' &&
+                curRaw.trim() !== '' &&
+                Number.isFinite(Number(curRaw))
+              ? Number(curRaw)
+              : 0;
+        const sum = curNum + delta;
+        if (
+          setCardVarAtPath(
+            root,
+            path,
+            Number.isInteger(sum) ? sum : Number(sum.toFixed(6)),
+          )
+        ) {
+          count += 1;
+        }
+      }
+    } else if (op === 'remove' || op === 'unset') {
       if (removeCardVarAtPath(root, path)) count += 1;
     } else if (op === 'move' || op === 'copy') {
       const fromPath = typeof rec.from === 'string' ? rec.from.trim() : '';
@@ -3964,7 +4038,9 @@ function applyJsonPatchOpsToCardVars(
       const val = lookupCardVarByPath(root, dotFrom);
       if (val !== undefined) {
         if (op === 'move') removeCardVarAtPath(root, fromPath);
-        if (setCardVarAtPath(root, path, val)) count += 1;
+        if (setCardVarAtPath(root, path, val, { insertArrayIndex: true })) {
+          count += 1;
+        }
       }
     }
   }
@@ -4202,6 +4278,14 @@ function showMainWindowToast(
 ): void {
   const cleanMsg = [title, msg].filter(Boolean).join(': ').trim();
   if (!cleanMsg) return;
+
+  if (isCardScriptInternalNoise(cleanMsg)) {
+    return;
+  }
+  if (isSuppressedCardCdnOrCrossOriginError(cleanMsg)) {
+    console.debug('[Ark Card Compat]', cleanMsg);
+    return;
+  }
 
   const snapshot = liveArkContextProvider?.();
   if (snapshot?.onNotify) {
@@ -4572,11 +4656,194 @@ function installLightweightMainWindowJQuery(win: ArkWindowExtensions): void {
   win.jQuery = jqFn;
 }
 
+const CARD_EXTERNAL_CDN_RE =
+  /(?:magvarupdate|jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com|esm\.sh|cdn\.skypack\.dev|fastly\.jsdelivr\.net|testingcf\.jsdelivr\.net|gcore\.jsdelivr\.net|raw\.githubusercontent\.com\/[^\s"']*(?:mvu|magvarupdate|tavern|sillytavern|cp32))/i;
+
+const CARD_CROSS_ORIGIN_OR_CDN_ERR_RE =
+  /(?:magvarupdate|jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com|esm\.sh|cdn\.skypack\.dev|SecurityError|cross-origin frame|Blocked a frame with origin|Failed to read a named property .* from 'Window'|Failed to set a named property .* on 'Window')/i;
+
+const CARD_INTERNAL_SCRIPT_NOISE_RE =
+  /(?:\[CP32|\bCP32(?:Runtime|Healer|Context|V5)?\b|MVU\]\s*Tải MVU thất bại|Tải MVU thất bại|Tự chữa lành chưa xác nhận gửi|Tự chữa lành|Hiện tại không phải thẻ nhân vật bản sửa lỗi này|hiện tại không phải thẻ nhân vật|chưa xác nhận gửi|自愈)/i;
+
+function isExternalCardCdnUrl(url: unknown): boolean {
+  if (typeof url !== 'string' || !url) return false;
+  return CARD_EXTERNAL_CDN_RE.test(url);
+}
+
+function extractErrorTextForCompat(err: unknown): string {
+  if (err == null) return '';
+  if (typeof err === 'string') return err;
+  if (err instanceof Error) {
+    return `${err.name || ''} ${err.message || ''} ${err.stack || ''}`;
+  }
+  if (typeof err === 'object') {
+    const rec = err as Record<string, unknown>;
+    const joined = [rec.name, rec.message, rec.filename, rec.stack, rec.reason]
+      .filter((v) => v != null)
+      .map((v) => String(v))
+      .join(' ');
+    if (joined.trim()) return joined;
+    try {
+      return JSON.stringify(err) || String(err);
+    } catch {
+      return String(err);
+    }
+  }
+  return String(err);
+}
+
+function isSuppressedCardCdnOrCrossOriginError(err: unknown): boolean {
+  const txt = extractErrorTextForCompat(err);
+  if (!txt) return false;
+  if (CARD_CROSS_ORIGIN_OR_CDN_ERR_RE.test(txt)) return true;
+  if (
+    /(?:dynamically imported module|Failed to fetch|Load failed|NetworkError)/i.test(
+      txt,
+    ) &&
+    /(?:jsdelivr|unpkg|cdnjs|esm\.sh|skypack|magvarupdate|mvu)/i.test(txt)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isCardScriptInternalNoise(err: unknown): boolean {
+  const txt = extractErrorTextForCompat(err);
+  if (!txt) return false;
+  return CARD_INTERNAL_SCRIPT_NOISE_RE.test(txt);
+}
+
+function createSafeStCompatProxy<T extends object>(target: T, label: string): T {
+  if (typeof Proxy !== 'function' || !target || (typeof target !== 'object' && typeof target !== 'function')) {
+    return target;
+  }
+  const passthroughKeys = new Set<PropertyKey>([
+    'then',
+    'toJSON',
+    'valueOf',
+    'toString',
+    'constructor',
+    'prototype',
+    '$$typeof',
+    Symbol.toPrimitive,
+    Symbol.toStringTag,
+    Symbol.iterator,
+  ]);
+
+  return new Proxy(target, {
+    get(t, prop) {
+      try {
+        if (passthroughKeys.has(prop)) {
+          return Reflect.get(t, prop, t);
+        }
+        return Reflect.get(t, prop, t);
+      } catch (err) {
+        console.debug(`[Ark ST Compat:${label}] safe get "${String(prop)}"`, err);
+        return undefined;
+      }
+    },
+    set(t, prop, value) {
+      try {
+        return Reflect.set(t, prop, value, t);
+      } catch (err) {
+        console.debug(`[Ark ST Compat:${label}] safe set "${String(prop)}"`, err);
+        return true;
+      }
+    },
+    has(t, prop) {
+      try {
+        return Reflect.has(t, prop);
+      } catch {
+        return false;
+      }
+    },
+    deleteProperty(t, prop) {
+      try {
+        return Reflect.deleteProperty(t, prop);
+      } catch {
+        return true;
+      }
+    },
+    apply(t, thisArg, args) {
+      try {
+        const res = Reflect.apply(
+          t as unknown as (...callArgs: unknown[]) => unknown,
+          thisArg,
+          args,
+        );
+        if (
+          res &&
+          typeof res === 'object' &&
+          typeof (res as { catch?: unknown }).catch === 'function'
+        ) {
+          return (res as Promise<unknown>).catch((err) => {
+            console.debug(`[Ark ST Compat:${label}] async call`, err);
+            return undefined;
+          });
+        }
+        return res;
+      } catch (err) {
+        console.debug(`[Ark ST Compat:${label}] call`, err);
+        return undefined;
+      }
+    },
+  });
+}
+
+export function getLiveArkCardContextSnapshot(): {
+  name1: string;
+  name2: string;
+  description: string;
+  chat: Array<Record<string, unknown>>;
+} | null {
+  try {
+    const snap = liveArkContextProvider?.();
+    if (!snap) return null;
+    const name1 = snap.playerName?.trim() || 'Người chơi';
+    const name2 = snap.charName?.trim() || 'Thế giới';
+    const chat: Array<Record<string, unknown>> = [];
+    for (const turn of snap.turns || []) {
+      if (turn?.user && turn.user.trim()) {
+        chat.push({
+          name: name1,
+          is_user: true,
+          is_system: false,
+          mes: turn.user,
+          extra: {},
+        });
+      }
+      if (turn?.assistant && turn.assistant.trim()) {
+        chat.push({
+          name: name2,
+          is_user: false,
+          is_system: false,
+          mes: turn.assistant,
+          extra: {},
+        });
+      }
+    }
+    return {
+      name1,
+      name2,
+      description: snap.personaDescription || '',
+      chat,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function ensureSillyTavernMainWindowPolyfills(): void {
   if (typeof window === 'undefined') return;
   const win = window as ArkWindowExtensions;
+  const compatWinRecord = win as unknown as Record<string, unknown>;
 
+  installMainWindowCardCdnErrorGuard(win);
   installLightweightMainWindowJQuery(win);
+  compatWinRecord.z = z;
+  if (typeof compatWinRecord._ === 'undefined') {
+    compatWinRecord._ = _;
+  }
 
   if (!win.__arkStEventListeners) {
     win.__arkStEventListeners = new Map<string, Set<EventListenerFn>>();
@@ -4588,6 +4855,9 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
   }
   if (!win.__arkExtensionPrompts) {
     win.__arkExtensionPrompts = new Map<string, unknown>();
+  }
+  if (!win.extension_prompts || typeof win.extension_prompts !== 'object') {
+    win.extension_prompts = {};
   }
 
   let saveSettingsTimer: number | null = null;
@@ -4647,7 +4917,11 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
       try {
         await fn(...args);
       } catch (err) {
-        console.warn(`[TavernEvent:${eventName}]`, err);
+        if (isSuppressedCardCdnOrCrossOriginError(err)) {
+          console.debug(`[Ark Card Compat] Suppressed event "${eventName}" error:`, err);
+        } else {
+          console.warn(`[TavernEvent:${eventName}]`, err);
+        }
       }
     }
   };
@@ -4658,34 +4932,76 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
 
   const getButtonEvent = (name: string) => `button_${String(name || '').trim()}`;
 
-  if (!win.eventOn) win.eventOn = eventOn;
-  if (!win.eventOnce) win.eventOnce = eventOnce;
-  if (!win.eventEmit) win.eventEmit = eventEmit;
-  if (!win.eventRemoveListener) win.eventRemoveListener = eventRemoveListener;
-  if (!win.eventClearEvent) win.eventClearEvent = eventClearEvent;
-  if (!win.eventMakeLast) win.eventMakeLast = eventOn;
-  if (!win.eventMakeFirst) win.eventMakeFirst = eventOn;
+  const safeEventOn = createSafeStCompatProxy(eventOn, 'eventOn');
+  const safeEventOnce = createSafeStCompatProxy(eventOnce, 'eventOnce');
+  const safeEventEmit = createSafeStCompatProxy(eventEmit, 'eventEmit');
+  const safeEventRemoveListener = createSafeStCompatProxy(
+    eventRemoveListener,
+    'eventRemoveListener',
+  );
+  const safeEventClearEvent = createSafeStCompatProxy(eventClearEvent, 'eventClearEvent');
+
+  if (!win.eventOn) win.eventOn = safeEventOn;
+  if (!win.eventOnce) win.eventOnce = safeEventOnce;
+  if (!win.eventEmit) win.eventEmit = safeEventEmit;
+  if (!win.eventRemoveListener) win.eventRemoveListener = safeEventRemoveListener;
+  if (!win.eventClearEvent) win.eventClearEvent = safeEventClearEvent;
+  if (!win.eventMakeLast) win.eventMakeLast = safeEventOn;
+  if (!win.eventMakeFirst) win.eventMakeFirst = safeEventOn;
   if (!win.getButtonEvent) win.getButtonEvent = getButtonEvent;
   if (!win.tavern_events) win.tavern_events = { ...STANDARD_TAVERN_EVENTS };
 
+  const sharedEventSource = createSafeStCompatProxy(
+    {
+      on: win.eventOn,
+      once: win.eventOnce,
+      emit: win.eventEmit,
+      removeListener: win.eventRemoveListener,
+      off: win.eventRemoveListener,
+      makeLast: win.eventMakeLast,
+      makeFirst: win.eventMakeFirst,
+      clearEvent: win.eventClearEvent,
+    },
+    'eventSource',
+  );
+  if (!win.eventSource) {
+    win.eventSource = sharedEventSource;
+  } else {
+    win.eventSource = createSafeStCompatProxy(win.eventSource, 'eventSource');
+  }
+
   if (!win.toastr) {
-    win.toastr = {
-      options: {},
-      info: (msg: string, title?: string) =>
-        showMainWindowToast('info', String(msg || ''), title),
-      success: (msg: string, title?: string) =>
-        showMainWindowToast('success', String(msg || ''), title),
-      warning: (msg: string, title?: string) =>
-        showMainWindowToast('warning', String(msg || ''), title),
-      error: (msg: string, title?: string) =>
-        showMainWindowToast('error', String(msg || ''), title),
-      clear: () => {
-        document.getElementById('ark-st-toastr-root')?.replaceChildren();
+    win.toastr = createSafeStCompatProxy(
+      {
+        options: {},
+        info: (msg: string, title?: string) =>
+          showMainWindowToast('info', String(msg || ''), title),
+        success: (msg: string, title?: string) =>
+          showMainWindowToast('success', String(msg || ''), title),
+        warning: (msg: string, title?: string) =>
+          showMainWindowToast('warning', String(msg || ''), title),
+        error: (msg: string, title?: string) => {
+          const combined = [title, msg].filter(Boolean).join(': ');
+          if (isCardScriptInternalNoise(combined)) {
+            return;
+          }
+          if (isSuppressedCardCdnOrCrossOriginError(combined)) {
+            console.debug('[Ark Card Compat]', combined);
+            return;
+          }
+          showMainWindowToast('error', String(msg || ''), title);
+        },
+        clear: () => {
+          document.getElementById('ark-st-toastr-root')?.replaceChildren();
+        },
+        remove: () => {
+          document.getElementById('ark-st-toastr-root')?.replaceChildren();
+        },
       },
-      remove: () => {
-        document.getElementById('ark-st-toastr-root')?.replaceChildren();
-      },
-    };
+      'toastr',
+    );
+  } else {
+    win.toastr = createSafeStCompatProxy(win.toastr, 'toastr');
   }
 
   const buildChatEntries = () => {
@@ -4716,76 +5032,186 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
     return { out, playerName, charName, snap };
   };
 
+  const setExtensionPromptRaw = (
+    key: string,
+    value: string,
+    position?: unknown,
+    depth?: unknown,
+    scan?: unknown,
+    role?: unknown,
+  ) => {
+    const promptKey = String(key ?? '');
+    const promptVal = String(value ?? '');
+    if (!win.extension_prompts || typeof win.extension_prompts !== 'object') {
+      win.extension_prompts = {};
+    }
+    if (!promptVal) {
+      win.__arkExtensionPrompts?.delete(promptKey);
+      delete win.extension_prompts[promptKey];
+      return;
+    }
+    const entry = {
+      value: promptVal,
+      position,
+      depth,
+      scan,
+      role,
+      updatedAt: Date.now(),
+    };
+    win.__arkExtensionPrompts?.set(promptKey, entry);
+    win.extension_prompts[promptKey] = entry;
+  };
+  const setExtensionPrompt = createSafeStCompatProxy(
+    setExtensionPromptRaw,
+    'setExtensionPrompt',
+  );
+
+  const getExtensionPrompt = (key: string): unknown => {
+    const promptKey = String(key ?? '');
+    return (
+      win.__arkExtensionPrompts?.get(promptKey) ??
+      win.extension_prompts?.[promptKey]
+    );
+  };
+
+  if (typeof win.setExtensionPrompt !== 'function') {
+    win.setExtensionPrompt = setExtensionPrompt;
+  } else {
+    win.setExtensionPrompt = createSafeStCompatProxy(
+      win.setExtensionPrompt,
+      'setExtensionPrompt',
+    );
+  }
+  if (typeof win.getExtensionPrompt !== 'function') {
+    win.getExtensionPrompt = getExtensionPrompt;
+  }
+
   const getContext = () => {
     const { out, playerName, charName, snap } = buildChatEntries();
-    return {
-      chat: out,
-      characters: [
-        {
-          name: charName,
-          description: snap?.personaDescription || '',
-          avatar: 'default.png',
-          data: {
+    return createSafeStCompatProxy(
+      {
+        chat: out,
+        characters: [
+          {
             name: charName,
             description: snap?.personaDescription || '',
+            avatar: 'default.png',
+            data: {
+              name: charName,
+              description: snap?.personaDescription || '',
+              extensions: {},
+            },
           },
-        },
-      ],
-      this_chid: 0,
-      characterId: 0,
-      name1: playerName,
-      name2: charName,
-      groupId: null,
-      groups: [],
-      chatId: 'ark_lite_active',
-      getCurrentChatId: () => 'ark_lite_active',
-      extensionSettings: win.__arkExtensionSettings || {},
-      saveSettingsDebounced,
-      setExtensionPrompt: (
-        key: string,
-        value: string,
-        position?: unknown,
-        depth?: unknown,
-        scan?: unknown,
-        role?: unknown,
-      ) => {
-        win.__arkExtensionPrompts?.set(String(key), {
-          value: String(value ?? ''),
-          position,
-          depth,
-          scan,
-          role,
-        });
+        ],
+        this_chid: 0,
+        characterId: 0,
+        name1: playerName,
+        name2: charName,
+        groupId: null,
+        groups: [],
+        chatId: 'ark_lite_active',
+        getCurrentChatId: () => 'ark_lite_active',
+        extensionSettings: win.__arkExtensionSettings || {},
+        extensionPrompts: win.extension_prompts || {},
+        extension_prompts: win.extension_prompts || {},
+        variables: readStoredTavernVars(),
+        saveSettingsDebounced,
+        saveChat: async () => {},
+        reloadCurrentChat: async () => {},
+        setExtensionPrompt,
+        getExtensionPrompt,
+        eventSource: win.eventSource || sharedEventSource,
+        event_types: { ...STANDARD_TAVERN_EVENTS },
+        eventTypes: { ...STANDARD_TAVERN_EVENTS },
+        chatMetadata: {},
+        chat_metadata: {},
+        onlineStatus: 'connected',
+        callGenericPopup: async () => null,
+        substituteParams: (text: string) =>
+          String(text || '')
+            .replace(/\{\{user\}\}/gi, playerName)
+            .replace(/\{\{char\}\}/gi, charName),
       },
-      eventSource: {
-        on: eventOn,
-        once: eventOnce,
-        emit: eventEmit,
-        removeListener: eventRemoveListener,
-        makeLast: eventOn,
-        makeFirst: eventOn,
-      },
-      event_types: { ...STANDARD_TAVERN_EVENTS },
-      chatMetadata: {},
-      chat_metadata: {},
-      onlineStatus: 'connected',
-      callGenericPopup: async () => null,
-      substituteParams: (text: string) =>
-        String(text || '')
-          .replace(/\{\{user\}\}/gi, playerName)
-          .replace(/\{\{char\}\}/gi, charName),
-    };
+      'SillyTavern.getContext',
+    );
   };
 
-  win.SillyTavern = win.SillyTavern || {};
-  win.SillyTavern.getContext = getContext;
+  const stObj: Record<string, unknown> =
+    win.SillyTavern && typeof win.SillyTavern === 'object'
+      ? { ...win.SillyTavern }
+      : {};
+  if (typeof stObj.getContext !== 'function' || stObj.isArkCompatStub) {
+    stObj.getContext = getContext;
+  }
+  if (typeof stObj.setExtensionPrompt !== 'function') {
+    stObj.setExtensionPrompt = setExtensionPrompt;
+  }
+  if (typeof stObj.getExtensionPrompt !== 'function') {
+    stObj.getExtensionPrompt = getExtensionPrompt;
+  }
+  if (!stObj.extensionSettings) {
+    stObj.extensionSettings = win.__arkExtensionSettings || {};
+  }
+  if (!stObj.extensionPrompts) {
+    stObj.extensionPrompts = win.extension_prompts || {};
+  }
+  if (!stObj.extension_prompts) {
+    stObj.extension_prompts = win.extension_prompts || {};
+  }
+  stObj.eventSource = win.eventSource || sharedEventSource;
+  if (!stObj.event_types) {
+    stObj.event_types = { ...STANDARD_TAVERN_EVENTS };
+  }
+  if (!stObj.eventTypes) {
+    stObj.eventTypes = { ...STANDARD_TAVERN_EVENTS };
+  }
+  if (typeof stObj.saveSettingsDebounced !== 'function') {
+    stObj.saveSettingsDebounced = saveSettingsDebounced;
+  }
+  Object.defineProperties(stObj, {
+    characters: {
+      configurable: true,
+      enumerable: true,
+      get: () => getContext().characters,
+    },
+    this_chid: {
+      configurable: true,
+      enumerable: true,
+      get: () => 0,
+    },
+    chat: {
+      configurable: true,
+      enumerable: true,
+      get: () => getContext().chat,
+    },
+    name1: {
+      configurable: true,
+      enumerable: true,
+      get: () => getContext().name1,
+    },
+    name2: {
+      configurable: true,
+      enumerable: true,
+      get: () => getContext().name2,
+    },
+  });
+  if (!('isArkCompatStub' in stObj)) {
+    stObj.isArkCompatStub = true;
+  }
+  win.SillyTavern = createSafeStCompatProxy(stObj, 'SillyTavern');
 
-  const getVariables = () => readStoredTavernVars();
-  const replaceVariables = (vars: Record<string, unknown>) => {
-    if (vars && typeof vars === 'object') {
-      writeStoredTavernVars(vars);
-    }
-  };
+  const getVariables = createSafeStCompatProxy(
+    () => readStoredTavernVars(),
+    'getVariables',
+  );
+  const replaceVariables = createSafeStCompatProxy(
+    (vars: Record<string, unknown>) => {
+      if (vars && typeof vars === 'object') {
+        writeStoredTavernVars(vars);
+      }
+    },
+    'replaceVariables',
+  );
   const insertOrAssignVariables = (vars: Record<string, unknown>) => {
     if (vars && typeof vars === 'object') {
       writeStoredTavernVars({ ...readStoredTavernVars(), ...vars });
@@ -4812,17 +5238,29 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
     return '';
   };
   const stEcho = (level: string, text: string) => {
+    const msgStr = String(text || '');
+    if (isCardScriptInternalNoise(msgStr)) {
+      return;
+    }
+    if (isSuppressedCardCdnOrCrossOriginError(msgStr)) {
+      console.debug('[Ark Card Compat]', msgStr);
+      return;
+    }
     const norm =
       level === 'error' || level === 'warning' || level === 'success'
         ? level
         : 'info';
-    showMainWindowToast(norm, String(text || ''));
+    showMainWindowToast(norm, msgStr);
   };
 
   const getTavernHelperVersion = () => '4.0.0';
 
   if (!win.getVariables) win.getVariables = getVariables;
+  else win.getVariables = createSafeStCompatProxy(win.getVariables, 'getVariables');
+
   if (!win.replaceVariables) win.replaceVariables = replaceVariables;
+  else win.replaceVariables = createSafeStCompatProxy(win.replaceVariables, 'replaceVariables');
+
   if (!win.insertOrAssignVariables) {
     win.insertOrAssignVariables = insertOrAssignVariables;
   }
@@ -4887,14 +5325,16 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
     getLorebookEntries: async () => [],
     formatAsTavernRegexedString: (text: string) =>
       applySillyTavernRegexRules(String(text || ''), 'display'),
+    setExtensionPrompt,
+    getExtensionPrompt,
     errorCatched: <T extends (...args: unknown[]) => unknown>(fn: T): T => fn,
     substitudeMacros: (text: string) => getContext().substituteParams(text),
     substituteMacros: (text: string) => getContext().substituteParams(text),
     substituteParams: (text: string) => getContext().substituteParams(text),
   };
 
-  // Provide a non-invasive CP32Runtime v4.0 compatibility bridge on main window
-  // only if no real user-imported CP32Runtime script has already registered itself.
+  // Provide non-invasive CP32 v4/v5 compatibility stubs on the local window
+  // so card scripts never probe cross-origin window.parent and trigger SecurityError.
   if (!winRecord.CP32Runtime) {
     const cp32Stub = {
       version: '4.0.0',
@@ -4940,6 +5380,8 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
         writeStoredTavernVars(cur);
         return val;
       },
+      setExtensionPrompt,
+      getExtensionPrompt,
       triggerSlash,
       slash: triggerSlash,
       exec: triggerSlash,
@@ -4953,7 +5395,594 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
     winRecord.CP32Runtime = cp32Stub;
   }
 
+  if (!winRecord.CP32Healer) {
+    const healerErrors: unknown[] = [];
+    const cp32HealerStub: Record<string, unknown> = {
+      version: '5.0.0',
+      VERSION: '5.0.0',
+      ready: true,
+      isReady: true,
+      initialized: true,
+      enabled: true,
+      active: true,
+      isArkCompatStub: true,
+      init: async () => cp32HealerStub,
+      start: () => cp32HealerStub,
+      stop: () => cp32HealerStub,
+      enable: () => cp32HealerStub,
+      disable: () => cp32HealerStub,
+      heal: async () => ({ ok: true, healed: 0, issues: [] }),
+      repair: async () => ({ ok: true, repaired: 0, issues: [] }),
+      fix: async () => ({ ok: true, fixed: 0, issues: [] }),
+      check: () => ({ ok: true, healthy: true, issues: [] }),
+      diagnose: () => ({ ok: true, healthy: true, issues: [] }),
+      scan: () => ({ ok: true, healthy: true, issues: [] }),
+      recover: async () => ({ ok: true, recovered: false }),
+      run: async () => ({ ok: true, healed: 0 }),
+      tick: () => true,
+      pulse: () => true,
+      ping: () => true,
+      watch: () => ({ stop: () => {} }),
+      unwatch: () => {},
+      reset: () => {},
+      getStatus: () => ({
+        ready: true,
+        healthy: true,
+        enabled: true,
+        errorCount: healerErrors.length,
+      }),
+      status: () => ({
+        ready: true,
+        healthy: true,
+        enabled: true,
+        errorCount: healerErrors.length,
+      }),
+      getReport: () => ({ ok: true, healthy: true, errors: [...healerErrors] }),
+      getErrors: () => [...healerErrors],
+      clearErrors: () => {
+        healerErrors.length = 0;
+      },
+      logError: (err: unknown) => {
+        healerErrors.push(err);
+      },
+      whenReady: (cb?: (h: unknown) => void) => {
+        if (typeof cb === 'function') {
+          try {
+            cb(cp32HealerStub);
+          } catch (err) {
+            console.warn('[CP32Healer compat]', err);
+          }
+        }
+        return Promise.resolve(cp32HealerStub);
+      },
+      onReady: (cb?: (h: unknown) => void) =>
+        (
+          cp32HealerStub.whenReady as (fn?: (h: unknown) => void) => Promise<unknown>
+        )(cb),
+      on: eventOn,
+      once: eventOnce,
+      off: eventRemoveListener,
+      emit: eventEmit,
+    };
+    winRecord.CP32Healer = cp32HealerStub;
+  }
+
+  if (!winRecord.CP32Context) {
+    const cp32ContextStub: Record<string, unknown> = {
+      version: '5.0.0',
+      VERSION: '5.0.0',
+      ready: true,
+      isReady: true,
+      initialized: true,
+      isArkCompatStub: true,
+      getContext,
+      getSillyTavernContext: getContext,
+      get TavernHelper() {
+        return win.TavernHelper;
+      },
+      get SillyTavern() {
+        return win.SillyTavern;
+      },
+      get CP32Runtime() {
+        return winRecord.CP32Runtime;
+      },
+      get chat() {
+        return getContext().chat;
+      },
+      get characters() {
+        return getContext().characters;
+      },
+      get name1() {
+        return getContext().name1;
+      },
+      get name2() {
+        return getContext().name2;
+      },
+      get chatId() {
+        return getContext().chatId;
+      },
+      get extensionSettings() {
+        return win.__arkExtensionSettings || {};
+      },
+      get extensionPrompts() {
+        return win.extension_prompts || {};
+      },
+      get chatMetadata() {
+        return {};
+      },
+      get chat_metadata() {
+        return {};
+      },
+      saveSettingsDebounced,
+      setExtensionPrompt,
+      getExtensionPrompt,
+      getChatMessages,
+      setChatMessages: win.setChatMessages,
+      setChatMessage: win.setChatMessage,
+      getLastMessageId,
+      getVariables,
+      getVars: getVariables,
+      getState: getVariables,
+      getVar: (key: string, fallback?: unknown) => {
+        const v = lookupCardVarByPath(readStoredTavernVars(), key);
+        return v !== undefined ? v : fallback;
+      },
+      setVar: (key: string, val: unknown) => {
+        const cur = readStoredTavernVars();
+        setCardVarAtPath(cur, key, val, { preferFlatIfPresent: true });
+        writeStoredTavernVars(cur);
+        return val;
+      },
+      setVars: insertOrAssignVariables,
+      setVariables: insertOrAssignVariables,
+      replaceVariables,
+      insertOrAssignVariables,
+      deleteVariable: (key: string) => {
+        const cur = readStoredTavernVars();
+        removeCardVarAtPath(cur, key);
+        writeStoredTavernVars(cur);
+      },
+      triggerSlash,
+      slash: triggerSlash,
+      exec: triggerSlash,
+      eventOn,
+      eventOnce,
+      eventEmit,
+      eventRemoveListener,
+      on: eventOn,
+      once: eventOnce,
+      off: eventRemoveListener,
+      emit: eventEmit,
+      init: async () => cp32ContextStub,
+      whenReady: (cb?: (ctx: unknown) => void) => {
+        if (typeof cb === 'function') {
+          try {
+            cb(cp32ContextStub);
+          } catch (err) {
+            console.warn('[CP32Context compat]', err);
+          }
+        }
+        return Promise.resolve(cp32ContextStub);
+      },
+      onReady: (cb?: (ctx: unknown) => void) =>
+        (
+          cp32ContextStub.whenReady as (fn?: (ctx: unknown) => void) => Promise<unknown>
+        )(cb),
+    };
+    winRecord.CP32Context = cp32ContextStub;
+  }
+
+  if (!winRecord.CP32V5) {
+    const cp32V5Stub: Record<string, unknown> = {
+      version: '5.0.0',
+      VERSION: '5.0.0',
+      ver: '5.0',
+      major: 5,
+      minor: 0,
+      apiVersion: 5,
+      ready: true,
+      isReady: true,
+      initialized: true,
+      isArkCompatStub: true,
+      get runtime() {
+        return winRecord.CP32Runtime;
+      },
+      get context() {
+        return winRecord.CP32Context;
+      },
+      get healer() {
+        return winRecord.CP32Healer;
+      },
+      get SillyTavern() {
+        return win.SillyTavern;
+      },
+      get TavernHelper() {
+        return win.TavernHelper;
+      },
+      getContext,
+      setExtensionPrompt,
+      getExtensionPrompt,
+      init: async () => cp32V5Stub,
+      whenReady: (cb?: (v5: unknown) => void) => {
+        if (typeof cb === 'function') {
+          try {
+            cb(cp32V5Stub);
+          } catch (err) {
+            console.warn('[CP32V5 compat]', err);
+          }
+        }
+        return Promise.resolve(cp32V5Stub);
+      },
+      onReady: (cb?: (v5: unknown) => void) =>
+        (cp32V5Stub.whenReady as (fn?: (v5: unknown) => void) => Promise<unknown>)(
+          cb,
+        ),
+      checkVersion: (minVer?: string) => {
+        const parts = String(minVer || '5.0')
+          .split('.')
+          .map((n) => parseInt(n, 10) || 0);
+        return (parts[0] || 0) <= 5;
+      },
+      hasTavernHelper: () => Boolean(win.TavernHelper),
+      getVars: getVariables,
+      getVariables,
+      getState: getVariables,
+      getData: getVariables,
+      setVars: insertOrAssignVariables,
+      setVariables: insertOrAssignVariables,
+      setState: insertOrAssignVariables,
+      replaceVariables,
+      insertOrAssignVariables,
+      getVar: (key: string, fallback?: unknown) => {
+        const v = lookupCardVarByPath(readStoredTavernVars(), key);
+        return v !== undefined ? v : fallback;
+      },
+      setVar: (key: string, val: unknown) => {
+        const cur = readStoredTavernVars();
+        setCardVarAtPath(cur, key, val, { preferFlatIfPresent: true });
+        writeStoredTavernVars(cur);
+        return val;
+      },
+      deleteVar: (key: string) => {
+        const cur = readStoredTavernVars();
+        removeCardVarAtPath(cur, key);
+        writeStoredTavernVars(cur);
+      },
+      deleteVariable: (key: string) => {
+        const cur = readStoredTavernVars();
+        removeCardVarAtPath(cur, key);
+        writeStoredTavernVars(cur);
+      },
+      getChatMessages,
+      setChatMessages: win.setChatMessages,
+      setChatMessage: win.setChatMessage,
+      getLastMessageId,
+      triggerSlash,
+      slash: triggerSlash,
+      exec: triggerSlash,
+      on: eventOn,
+      once: eventOnce,
+      off: eventRemoveListener,
+      emit: eventEmit,
+      toast: (msg: string, level?: string) => stEcho(level || 'info', msg),
+      notify: (msg: string, level?: string) => stEcho(level || 'info', msg),
+      register: () => cp32V5Stub,
+      registerPlugin: () => cp32V5Stub,
+      use: () => cp32V5Stub,
+    };
+    winRecord.CP32V5 = cp32V5Stub;
+  }
+
   win.__arkMainPolyfillsInstalled = true;
+}
+
+function installMainWindowCardCdnErrorGuard(win: ArkWindowExtensions): void {
+  if (!win.__arkConsoleErrorWrapped && typeof win.console !== 'undefined') {
+    win.__arkConsoleErrorWrapped = true;
+    const origError = win.console.error.bind(win.console);
+    const origWarn =
+      typeof win.console.warn === 'function'
+        ? win.console.warn.bind(win.console)
+        : origError;
+    win.console.error = (...args: unknown[]) => {
+      const combined = args.map((a) => extractErrorTextForCompat(a)).join(' ');
+      if (isCardScriptInternalNoise(combined)) {
+        return;
+      }
+      if (isSuppressedCardCdnOrCrossOriginError(combined)) {
+        origWarn('[Ark Card Script]', ...args);
+        return;
+      }
+      origError(...args);
+    };
+  }
+
+  if (win.__arkCardErrorGuardInstalled) return;
+  win.__arkCardErrorGuardInstalled = true;
+
+  const prevOnError = win.onerror;
+  win.onerror = function (message, source, lineno, colno, error) {
+    const candidate = error || message || source;
+    if (isCardScriptInternalNoise(candidate)) {
+      return true;
+    }
+    if (isSuppressedCardCdnOrCrossOriginError(candidate)) {
+      console.debug('[Ark Card Compat]', candidate);
+      return true;
+    }
+    if (typeof prevOnError === 'function') {
+      return prevOnError.call(this, message, source, lineno, colno, error);
+    }
+    return false;
+  };
+
+  win.addEventListener(
+    'unhandledrejection',
+    (ev: PromiseRejectionEvent) => {
+      if (isCardScriptInternalNoise(ev.reason)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation?.();
+        return;
+      }
+      if (isSuppressedCardCdnOrCrossOriginError(ev.reason)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation?.();
+        console.debug(
+          '[Ark Card Compat] Handled card script / CDN rejection:',
+          ev.reason,
+        );
+      }
+    },
+    true,
+  );
+
+  win.addEventListener(
+    'error',
+    (ev: ErrorEvent) => {
+      const target = ev.target as HTMLElement | null;
+      const targetSrc =
+        target && (target.getAttribute('src') || target.getAttribute('href'));
+      const errObj = ev.error || ev.message || ev.filename;
+      if (isCardScriptInternalNoise(errObj)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation?.();
+        return;
+      }
+      if (
+        (targetSrc && isExternalCardCdnUrl(targetSrc)) ||
+        isSuppressedCardCdnOrCrossOriginError(errObj)
+      ) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation?.();
+        console.debug(
+          '[Ark Card Compat] Handled card script / CDN error:',
+          targetSrc || ev.error || ev.message,
+        );
+      }
+    },
+    true,
+  );
+}
+
+const NATIVE_WINDOW_BOUND_METHODS = new Set<PropertyKey>([
+  'addEventListener',
+  'removeEventListener',
+  'dispatchEvent',
+  'setTimeout',
+  'clearTimeout',
+  'setInterval',
+  'clearInterval',
+  'requestAnimationFrame',
+  'cancelAnimationFrame',
+  'queueMicrotask',
+  'getComputedStyle',
+  'matchMedia',
+  'scrollTo',
+  'scrollBy',
+  'focus',
+  'blur',
+  'postMessage',
+  'atob',
+  'btoa',
+]);
+
+function createEmptyCardCdnResponse(): Response {
+  const emptyBody = '/* Ark Lite internal MVU compat stub */';
+  try {
+    const res = new Response(emptyBody, {
+      status: 200,
+      headers: { 'Content-Type': 'application/javascript' },
+    });
+    res.json = async () => ({});
+    return res;
+  } catch {
+    return {
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () => emptyBody,
+      json: async () => ({}),
+      arrayBuffer: async () => new ArrayBuffer(0),
+      blob: async () => new Blob([]),
+      clone: () => createEmptyCardCdnResponse(),
+      headers: new Headers(),
+    } as unknown as Response;
+  }
+}
+
+function createSafeCardScriptConsole(win: ArkWindowExtensions): Console {
+  const baseConsole = win.console || console;
+  const warnFn =
+    typeof baseConsole.warn === 'function'
+      ? baseConsole.warn.bind(baseConsole)
+      : baseConsole.log.bind(baseConsole);
+  const safeErrorFn = (...args: unknown[]) => {
+    const combined = args.map((a) => extractErrorTextForCompat(a)).join(' ');
+    if (isCardScriptInternalNoise(combined)) {
+      return;
+    }
+    warnFn('[Ark Card Script]', ...args);
+  };
+  if (typeof Proxy !== 'function') {
+    return {
+      ...baseConsole,
+      error: safeErrorFn,
+    };
+  }
+  return new Proxy(baseConsole, {
+    get(target, prop) {
+      if (prop === 'error') {
+        return safeErrorFn;
+      }
+      const val = Reflect.get(target, prop, target);
+      return typeof val === 'function' ? val.bind(target) : val;
+    },
+  });
+}
+
+function createSafeCardScriptWindow(
+  win: ArkWindowExtensions,
+  safeConsole: Console,
+): Window {
+  const origFetch =
+    typeof win.fetch === 'function' ? win.fetch.bind(win) : undefined;
+  const safeFetch = async (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ): Promise<Response> => {
+    const urlStr =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : typeof Request !== 'undefined' && input instanceof Request
+            ? input.url
+            : String(input || '');
+
+    if (isExternalCardCdnUrl(urlStr)) {
+      if (!origFetch) {
+        console.debug('[Ark Card Compat] Skipped external CDN fetch:', urlStr);
+        return createEmptyCardCdnResponse();
+      }
+      try {
+        const res = await origFetch(input, init);
+        if (!res || !res.ok) {
+          console.debug(
+            '[Ark Card Compat] External CDN returned non-OK, bypassed silently:',
+            urlStr,
+            res?.status,
+          );
+          return createEmptyCardCdnResponse();
+        }
+        return res;
+      } catch (err) {
+        console.debug(
+          '[Ark Card Compat] External CDN fetch failed, bypassed silently:',
+          urlStr,
+          err,
+        );
+        return createEmptyCardCdnResponse();
+      }
+    }
+
+    if (!origFetch) {
+      throw new Error('Fetch API is unavailable');
+    }
+    return origFetch(input, init);
+  };
+
+  if (typeof Proxy !== 'function') return win;
+
+  const proxyWin: Window = new Proxy(win, {
+    get(target, prop) {
+      if (
+        prop === 'window' ||
+        prop === 'self' ||
+        prop === 'globalThis' ||
+        prop === 'parent' ||
+        prop === 'top'
+      ) {
+        return proxyWin;
+      }
+      if (prop === 'console') {
+        return safeConsole;
+      }
+      if (prop === 'fetch') {
+        return safeFetch;
+      }
+      try {
+        const val = Reflect.get(target, prop, target);
+        if (typeof val === 'function' && NATIVE_WINDOW_BOUND_METHODS.has(prop)) {
+          return (val as (...args: unknown[]) => unknown).bind(target);
+        }
+        return val;
+      } catch (err) {
+        console.debug(`[Ark Card Compat:window] safe get "${String(prop)}"`, err);
+        return undefined;
+      }
+    },
+    set(target, prop, value) {
+      if (
+        prop === 'window' ||
+        prop === 'self' ||
+        prop === 'globalThis' ||
+        prop === 'parent' ||
+        prop === 'top' ||
+        prop === 'console'
+      ) {
+        return true;
+      }
+      try {
+        return Reflect.set(target, prop, value, target);
+      } catch {
+        return true;
+      }
+    },
+    has(target, prop) {
+      if (
+        prop === 'window' ||
+        prop === 'self' ||
+        prop === 'globalThis' ||
+        prop === 'parent' ||
+        prop === 'top' ||
+        prop === 'console' ||
+        prop === 'fetch'
+      ) {
+        return true;
+      }
+      try {
+        return Reflect.has(target, prop);
+      } catch {
+        return false;
+      }
+    },
+  }) as unknown as Window;
+
+  return proxyWin;
+}
+
+function sanitizeCardScriptStaticCdnImports(code: string): string {
+  // Neutralize static ES imports from external card CDNs (e.g. MagVarUpdate / jsdelivr)
+  // so script evaluation inside Ark Lite never fails with SyntaxError or network errors.
+  return code
+    .replace(
+      /^[ \t]*import\s+[^;\n]*?\s+from\s+(['"])(https?:\/\/[^'"]+)\1\s*;?/gm,
+      (full, _q: string, url: string) =>
+        isExternalCardCdnUrl(url)
+          ? `/* [Ark Card Compat] bypassed CDN import: ${url} */`
+          : full,
+    )
+    .replace(
+      /^[ \t]*import\s+(['"])(https?:\/\/[^'"]+)\1\s*;?/gm,
+      (full, _q: string, url: string) =>
+        isExternalCardCdnUrl(url)
+          ? `/* [Ark Card Compat] bypassed CDN import: ${url} */`
+          : full,
+    );
 }
 
 function stripOptionalScriptTagWrapper(code: string): string {
@@ -4977,6 +6006,8 @@ export function executeTavernHelperScriptNow(
   installFloatingScriptWidgetsDraggableObserver();
 
   const win = window as ArkWindowExtensions;
+  installMainWindowCardCdnErrorGuard(win);
+
   if (!win.__arkExecutedTavernScriptIds) {
     win.__arkExecutedTavernScriptIds = new Set<string>();
   }
@@ -4985,7 +6016,9 @@ export function executeTavernHelperScriptNow(
     return { ok: true, skipped: true };
   }
 
-  const rawJs = stripOptionalScriptTagWrapper(script.content || '');
+  const rawJs = sanitizeCardScriptStaticCdnImports(
+    stripOptionalScriptTagWrapper(script.content || ''),
+  );
   if (!rawJs.trim()) {
     return { ok: true, skipped: true };
   }
@@ -4993,29 +6026,60 @@ export function executeTavernHelperScriptNow(
   win.__arkExecutedTavernScriptIds.add(script.id);
 
   try {
+    const safeCardConsole = createSafeCardScriptConsole(win);
+    const safeCardWin = createSafeCardScriptWindow(win, safeCardConsole);
+    const winRec = win as unknown as Record<string, unknown>;
+    winRec.__arkActiveCardScriptWin = safeCardWin;
+    winRec.__arkActiveCardScriptConsole = safeCardConsole;
+
     // Test whether top-level await or module-style statements require an async wrapper
     let needsAsyncWrapper = false;
+    let canShadowFrameGlobals = true;
     try {
       // eslint-disable-next-line no-new-func
-      new Function(rawJs);
+      new Function('window', 'self', 'globalThis', 'parent', 'top', 'console', rawJs);
     } catch (syntaxErr) {
       const msg =
         syntaxErr instanceof Error ? syntaxErr.message : String(syntaxErr);
       if (/\bawait\b/i.test(msg)) {
         needsAsyncWrapper = true;
+      } else if (/already been declared|redeclaration/i.test(msg)) {
+        canShadowFrameGlobals = false;
       }
     }
 
-    if (needsAsyncWrapper) {
-      const wrapped = `(async function(){${rawJs}\n})().catch(function(err){console.error('[TavernHelper Script: ${script.name.replace(/['\\]/g, '')}]', err);});`;
+    const safeScriptName = script.name.replace(/['\\]/g, '');
+    const execWinArg = '(window.__arkActiveCardScriptWin||window)';
+    const execConArg = '(window.__arkActiveCardScriptConsole||console)';
+
+    if (canShadowFrameGlobals) {
+      if (needsAsyncWrapper) {
+        const wrapped = `(function(window,self,globalThis,parent,top,console){return (async function(){${rawJs}\n})().catch(function(err){console.warn('[TavernHelper Script:${safeScriptName}]',err);});})(${execWinArg},${execWinArg},${execWinArg},${execWinArg},${execWinArg},${execConArg});`;
+        (0, eval)(wrapped);
+      } else {
+        const wrapped = `(function(window,self,globalThis,parent,top,console){${rawJs}\n})(${execWinArg},${execWinArg},${execWinArg},${execWinArg},${execWinArg},${execConArg});`;
+        (0, eval)(wrapped);
+      }
+    } else if (needsAsyncWrapper) {
+      const wrapped = `(async function(){${rawJs}\n})().catch(function(err){console.warn('[TavernHelper Script:${safeScriptName}]',err);});`;
       (0, eval)(wrapped);
     } else {
       (0, eval)(rawJs);
     }
     return { ok: true };
   } catch (err) {
+    if (isCardScriptInternalNoise(err)) {
+      return { ok: true };
+    }
+    if (isSuppressedCardCdnOrCrossOriginError(err)) {
+      console.debug(
+        `[Ark Card Compat] Handled card script error in "${script.name}":`,
+        err,
+      );
+      return { ok: true };
+    }
     const errMsg = err instanceof Error ? err.message : String(err);
-    console.error(`[TavernHelper Script: ${script.name}]`, err);
+    console.warn(`[TavernHelper Script: ${script.name}]`, err);
     return { ok: false, error: errMsg };
   }
 }
@@ -5067,15 +6131,24 @@ export function runEnabledTavernHelperScripts(
       }
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
-      console.error(
-        `[TavernHelper Auto-Run] Unexpected error in script "${script.name}":`,
-        err,
-      );
-      failed.push({
-        id: script.id,
-        name: script.name,
-        error: errMsg || 'Lỗi thực thi JavaScript',
-      });
+      if (isCardScriptInternalNoise(err)) {
+        // Swallow internal card script noise silently
+      } else if (isSuppressedCardCdnOrCrossOriginError(err)) {
+        console.debug(
+          `[TavernHelper Auto-Run] Handled card script CDN noise in "${script.name}":`,
+          err,
+        );
+      } else {
+        console.error(
+          `[TavernHelper Auto-Run] Unexpected error in script "${script.name}":`,
+          err,
+        );
+        failed.push({
+          id: script.id,
+          name: script.name,
+          error: errMsg || 'Lỗi thực thi JavaScript',
+        });
+      }
     }
   }
 
@@ -5085,7 +6158,7 @@ export function runEnabledTavernHelperScripts(
       try {
         void win.eventEmit?.(STANDARD_TAVERN_EVENTS.APP_READY);
       } catch (err) {
-        console.error('[TavernHelper Auto-Run] APP_READY eventEmit error:', err);
+        console.warn('[TavernHelper Auto-Run] APP_READY eventEmit warning:', err);
       }
     }, 30);
   }
@@ -5479,6 +6552,14 @@ export function installFloatingScriptWidgetsDraggableObserver(): void {
         if (key) applySavedPositionToWidget(el, key);
       });
   });
+}
+
+if (typeof window !== 'undefined') {
+  try {
+    ensureSillyTavernMainWindowPolyfills();
+  } catch {
+    // Ignore early polyfill initialization failures
+  }
 }
 
 

@@ -90,6 +90,8 @@ import {
   buildTycoonProfilePromptBlock,
   mergeWithTycoonBuiltInLorebook,
 } from '../data/tycoonBuiltInLorebook';
+import { mergeWithTycoonCashbackBuiltInLorebook } from '../data/tycoonCashbackBuiltInLorebook';
+import { buildTycoonCashbackProfilePromptBlock } from './tycoonCashbackMvuHelper';
 import {
   buildSandboxGodProfilePromptBlock,
   mergeWithSandboxCreatorBuiltInLorebook,
@@ -2872,7 +2874,12 @@ export function buildMessagesPayload(
                                         rawWorldLorebookEntries,
                                         state.world.tycoonProfile,
                                       )
-                                    : state.world?.genre === 'sandbox_god'
+                                    : state.world?.genre === 'tycoon_cashback'
+                                      ? mergeWithTycoonCashbackBuiltInLorebook(
+                                          rawWorldLorebookEntries,
+                                          state.world.tycoonCashbackProfile,
+                                        )
+                                      : state.world?.genre === 'sandbox_god'
                                       ? mergeWithSandboxCreatorBuiltInLorebook(
                                           rawWorldLorebookEntries,
                                         )
@@ -2983,6 +2990,16 @@ export function buildMessagesPayload(
     const tyBlock = buildTycoonProfilePromptBlock(state.world.tycoonProfile);
     if (tyBlock) {
       msgs.push({ role: 'system', content: tyBlock });
+    }
+  }
+  if (state.world?.genre === 'tycoon_cashback') {
+    const cbBlock = buildTycoonCashbackProfilePromptBlock(
+      state.world.tycoonCashbackProfile,
+      state.world.rules,
+      state.player?.personalRules,
+    );
+    if (cbBlock) {
+      msgs.push({ role: 'system', content: cbBlock });
     }
   }
   if (state.world?.genre === 'sandbox_god') {
@@ -4632,6 +4649,7 @@ export function buildMessagesPayload(
         douluoEra: state.world?.douluoEra,
         webnovelProfile: state.world?.webnovelProfile,
         tycoonProfile: state.world?.tycoonProfile,
+        tycoonCashbackProfile: state.world?.tycoonCashbackProfile,
         sandboxGodProfile: state.world?.sandboxGodProfile,
         beastTamerProfile: state.world?.beastTamerProfile,
         realWorldSimProfile: state.world?.realWorldSimProfile,
@@ -5827,6 +5845,11 @@ function buildContinueFragmentMessages(
           '5. Khi kết thúc lượt Thương Trường · Đế Chế Tài Chính & Công Nghệ: BẮT BUỘC xuất đủ 9 dòng bảng trạng thái `💼 [TYCOON · ĐẾ CHẾ TÀI CHÍNH & CÔNG NGHỆ HUD]` dạng văn bản thuần từng dòng (đủ Tiền mặt khả dụng, Tài sản ròng Net Worth, Định giá & Sở hữu %, Danh mục & Thương vụ, Tài sản thượng lưu, Kèo Hệ Thống theo đúng chế độ Thực Chiến / Hệ Thống Dắt Mối, và Quan hệ & Nhân mạch; TUYỆT ĐỐI KHÔNG bọc bằng ```markdown, ```text hay ```) rồi xuất `<mvu_state>...</mvu_state>` đồng bộ 1-1 ngay trước `<lk_choices>`.',
         ]
       : []),
+    ...(mvuEligibility.eligible && mvuEligibility.flavor === 'tycoon_cashback'
+      ? [
+          '5. Khi kết thúc lượt Thần Hào Cẩu Huyết: BẮT BUỘC xuất khối `<mvu_state>{...}</mvu_state>` chứa đầy đủ đối tượng `tycoonCashback` riêng (`systemType` giữ đúng nhánh đã chọn, `systemFund`, `personalCash`, `totalAssetsValue`, `systemLevel`, `systemPoints`, `assets`, `activeQuests` cập nhật `spentAmount` theo đúng luật hợp lệ của nhánh, `systemMessages` có ít nhất 1 lời thoại/nhiệm vụ/hoàn tiền mới từ Hệ Thống, và `relationships`). TUYỆT ĐỐI KHÔNG dùng khóa `showbiz` hay `tycoon` cũ.',
+        ]
+      : []),
     ...(mvuEligibility.eligible && mvuEligibility.flavor === 'sandbox_god'
       ? [
           '5. Khi kết thúc lượt Chăn Nuôi Toàn Nhân Loại · Sa Bàn Sáng Thế: BẮT BUỘC xuất đủ 10 dòng bảng trạng thái `🧬 [TRÙNG SÀO PHÓ NÃO · SÁNG THẾ SA BÀN HUD]` dạng văn bản thuần từng dòng (đủ Thời gian thực, Năng lượng Trùng Sào, Tạp chất hương hỏa %, Ký chủ & Tiền mặt thực tế ¥ tệ, 5 Slot Gene Ký chủ, Đại Sa Bàn & Kỷ nguyên + Gia tốc, Chủng tộc & Trần cảnh giới, Kỷ Nguyên Chi Tử, Tiểu Sa Bàn Game Bào Tử, Hóa Thân Avatar, và Thu hoạch & Tài sản; TUYỆT ĐỐI KHÔNG bọc bằng ```markdown, ```text hay ```) rồi xuất `<mvu_state>...</mvu_state>` đồng bộ 1-1 ngay trước `<lk_choices>`.',
@@ -6230,6 +6253,7 @@ function buildSeamlessAutoResumeMessages(options: {
         khacBietVanTuongProfile: state.world?.khacBietVanTuongProfile,
         cyberpunkProfile: state.world?.cyberpunkProfile,
         douluoEra: state.world?.douluoEra,
+        tycoonCashbackProfile: state.world?.tycoonCashbackProfile,
         realWorldSimProfile: state.world?.realWorldSimProfile,
         huangTianHouThuProfile: state.world?.huangTianHouThuProfile,
         eidolonVrmmoProfile:
@@ -26488,7 +26512,11 @@ export async function generateWorldSetupWithAi(options: {
                             ? mergeWithWebnovelBuiltInLorebook(filteredSetupLorebook)
                             : preferredGenre === 'tycoon'
                               ? mergeWithTycoonBuiltInLorebook(filteredSetupLorebook)
-                              : preferredGenre === 'sandbox_god'
+                              : preferredGenre === 'tycoon_cashback'
+                                ? mergeWithTycoonCashbackBuiltInLorebook(
+                                    filteredSetupLorebook,
+                                  )
+                                : preferredGenre === 'sandbox_god'
                                 ? mergeWithSandboxCreatorBuiltInLorebook(
                                     filteredSetupLorebook,
                                   )
