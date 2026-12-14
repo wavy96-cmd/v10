@@ -2121,8 +2121,10 @@ export function applySingleSillyTavernRegexRule(
 }
 
 function isLkpProseDisplayRule(rule: SillyTavernRegexRule): boolean {
+  const rep = rule.replaceString || '';
   return (
-    LKP_HTML_CLASS_RE.test(rule.replaceString || '') ||
+    LKP_HTML_CLASS_RE.test(rep) ||
+    /\blkp-prose(?:-[a-z0-9_-]+)?\b/i.test(rep) ||
     /^st_regex_kg_/i.test(rule.id) ||
     /kính\s*giới/i.test(rule.scriptName || '')
   );
@@ -2185,9 +2187,12 @@ export function applySillyTavernRegexRules(
       'display',
       activeCardRegexRules,
     );
-    const cardProducedRichHtml =
-      afterCardRules !== input &&
-      /<(?:script|style|div|section|button|form|iframe|html|!DOCTYPE)\b/i.test(
+    const cardHasRichHtmlOrHud =
+      (afterCardRules !== input &&
+        /<(?:script|style|div|section|button|form|iframe|html|!DOCTYPE)\b/i.test(
+          afterCardRules,
+        )) ||
+      /\bdata-fv\s*=|<StatusPlaceHolder[A-Za-z0-9_-]*\s*\/?>/i.test(
         afterCardRules,
       );
 
@@ -2197,8 +2202,8 @@ export function applySillyTavernRegexRules(
     const cardIds = new Set(activeCardRegexRules.map((r) => r.id));
     const remainingGlobals = globalRules.filter((r) => {
       if (cardIds.has(r.id)) return false;
-      // Do not let Kính Giới prose wrappers corrupt HTML/script already rendered by the Card's regexRules
-      if (cardProducedRichHtml && isLkpProseDisplayRule(r)) return false;
+      // Do not let Kính Giới prose wrappers/markers corrupt HTML/HUD rendered by the Card
+      if (cardHasRichHtmlOrHud && isLkpProseDisplayRule(r)) return false;
       return true;
     });
     if (remainingGlobals.length === 0) return afterCardRules;

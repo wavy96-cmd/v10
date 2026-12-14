@@ -87,6 +87,47 @@ export function stripTechnicalAiTags(raw: string): string {
   let out = raw;
   out = out.replace(TECHNICAL_TAG_BLOCK_RE, '');
   out = out.replace(STRAY_TECHNICAL_TAG_RE, '');
+  if (
+    out.includes('lkp-prose-') ||
+    out.includes('::::') ||
+    out.includes('◇') ||
+    out.includes('hidden')
+  ) {
+    if (out.includes('lkp-prose-') || out.includes('hidden')) {
+      out = out
+        .replace(
+          /<span\b[^>]*\bclass\s*=\s*(?:["'][^"']*\blkp-prose-[^"']*["']|lkp-prose-[^\s>]+)[^>]*\bhidden\b[^>]*>[\s\S]*?<\/span\s*>/gi,
+          '',
+        )
+        .replace(
+          /<span\b[^>]*\bhidden\b[^>]*\bclass\s*=\s*(?:["'][^"']*\blkp-prose-[^"']*["']|lkp-prose-[^\s>]+)[^>]*>[\s\S]*?<\/span\s*>/gi,
+          '',
+        )
+        .replace(
+          /<span\b[^>]*\bclass\s*=\s*(?:["'][^"']*\blkp-prose-[^"']*["']|lkp-prose-[^\s>]+)[^>]*>\s*<\/span\s*>/gi,
+          '',
+        )
+        .replace(/<span\b[^>]*\bhidden\b[^>]*>\s*<\/span\s*>/gi, '')
+        .replace(
+          /&lt;span\b[^&]*\blkp-prose-[^&]*&gt;\s*&lt;\/span\s*&gt;/gi,
+          '',
+        );
+    }
+    if (out.includes('::::')) {
+      out = out
+        .replace(
+          /:{4,}[ \t]*(?:system|sys|notice|info|status|hud|event|meta|update|alert|card|end)?\b[ \t]*/gi,
+          '',
+        )
+        .replace(/:{4,}/g, '');
+    }
+    if (out.includes('◇')) {
+      out = out
+        .replace(/^[ \t]*◇(?:[ \t]*◇)*[ \t]*$/gm, '')
+        .replace(/[ \t]*◇+[ \t]*(?=\r?\n|$)/g, '')
+        .replace(/^[ \t]*◇+[ \t]+/gm, '');
+    }
+  }
   return out.replace(/\n{3,}/g, '\n\n').trim();
 }
 
