@@ -1855,178 +1855,13 @@ function buildInteractiveCardSrcDoc(
 
   window.__cardVars = Object.assign({}, ${safeInitialVars}, window.__cardVars || {}, window.__arkCardVars || {});
   window.__arkCardVars = window.__cardVars;
-
-  function cloneArkPlainJson(val) {
-    if (!val || typeof val !== 'object') return val;
-    try { return JSON.parse(JSON.stringify(val)); } catch (e) { return Array.isArray(val) ? val.slice() : Object.assign({}, val); }
-  }
-  function parseArkFundsInt(raw) {
-    if (typeof raw === 'number' && isFinite(raw)) return Math.round(raw);
-    if (typeof raw !== 'string') return null;
-    var trimmed = raw.trim();
-    if (!trimmed) return null;
-    var m = trimmed.match(/-?[\\d.,]+/);
-    if (!m) return null;
-    var token = m[0];
-    if (/^-?\\d{1,3}(?:\\.\\d{3})+$/.test(token)) {
-      token = token.replace(/\\./g, '');
-    } else if (/^-?\\d{1,3}(?:,\\d{3})+$/.test(token)) {
-      token = token.replace(/,/g, '');
-    } else {
-      var ld = token.lastIndexOf('.');
-      var lc = token.lastIndexOf(',');
-      if (ld !== -1 && lc !== -1) {
-        token = ld > lc ? token.replace(/,/g, '') : token.replace(/\\./g, '').replace(',', '.');
-      } else if (lc !== -1) {
-        token = token.replace(/,/g, '.');
-      }
-    }
-    var num = Number(token);
-    return isFinite(num) ? Math.round(num) : null;
-  }
-  var ARK_FUNDS_KEY_RE = /(?:vốn|tiền(?:\\s*mặt)?|số\\s*dư|quỹ|ngân\\s*hàng|tài\\s*sản|balance|money|cash|funds)/i;
-  function resolveArkFundsInt(rawVars, statData) {
-    var sdMc = statData && statData['Nhân vật chính'] && typeof statData['Nhân vật chính'] === 'object' ? statData['Nhân vật chính'] : null;
-    var rawMc = rawVars && rawVars['Nhân vật chính'] && typeof rawVars['Nhân vật chính'] === 'object' ? rawVars['Nhân vật chính'] : null;
-    var cands = [];
-    if (sdMc) cands.push(sdMc['Vốn']);
-    if (rawMc) cands.push(rawMc['Vốn']);
-    if (rawVars && Object.prototype.hasOwnProperty.call(rawVars, 'Nhân vật chính.Vốn')) {
-      cands.push(rawVars['Nhân vật chính.Vốn']);
-    }
-    for (var i = 0; i < cands.length; i++) {
-      var p = parseArkFundsInt(cands[i]);
-      if (p !== null) return p;
-    }
-    var groups = [
-      sdMc,
-      rawMc,
-      statData,
-      rawVars,
-      statData && statData['Tài khoản'],
-      statData && statData['Tài sản'],
-      statData && statData['Chỉ số chung']
-    ];
-    for (var g = 0; g < groups.length; g++) {
-      var grp = groups[g];
-      if (!grp || typeof grp !== 'object' || Array.isArray(grp)) continue;
-      var keys = Object.keys(grp);
-      for (var k = 0; k < keys.length; k++) {
-        var key = keys[k];
-        if (key === 'stat_data' || !ARK_FUNDS_KEY_RE.test(key)) continue;
-        var v = grp[key];
-        if (typeof v === 'number' || typeof v === 'string') {
-          var parsed = parseArkFundsInt(v);
-          if (parsed !== null) return parsed;
-        }
-      }
-    }
-    return 0;
-  }
-  function buildArkMvuStatData() {
-    var rawVars = window.__cardVars && typeof window.__cardVars === 'object' ? window.__cardVars : {};
-    var statData = {};
-    var topKeys = Object.keys(rawVars);
-    for (var i = 0; i < topKeys.length; i++) {
-      var tk = topKeys[i];
-      if (tk === 'stat_data' || tk === 'Nhân vật chính.Vốn') continue;
-      statData[tk] = cloneArkPlainJson(rawVars[tk]);
-    }
-    if (rawVars.stat_data && typeof rawVars.stat_data === 'object' && !Array.isArray(rawVars.stat_data)) {
-      var sdKeys = Object.keys(rawVars.stat_data);
-      for (var j = 0; j < sdKeys.length; j++) {
-        var sk = sdKeys[j];
-        var sv = rawVars.stat_data[sk];
-        if (sv && typeof sv === 'object' && !Array.isArray(sv) && statData[sk] && typeof statData[sk] === 'object' && !Array.isArray(statData[sk])) {
-          statData[sk] = Object.assign({}, statData[sk], cloneArkPlainJson(sv));
-        } else {
-          statData[sk] = cloneArkPlainJson(sv);
-        }
-      }
-    }
-    var fundsInt = resolveArkFundsInt(rawVars, statData);
-    var mcObj = statData['Nhân vật chính'] && typeof statData['Nhân vật chính'] === 'object' && !Array.isArray(statData['Nhân vật chính'])
-      ? Object.assign({}, statData['Nhân vật chính'])
-      : {};
-    mcObj['Vốn'] = fundsInt;
-    statData['Nhân vật chính'] = mcObj;
-    return statData;
-  }
-  function buildArkMvuEnvelope() {
-    return { stat_data: buildArkMvuStatData() };
-  }
-  function setArkNestedVar(targetRoot, rawPath, value) {
-    if (!targetRoot || typeof targetRoot !== 'object') return;
-    var cleanKey = String(rawPath || '').trim();
-    if (!cleanKey) return;
-    var parts = cleanKey.charAt(0) === '/'
-      ? cleanKey.slice(1).split('/').filter(Boolean)
-      : cleanKey.split('.').map(function(s) { return s.trim(); }).filter(Boolean);
-    if (parts.length <= 1) {
-      targetRoot[parts[0] || cleanKey] = value;
-      return;
-    }
-    var cur = targetRoot;
-    for (var i = 0; i < parts.length - 1; i++) {
-      var seg = parts[i];
-      if (!cur[seg] || typeof cur[seg] !== 'object') cur[seg] = {};
-      cur = cur[seg];
-    }
-    cur[parts[parts.length - 1]] = value;
-    var norm = parts.join('.').toLowerCase();
-    if (norm === 'nhân vật chính.vốn') {
-      if (!targetRoot.stat_data || typeof targetRoot.stat_data !== 'object') targetRoot.stat_data = {};
-      if (!targetRoot.stat_data['Nhân vật chính'] || typeof targetRoot.stat_data['Nhân vật chính'] !== 'object') {
-        targetRoot.stat_data['Nhân vật chính'] = {};
-      }
-      targetRoot.stat_data['Nhân vật chính']['Vốn'] = value;
-    } else if (norm === 'stat_data.nhân vật chính.vốn') {
-      if (!targetRoot['Nhân vật chính'] || typeof targetRoot['Nhân vật chính'] !== 'object') {
-        targetRoot['Nhân vật chính'] = {};
-      }
-      targetRoot['Nhân vật chính']['Vốn'] = value;
-    }
-  }
-  function enrichArkChatListWithMvu(list, mvuEnv) {
-    var env = mvuEnv || buildArkMvuEnvelope();
-    var arr = Array.isArray(list) ? list : [];
-    for (var i = 0; i < arr.length; i++) {
-      var entry = arr[i];
-      if (!entry || typeof entry !== 'object') continue;
-      if (typeof entry.swipe_id !== 'number') entry.swipe_id = 0;
-      var sIdx = entry.swipe_id >= 0 ? entry.swipe_id : 0;
-      if (!Array.isArray(entry.variables)) entry.variables = [];
-      var existingVar = entry.variables[sIdx] && typeof entry.variables[sIdx] === 'object' ? entry.variables[sIdx] : {};
-      entry.variables[sIdx] = Object.assign({}, existingVar, { stat_data: cloneArkPlainJson(env.stat_data) });
-      if (sIdx !== 0) {
-        var existingVar0 = entry.variables[0] && typeof entry.variables[0] === 'object' ? entry.variables[0] : {};
-        entry.variables[0] = Object.assign({}, existingVar0, { stat_data: cloneArkPlainJson(env.stat_data) });
-      }
-    }
-    return arr;
-  }
-  function getArkLiveChatMetadata(mvuEnv) {
-    var env = mvuEnv || buildArkMvuEnvelope();
-    var baseMeta = window.__arkChatMetadata && typeof window.__arkChatMetadata === 'object' ? window.__arkChatMetadata : {};
-    var prevVars = baseMeta.variables && typeof baseMeta.variables === 'object' ? baseMeta.variables : {};
-    baseMeta.variables = Object.assign({}, prevVars, { stat_data: cloneArkPlainJson(env.stat_data) });
-    window.__arkChatMetadata = baseMeta;
-    return baseMeta;
-  }
-
-  if (!window.__cardVars.stat_data || typeof window.__cardVars.stat_data !== 'object') {
-    window.__cardVars.stat_data = buildArkMvuStatData();
-  }
-
-  var initialMvuEnv = buildArkMvuEnvelope();
   window.__arkChatMessages = window.__arkChatMessages || (
     Array.isArray(__arkMeta.chat) && __arkMeta.chat.length > 0
       ? __arkMeta.chat.map(function(entry, idx) {
-          return Object.assign({ message_id: idx, role: entry.is_user ? 'user' : 'assistant', message: entry.mes || '', swipe_id: 0, variables: [{ stat_data: cloneArkPlainJson(initialMvuEnv.stat_data) }] }, entry);
+          return Object.assign({ message_id: idx, role: entry.is_user ? 'user' : 'assistant', message: entry.mes || '' }, entry);
         })
-      : [{ message_id: 0, role: 'assistant', is_user: false, name: __arkMeta.name2 || 'Thế giới', message: ${safeInitialHtml}, mes: ${safeInitialHtml}, swipe_id: 0, variables: [{ stat_data: cloneArkPlainJson(initialMvuEnv.stat_data) }], data: {} }]
+      : [{ message_id: 0, role: 'assistant', is_user: false, name: __arkMeta.name2 || 'Thế giới', message: ${safeInitialHtml}, mes: ${safeInitialHtml}, data: {} }]
   );
-  enrichArkChatListWithMvu(window.__arkChatMessages, initialMvuEnv);
   var sentTimestamp = 0;
   var screenSwappedAt = 0;
   var messageUpdateTimestamp = 0;
@@ -2327,9 +2162,6 @@ function buildInteractiveCardSrcDoc(
   window.__arkGetStContext = window.__arkGetStContext || function() {
     var charName = __arkMeta.name2 || 'Thế giới';
     var playerName = __arkMeta.name1 || 'Người chơi';
-    var mvuEnv = buildArkMvuEnvelope();
-    var chatList = enrichArkChatListWithMvu(window.__arkChatMessages || [], mvuEnv);
-    var liveMeta = getArkLiveChatMetadata(mvuEnv);
     return createSafeCompatProxy({
       name1: playerName,
       name2: charName,
@@ -2351,8 +2183,8 @@ function buildInteractiveCardSrcDoc(
       groups: [],
       chatId: 'ark_lite_active',
       getCurrentChatId: function() { return 'ark_lite_active'; },
-      chat: chatList,
-      variables: Object.assign({}, window.__cardVars || {}, mvuEnv),
+      chat: window.__arkChatMessages || [],
+      variables: window.__cardVars || {},
       extensionSettings: window.__arkExtensionSettings || {},
       extensionPrompts: window.extension_prompts || {},
       extension_prompts: window.extension_prompts || {},
@@ -2365,8 +2197,8 @@ function buildInteractiveCardSrcDoc(
       executeSlashCommands: window.triggerSlash,
       executeSlashCommandsWithOptions: window.executeSlashCommandsWithOptions,
       substituteParams: typeof substituteStMacros === 'function' ? substituteStMacros : function(t) { return String(t || ''); },
-      chatMetadata: liveMeta,
-      chat_metadata: liveMeta,
+      chatMetadata: {},
+      chat_metadata: {},
       onlineStatus: 'connected',
       callGenericPopup: function() { return Promise.resolve(null); }
     }, 'SillyTavern.context');
@@ -2393,11 +2225,9 @@ function buildInteractiveCardSrcDoc(
     Object.defineProperties(window.SillyTavern, {
       characters: { configurable: true, enumerable: true, get: function() { return window.__arkGetStContext().characters; } },
       this_chid: { configurable: true, enumerable: true, get: function() { return 0; } },
-      chat: { configurable: true, enumerable: true, get: function() { return window.__arkGetStContext().chat; } },
+      chat: { configurable: true, enumerable: true, get: function() { return window.__arkChatMessages; } },
       name1: { configurable: true, enumerable: true, get: function() { return __arkMeta.name1 || 'Người chơi'; } },
-      name2: { configurable: true, enumerable: true, get: function() { return __arkMeta.name2 || 'Thế giới'; } },
-      chatMetadata: { configurable: true, enumerable: true, get: function() { return window.__arkGetStContext().chatMetadata; } },
-      chat_metadata: { configurable: true, enumerable: true, get: function() { return window.__arkGetStContext().chat_metadata; } }
+      name2: { configurable: true, enumerable: true, get: function() { return __arkMeta.name2 || 'Thế giới'; } }
     });
   } catch (e) {}
   window.SillyTavern = createSafeCompatProxy(window.SillyTavern, 'SillyTavern');
@@ -2482,8 +2312,8 @@ function buildInteractiveCardSrcDoc(
         get name2() { return window.SillyTavern.getContext().name2; },
         get extensionSettings() { return window.__arkExtensionSettings || {}; },
         get extensionPrompts() { return window.extension_prompts || {}; },
-        get chatMetadata() { return window.SillyTavern.getContext().chatMetadata; },
-        get chat_metadata() { return window.SillyTavern.getContext().chat_metadata; },
+        get chatMetadata() { return {}; },
+        get chat_metadata() { return {}; },
         setExtensionPrompt: function() { return window.setExtensionPrompt.apply(null, arguments); },
         getExtensionPrompt: function(k) { return window.getExtensionPrompt(k); },
         getChatMessages: function(r) { return window.getChatMessages ? window.getChatMessages(r) : (window.__arkChatMessages || []); },
@@ -3196,61 +3026,31 @@ function buildInteractiveCardSrcDoc(
     if (Object.prototype.hasOwnProperty.call(window.__cardVars, key)) {
       return window.__cardVars[key];
     }
-    var resolvePathOn = function(root) {
-      if (!root || typeof root !== 'object') return undefined;
-      if (Object.prototype.hasOwnProperty.call(root, key)) return root[key];
-      if (key.indexOf('.') !== -1 || key.charAt(0) === '/') {
-        var parts = key.charAt(0) === '/' ? key.slice(1).split('/').filter(Boolean) : key.split('.');
-        var cur = root;
-        for (var i = 0; i < parts.length; i++) {
-          if (cur && typeof cur === 'object' && parts[i] in cur) cur = cur[parts[i]];
-          else return undefined;
-        }
-        return cur;
+    if (key.indexOf('.') !== -1) {
+      var parts = key.split('.');
+      var cur = window.__cardVars;
+      for (var i = 0; i < parts.length; i++) {
+        if (cur && typeof cur === 'object' && parts[i] in cur) cur = cur[parts[i]];
+        else return undefined;
       }
-      return undefined;
-    };
-    var direct = resolvePathOn(window.__cardVars);
-    if (direct !== undefined) return direct;
-    if (window.__cardVars.stat_data && typeof window.__cardVars.stat_data === 'object') {
-      return resolvePathOn(window.__cardVars.stat_data);
+      return cur;
     }
     return undefined;
   };
   window.setVar = function(k, v) {
     var key = String(k || '');
     if (!key) return v;
-    if (key.indexOf('.') !== -1 || key.charAt(0) === '/') {
-      setArkNestedVar(window.__cardVars, key, v);
-      if (Object.prototype.hasOwnProperty.call(window.__cardVars, key)) {
-        window.__cardVars[key] = v;
-      }
-    } else {
-      window.__cardVars[key] = v;
-    }
+    window.__cardVars[key] = v;
     syncVarsToParent(false);
     return v;
   };
-  window.getVariables = createSafeCompatProxy(function(opt) {
-    var env = buildArkMvuEnvelope();
-    if (opt && typeof opt === 'object' && (opt.type === 'chat' || opt.type === 'message')) {
-      return env;
-    }
-    return Object.assign({}, window.__cardVars, env);
+  window.getVariables = createSafeCompatProxy(function() {
+    return Object.assign({}, window.__cardVars);
   }, 'getVariables');
   window.getAllVariables = window.getVariables;
   window.replaceVariables = createSafeCompatProxy(function(nextVars) {
     if (nextVars && typeof nextVars === 'object') {
-      if (nextVars.stat_data && typeof nextVars.stat_data === 'object' && !Array.isArray(nextVars.stat_data)) {
-        var clonedStat = cloneArkPlainJson(nextVars.stat_data);
-        var merged = Object.assign({}, window.__cardVars || {}, nextVars, { stat_data: clonedStat });
-        if (clonedStat['Nhân vật chính'] && typeof clonedStat['Nhân vật chính'] === 'object') {
-          merged['Nhân vật chính'] = Object.assign({}, merged['Nhân vật chính'] || {}, clonedStat['Nhân vật chính']);
-        }
-        window.__cardVars = merged;
-      } else {
-        window.__cardVars = Object.assign({}, nextVars);
-      }
+      window.__cardVars = Object.assign({}, nextVars);
       syncVarsToParent(true);
     }
     return window.__cardVars;
@@ -3271,7 +3071,7 @@ function buildInteractiveCardSrcDoc(
   };
   window.updateVariablesWith = function(updater) {
     if (typeof updater === 'function') {
-      var draft = Object.assign({}, window.__cardVars, buildArkMvuEnvelope());
+      var draft = Object.assign({}, window.__cardVars);
       var res = updater(draft);
       window.__cardVars = (res && typeof res === 'object') ? res : draft;
       syncVarsToParent(true);
@@ -3280,13 +3080,7 @@ function buildInteractiveCardSrcDoc(
   };
 
   window.getChatMessages = function(range) {
-    var list = enrichArkChatListWithMvu(window.__arkChatMessages.slice());
-    for (var i = 0; i < list.length; i++) {
-      if (list[i] && typeof list[i] === 'object') {
-        var sd = list[i].variables && list[i].variables[0] && list[i].variables[0].stat_data ? list[i].variables[0].stat_data : buildArkMvuStatData();
-        list[i].data = Object.assign({}, list[i].data || {}, { stat_data: cloneArkPlainJson(sd) });
-      }
-    }
+    var list = window.__arkChatMessages.slice();
     if (typeof range === 'number' && !isNaN(range)) {
       var idx = range < 0 ? list.length + range : range;
       return list[idx] ? [list[idx]] : [];
@@ -3526,19 +3320,17 @@ function buildInteractiveCardSrcDoc(
         SINGLE_VARIABLE_UPDATED: 'mvu_single_variable_updated'
       },
       getMvuData: function() {
-        return buildArkMvuEnvelope();
+        return { stat_data: Object.assign({}, window.__cardVars) };
       },
       replaceMvuData: function(data) {
         if (data && typeof data === 'object') {
-          var nextStat = data.stat_data && typeof data.stat_data === 'object' ? data.stat_data : data;
-          var clonedStat = cloneArkPlainJson(nextStat);
-          var nextVars = Object.assign({}, window.__cardVars || {}, clonedStat, { stat_data: clonedStat });
-          window.replaceVariables(nextVars);
+          var next = data.stat_data && typeof data.stat_data === 'object' ? data.stat_data : data;
+          window.replaceVariables(next);
         }
         return Promise.resolve();
       },
       getMvuVariable: function(data, path, opts) {
-        var root = data && data.stat_data ? data.stat_data : (data || buildArkMvuStatData());
+        var root = data && data.stat_data ? data.stat_data : (data || window.__cardVars);
         var parts = String(path || '').split('.').filter(Boolean);
         var cur = root;
         for (var i = 0; i < parts.length; i++) {
@@ -3548,32 +3340,15 @@ function buildInteractiveCardSrcDoc(
         return cur;
       },
       setMvuVariable: function(data, path, value) {
-        setArkNestedVar(window.__cardVars, path, value);
-        var nextStat = buildArkMvuStatData();
-        setArkNestedVar(nextStat, path, value);
-        window.__cardVars.stat_data = nextStat;
+        window.setVar(path, value);
         if (data && typeof data === 'object') {
           var root = data.stat_data && typeof data.stat_data === 'object' ? data.stat_data : data;
-          setArkNestedVar(root, path, value);
+          root[path] = value;
         }
-        syncVarsToParent(false);
         return Promise.resolve(true);
       }
     };
   }
-
-  window.addEventListener('message', function(ev) {
-    if (ev && ev.data && ev.data.type === 'ark-parent-vars-sync' && ev.data.instanceId === INSTANCE_ID) {
-      if (ev.data.vars && typeof ev.data.vars === 'object') {
-        window.__cardVars = cloneArkPlainJson(ev.data.vars);
-        if (!window.__cardVars.stat_data || typeof window.__cardVars.stat_data !== 'object') {
-          window.__cardVars.stat_data = buildArkMvuStatData();
-        }
-        window.__arkCardVars = window.__cardVars;
-        enrichArkChatListWithMvu(window.__arkChatMessages || []);
-      }
-    }
-  });
 
   // Expose real Lodash (_) from parent window when available; fallback to lightweight shim otherwise
   if (typeof window._ === 'undefined' && _realParentWin && _realParentWin._) {
@@ -3836,9 +3611,6 @@ function buildInteractiveCardSrcDoc(
   window.__arkGetStContext = function() {
     var charName = __arkMeta.name2 || 'Thế giới';
     var playerName = __arkMeta.name1 || 'Người chơi';
-    var mvuEnv = buildArkMvuEnvelope();
-    var chatList = enrichArkChatListWithMvu(window.__arkChatMessages || [], mvuEnv);
-    var liveMeta = getArkLiveChatMetadata(mvuEnv);
     return createSafeCompatProxy({
       name1: playerName,
       name2: charName,
@@ -3860,8 +3632,8 @@ function buildInteractiveCardSrcDoc(
       groups: [],
       chatId: 'ark_lite_active',
       getCurrentChatId: function() { return 'ark_lite_active'; },
-      chat: chatList,
-      variables: Object.assign({}, window.__cardVars || {}, mvuEnv),
+      chat: window.__arkChatMessages,
+      variables: window.__cardVars,
       extensionSettings: window.__arkExtensionSettings || {},
       extensionPrompts: window.extension_prompts || {},
       extension_prompts: window.extension_prompts || {},
@@ -3874,8 +3646,8 @@ function buildInteractiveCardSrcDoc(
       executeSlashCommands: window.triggerSlash,
       executeSlashCommandsWithOptions: window.executeSlashCommandsWithOptions,
       substituteParams: substituteStMacros,
-      chatMetadata: liveMeta,
-      chat_metadata: liveMeta,
+      chatMetadata: {},
+      chat_metadata: {},
       onlineStatus: 'connected',
       callGenericPopup: function() { return Promise.resolve(null); },
       saveChat: function() {
@@ -3920,11 +3692,9 @@ function buildInteractiveCardSrcDoc(
     Object.defineProperties(stCompatBase, {
       characters: { configurable: true, enumerable: true, get: function() { return window.__arkGetStContext().characters; } },
       this_chid: { configurable: true, enumerable: true, get: function() { return 0; } },
-      chat: { configurable: true, enumerable: true, get: function() { return window.__arkGetStContext().chat; } },
+      chat: { configurable: true, enumerable: true, get: function() { return window.__arkChatMessages; } },
       name1: { configurable: true, enumerable: true, get: function() { return __arkMeta.name1 || 'Người chơi'; } },
-      name2: { configurable: true, enumerable: true, get: function() { return __arkMeta.name2 || 'Thế giới'; } },
-      chatMetadata: { configurable: true, enumerable: true, get: function() { return window.__arkGetStContext().chatMetadata; } },
-      chat_metadata: { configurable: true, enumerable: true, get: function() { return window.__arkGetStContext().chat_metadata; } }
+      name2: { configurable: true, enumerable: true, get: function() { return __arkMeta.name2 || 'Thế giới'; } }
     });
   } catch (e) {}
   window.SillyTavern = createSafeCompatProxy(stCompatBase, 'SillyTavern');
@@ -5308,24 +5078,7 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
       }
     };
     window.addEventListener('message', onMessage);
-    const unsubVars = subscribeTavernHelperVars(() => {
-      try {
-        iframeRef.current?.contentWindow?.postMessage(
-          {
-            type: 'ark-parent-vars-sync',
-            instanceId,
-            vars: readStoredCardIframeVars(),
-          },
-          '*',
-        );
-      } catch {
-        // Ignore cross-frame post errors
-      }
-    });
-    return () => {
-      window.removeEventListener('message', onMessage);
-      unsubVars();
-    };
+    return () => window.removeEventListener('message', onMessage);
   }, [
     instanceId,
     isGenerating,
