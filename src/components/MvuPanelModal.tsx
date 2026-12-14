@@ -76,6 +76,7 @@ import type {
   MvuTechniqueMove,
   MvuTycoonCashbackAssetCategory,
   MvuTycoonCashbackQuestItem,
+  MvuTycoonCashbackRelationItem,
   PlayerInfo,
   PokemonStarterProfile,
   ShowbizPhoneState,
@@ -1158,6 +1159,622 @@ function parseCashbackBonusFromReward(quest: MvuTycoonCashbackQuestItem): number
   return 0;
 }
 
+type CashbackRelationGender = 'female' | 'male';
+
+interface CashbackEnrichedRelation {
+  rel: MvuTycoonCashbackRelationItem;
+  gender: CashbackRelationGender;
+  initial: string;
+  roleLabel: string;
+  attitudeLabel: string;
+  attitudeClass: string;
+  latestNote: string;
+  affinity: number;
+  romancePct: number;
+}
+
+function readCashbackRecordString(
+  rec: Record<string, unknown> | null | undefined,
+  keys: RegExp[],
+): string {
+  if (!rec) return '';
+  for (const [k, v] of Object.entries(rec)) {
+    if (typeof v !== 'string') continue;
+    const trimmed = v.trim();
+    if (!trimmed) continue;
+    if (keys.some((rx) => rx.test(k))) return trimmed;
+  }
+  return '';
+}
+
+function readCashbackRecordNumber(
+  rec: Record<string, unknown> | null | undefined,
+  keys: RegExp[],
+): number | null {
+  if (!rec) return null;
+  for (const [k, v] of Object.entries(rec)) {
+    if (!keys.some((rx) => rx.test(k))) continue;
+    if (typeof v === 'number' && Number.isFinite(v)) return v;
+    if (typeof v === 'string') {
+      const m = /-?\d+(?:\.\d+)?/.exec(v);
+      if (m) {
+        const parsed = Number(m[0]);
+        if (Number.isFinite(parsed)) return parsed;
+      }
+    }
+  }
+  return null;
+}
+
+function findCashbackStatRelationRecord(
+  statData: Record<string, unknown> | undefined,
+  name: string,
+): Record<string, unknown> | null {
+  if (!statData || typeof statData !== 'object') return null;
+  const targetKey = normalizeMvuEntityKey(name);
+  if (!targetKey) return null;
+
+  const isPlainObj = (val: unknown): val is Record<string, unknown> =>
+    Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+
+  const checkContainer = (
+    container: Record<string, unknown>,
+    depth: number,
+  ): Record<string, unknown> | null => {
+    for (const [key, value] of Object.entries(container)) {
+      if (isPlainObj(value)) {
+        if (normalizeMvuEntityKey(key) === targetKey) {
+          return value;
+        }
+        const nestedName = readCashbackRecordString(value, [
+          /^(name|tên|ten|họ\s*tên|hoTen|ho_ten)$/i,
+        ]);
+        if (nestedName && normalizeMvuEntityKey(nestedName) === targetKey) {
+          return value;
+        }
+        if (
+          depth < 2 &&
+          /(nhân\s*vật|quan\s*hệ|mối\s*quan\s*hệ|character|relation|npc|danh\s*sách|hậu\s*cung)/i.test(
+            key,
+          )
+        ) {
+          const nested = checkContainer(value, depth + 1);
+          if (nested) return nested;
+        }
+      } else if (Array.isArray(value) && depth < 2) {
+        for (const item of value) {
+          if (!isPlainObj(item)) continue;
+          const itemName = readCashbackRecordString(item, [
+            /^(name|tên|ten|họ\s*tên|hoTen|ho_ten)$/i,
+          ]);
+          if (itemName && normalizeMvuEntityKey(itemName) === targetKey) {
+            return item;
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  return checkContainer(statData, 0);
+}
+
+function getCashbackRelationInitial(name: string): string {
+  const cleaned = (name || '').trim();
+  const match = /[\p{L}\p{N}]/u.exec(cleaned);
+  return match ? match[0].toLocaleUpperCase('vi-VN') : '?';
+}
+
+const CASHBACK_FEMALE_EXPLICIT_RX =
+  /(?:^|[\s,.;:!?()[\]"'/-])(quản\s*gia\s*nữ|thư\s*ký\s*nữ|nữ\s*quản\s*gia|nữ\s*tổng\s*tài|nữ\s*chính|nữ\s*thần|nữ\s*sinh|nữ\s*nhân|nữ\s*phục\s*vụ|nữ\s*tiếp\s*tân|nữ\s*nhân\s*viên|nữ\s*quản\s*lý|nữ\s*diễn\s*viên|nữ\s*ca\s*sĩ|nữ\s*streamer|nữ|tiểu\s*thư|thiên\s*kim|hoa\s*khôi|mỹ\s*nhân|mỹ\s*nữ|trà\s*xanh|bạch\s*nguyệt\s*quang|phu\s*nhân|cô\s*nương|cô\s*gái|cô\s*chủ|cô\s*giáo|cô\s*ấy|cô\s*ta|cô|chị\s*gái|chị\s*họ|chị\s*ấy|chị|em\s*gái|bạn\s*gái|vợ\s*cũ|người\s*yêu\s*cũ|đàn\s*chị|nàng|thiếu\s*nữ|bà\s*chủ|mẹ|dì|mợ|nữ\s*bác\s*sĩ|y\s*tá)(?=$|[\s,.;:!?()[\]"'/-])/i;
+
+const CASHBACK_MALE_EXPLICIT_RX =
+  /(?:^|[\s,.;:!?()[\]"'/-])(quản\s*gia\s*nam|thư\s*ký\s*nam|nam\s*tổng\s*tài|nam\s*chính|nam\s*thần|nam\s*sinh|nam\s*nhân|nam\s*nhân\s*viên|nam\s*quản\s*lý|nam\s*diễn\s*viên|nam\s*ca\s*sĩ|thiếu\s*gia|công\s*tử|phú\s*nhị\s*đại|bạn\s*trai|chồng\s*cũ|anh\s*trai|anh\s*họ|anh\s*ấy|anh\s*ta|em\s*trai|đàn\s*anh|ông\s*chủ|ông\s*ấy|ông\s*ta|ông|chú|bác|cậu|bố|cha|gã|hắn|chàng\s*trai|thanh\s*niên|lão\s*đại|đại\s*ca|sếp\s*nam|tình\s*địch)(?=$|[\s,.;:!?()[\]"'/-])/i;
+
+const CASHBACK_FEMALE_ROLE_HINT_RX =
+  /(lễ\s*tân|tiếp\s*tân|tiếp\s*viên|thư\s*ký|tư\s*vấn\s*viên|người\s*mẫu|hoa\s*hậu|idol|streamer|y\s*tá)/i;
+
+const CASHBACK_MALE_ROLE_HINT_RX =
+  /(tài\s*xế|bảo\s*vệ|vệ\s*sĩ|bạn\s*cùng\s*phòng|tổng\s*giám\s*đốc|phó\s*tổng|giám\s*đốc|chủ\s*tịch|đại\s*gia|đối\s*thủ|trưởng\s*phòng)/i;
+
+const CASHBACK_FEMALE_GIVEN_NAMES = new Set([
+  'linh',
+  'nhi',
+  'hương',
+  'lan',
+  'mai',
+  'trang',
+  'tuyết',
+  'vy',
+  'yến',
+  'nhã',
+  'thư',
+  'uyên',
+  'kiều',
+  'giai',
+  'mẫn',
+  'hân',
+  'nghi',
+  'dao',
+  'my',
+  'mi',
+  'trâm',
+  'trinh',
+  'thảo',
+  'huyền',
+  'nguyệt',
+  'như',
+  'quỳnh',
+  'diễm',
+  'hạnh',
+  'oanh',
+  'ngân',
+  'dung',
+  'nhung',
+  'khả',
+  'băng',
+  'ly',
+  'lệ',
+  'trúc',
+  'hiền',
+  'diệu',
+  'châu',
+  'thúy',
+  'duyên',
+  'loan',
+  'đào',
+  'cúc',
+  'ngà',
+  'sương',
+  'bích',
+  'nhược',
+  'lộ',
+  'thiến',
+  'dĩnh',
+  'tĩnh',
+  'mạn',
+  'vãn',
+  'nhan',
+  'san',
+  'vân',
+  'ngọc',
+  'hồng',
+  'thu',
+  'chi',
+  'mộng',
+  'thủy',
+  'mỹ',
+  'hiểu',
+  'ngưng',
+  'tịch',
+  'phương',
+  'anna',
+  'emma',
+  'sophia',
+  'lily',
+  'chloe',
+  'emily',
+  'olivia',
+  'grace',
+  'claire',
+  'elena',
+  'alice',
+  'mia',
+  'eva',
+  'sara',
+  'sarah',
+  'lucy',
+  'hannah',
+  'jessica',
+  'rachel',
+  'victoria',
+  'sophie',
+  'isabella',
+]);
+
+const CASHBACK_FEMALE_MIDDLE_NAMES = new Set([
+  'thị',
+  'ngọc',
+  'mỹ',
+  'kiều',
+  'tuyết',
+  'thu',
+  'diễm',
+  'khả',
+  'nhã',
+  'bích',
+  'tiểu',
+  'hồng',
+]);
+
+const CASHBACK_MALE_GIVEN_NAMES = new Set([
+  'hùng',
+  'dũng',
+  'hạo',
+  'long',
+  'phong',
+  'quân',
+  'tuấn',
+  'kiệt',
+  'lực',
+  'đạt',
+  'huy',
+  'khoa',
+  'khang',
+  'khôi',
+  'cường',
+  'thắng',
+  'thịnh',
+  'phát',
+  'tài',
+  'tiến',
+  'trung',
+  'trọng',
+  'tùng',
+  'vũ',
+  'vương',
+  'hải',
+  'sơn',
+  'đức',
+  'bảo',
+  'nam',
+  'bình',
+  'hoàng',
+  'hưng',
+  'kiên',
+  'lâm',
+  'lộc',
+  'mạnh',
+  'nghĩa',
+  'phúc',
+  'quang',
+  'quốc',
+  'sang',
+  'tân',
+  'thành',
+  'thiện',
+  'thông',
+  'toàn',
+  'triết',
+  'trí',
+  'vinh',
+  'việt',
+  'hậu',
+  'trạch',
+  'thần',
+  'hiên',
+  'dật',
+  'kiêu',
+  'hàn',
+  'kình',
+  'tước',
+  'hách',
+  'đình',
+  'dương',
+  'hào',
+  'chí',
+  'đông',
+  'hiếu',
+  'duy',
+  'minh',
+  'khánh',
+  'david',
+  'alex',
+  'kevin',
+  'daniel',
+  'michael',
+  'james',
+  'john',
+  'lucas',
+  'leo',
+  'ryan',
+  'eric',
+  'jason',
+  'mark',
+  'peter',
+  'tom',
+  'jack',
+  'william',
+  'henry',
+  'thomas',
+  'chris',
+]);
+
+const CASHBACK_MALE_MIDDLE_NAMES = new Set([
+  'văn',
+  'đức',
+  'quốc',
+  'mạnh',
+  'tiến',
+  'hữu',
+  'công',
+  'trọng',
+  'chí',
+  'đình',
+  'duy',
+  'quang',
+  'tuấn',
+]);
+
+function inferCashbackRelationGender(
+  rel: MvuTycoonCashbackRelationItem,
+  snapshotRel: MvuRelationItem | null,
+  statRec: Record<string, unknown> | null,
+): CashbackRelationGender {
+  const rawRel = rel as unknown as Record<string, unknown>;
+  const rawSnap = (snapshotRel || null) as Record<string, unknown> | null;
+  const genderKeys = [/^(gender|sex|gioi[\s_-]?tinh|giới[\s_-]?tính)$/i];
+  const explicitGender =
+    readCashbackRecordString(rawRel, genderKeys) ||
+    readCashbackRecordString(rawSnap, genderKeys) ||
+    readCashbackRecordString(statRec, genderKeys);
+
+  if (explicitGender) {
+    const g = explicitGender.toLocaleLowerCase('vi-VN').trim();
+    if (/^(nữ|nu|female|woman|girl|f|cô|chị|bà)$/i.test(g) || /\b(nữ|female|woman|girl)\b/i.test(g)) {
+      return 'female';
+    }
+    if (/^(nam|male|man|boy|m|ông|anh)$/i.test(g) || /\b(nam|male|man|boy)\b/i.test(g)) {
+      return 'male';
+    }
+  }
+
+  const sanitizedContext = [
+    rel.role || '',
+    snapshotRel?.kind || '',
+    rel.name || '',
+    rel.shockLevel || '',
+    rel.note || '',
+    snapshotRel?.statusNote || '',
+  ]
+    .join(' ')
+    .replace(/\b(việt\s*nam|đông\s*nam|nam\s*kinh|hà\s*nam|quảng\s*nam|hồ\s*nam)\b/gi, ' ');
+
+  const roleOnly = `${rel.role || ''} ${snapshotRel?.kind || ''}`.replace(
+    /\b(việt\s*nam|đông\s*nam|nam\s*kinh|hà\s*nam|quảng\s*nam|hồ\s*nam)\b/gi,
+    ' ',
+  );
+
+  // Role-level explicit markers take priority over narrative note mentions
+  const roleHasFemale = CASHBACK_FEMALE_EXPLICIT_RX.test(roleOnly);
+  const roleHasMale = CASHBACK_MALE_EXPLICIT_RX.test(roleOnly);
+  if (roleHasFemale && !roleHasMale) return 'female';
+  if (roleHasMale && !roleHasFemale) return 'male';
+
+  const ctxHasFemale = CASHBACK_FEMALE_EXPLICIT_RX.test(sanitizedContext);
+  const ctxHasMale = CASHBACK_MALE_EXPLICIT_RX.test(sanitizedContext);
+  if (ctxHasFemale && !ctxHasMale) return 'female';
+  if (ctxHasMale && !ctxHasFemale) return 'male';
+
+  // Standalone "anh" in role/title (excluding "doanh", "thanh", "khánh", "bánh")
+  if (/(?:^|[\s,.;:!?()[\]"'/-])anh(?=$|[\s,.;:!?()[\]"'/-])/i.test(roleOnly)) {
+    return 'male';
+  }
+  if (/(?:^|[\s,.;:!?()[\]"'/-])em(?=$|[\s,.;:!?()[\]"'/-])/i.test(roleOnly)) {
+    return 'female';
+  }
+
+  // Name token analysis (ignoring surname on multi-word names)
+  const cleanName = (rel.name || '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[^\p{L}\s]/gu, ' ')
+    .trim()
+    .toLocaleLowerCase('vi-VN');
+  const tokens = cleanName.split(/\s+/).filter(Boolean);
+  if (tokens.length > 0) {
+    const lastToken = tokens[tokens.length - 1];
+    const middleTokens = tokens.length >= 3 ? tokens.slice(1, -1) : [];
+
+    if (middleTokens.some((t) => CASHBACK_FEMALE_MIDDLE_NAMES.has(t))) {
+      return 'female';
+    }
+    if (middleTokens.some((t) => CASHBACK_MALE_MIDDLE_NAMES.has(t))) {
+      return 'male';
+    }
+    if (CASHBACK_FEMALE_GIVEN_NAMES.has(lastToken)) {
+      return 'female';
+    }
+    if (CASHBACK_MALE_GIVEN_NAMES.has(lastToken)) {
+      return 'male';
+    }
+  }
+
+  // Beauty score in Thần Hào Cẩu Huyết tracks female targets
+  if (typeof rel.beautyScore === 'number' && rel.beautyScore > 0) {
+    return 'female';
+  }
+
+  if (CASHBACK_FEMALE_ROLE_HINT_RX.test(roleOnly)) return 'female';
+  if (CASHBACK_MALE_ROLE_HINT_RX.test(roleOnly)) return 'male';
+
+  return 'female';
+}
+
+function resolveCashbackRelationAttitude(
+  rel: MvuTycoonCashbackRelationItem,
+  snapshotRel: MvuRelationItem | null,
+  statRec: Record<string, unknown> | null,
+): { label: string; toneClass: string } {
+  const rawRel = rel as unknown as Record<string, unknown>;
+  const attitudeKeys = [
+    /^(attitude|thai[\s_-]?do|thái[\s_-]?độ|personality|tinh[\s_-]?cach|tính[\s_-]?cách|mood|tâm[\s_-]?trạng)$/i,
+  ];
+  const explicitAttitude =
+    readCashbackRecordString(rawRel, attitudeKeys) ||
+    (snapshotRel?.attitude || '').trim() ||
+    readCashbackRecordString(statRec, attitudeKeys);
+
+  const pickTone = (text: string, affinity: number): string => {
+    const lower = text.toLocaleLowerCase('vi-VN');
+    if (/(đối\s*địch|ghen|căm|thù|khinh|lạnh\s*lùng|bực|cảnh\s*giác|nghi\s*ngờ|ác\s*cảm)/i.test(lower)) {
+      return 'bg-rose-500/16 text-rose-200 ring-rose-400/35';
+    }
+    if (/(rung\s*động|si\s*mê|yêu|thầm\s*thích|quyến\s*luyến|trung\s*thành|sùng\s*bái|mê\s*mẩn)/i.test(lower)) {
+      return 'bg-pink-500/18 text-pink-200 ring-pink-400/35';
+    }
+    if (/(chấn\s*động|kinh\s*ngạc|choáng|sốc|ngỡ\s*ngàng|ngưỡng\s*mộ|kính\s*nể)/i.test(lower)) {
+      return 'bg-amber-500/16 text-amber-200 ring-amber-400/35';
+    }
+    if (/(chuyên\s*nghiệp|chu\s*đáo|tận\s*tâm|lịch\s*sự|tôn\s*trọng|tin\s*tưởng)/i.test(lower)) {
+      return 'bg-cyan-500/15 text-cyan-200 ring-cyan-400/35';
+    }
+    if (/(thân\s*thiện|ấn\s*tượng\s*tốt|vui\s*vẻ|hào\s*hứng|tò\s*mò|quan\s*tâm|ấm\s*áp)/i.test(lower)) {
+      return 'bg-emerald-500/16 text-emerald-200 ring-emerald-400/35';
+    }
+    if (affinity < 0) return 'bg-rose-500/16 text-rose-200 ring-rose-400/35';
+    if (affinity >= 75) return 'bg-pink-500/18 text-pink-200 ring-pink-400/35';
+    if (affinity >= 45) return 'bg-emerald-500/16 text-emerald-200 ring-emerald-400/35';
+    return 'bg-slate-400/15 text-slate-200 ring-slate-300/25';
+  };
+
+  const clampShort = (value: string): string => {
+    const clean = value.replace(/\s+/g, ' ').trim();
+    if (clean.length <= 28) return clean;
+    const firstPart = clean.split(/[.;!?·—-]/)[0]?.trim() || clean;
+    if (firstPart.length <= 28) return firstPart;
+    return `${firstPart.slice(0, 26).trim()}…`;
+  };
+
+  if (explicitAttitude) {
+    const label = clampShort(explicitAttitude);
+    return { label, toneClass: pickTone(label, rel.affinity) };
+  }
+
+  if (rel.shockLevel && rel.shockLevel.trim()) {
+    const label = clampShort(rel.shockLevel);
+    return { label, toneClass: pickTone(label, rel.affinity) };
+  }
+
+  const combinedText = `${rel.note || ''} ${snapshotRel?.statusNote || ''} ${rel.role || ''}`.toLocaleLowerCase('vi-VN');
+  if (/(chuyên\s*nghiệp|chu\s*đáo|tận\s*tâm|tận\s*tình|phục\s*vụ)/i.test(combinedText)) {
+    return {
+      label: 'Chuyên nghiệp, chu đáo',
+      toneClass: 'bg-cyan-500/15 text-cyan-200 ring-cyan-400/35',
+    };
+  }
+  if (/(đối\s*địch|ghen\s*tức|tức\s*giận|căm\s*ghét|mất\s*mặt|nhục\s*nhã)/i.test(combinedText)) {
+    return {
+      label: 'Ghen tức, đối địch',
+      toneClass: 'bg-rose-500/16 text-rose-200 ring-rose-400/35',
+    };
+  }
+  if (/(cảnh\s*giác|nghi\s*ngờ|dè\s*chừng|khinh)/i.test(combinedText)) {
+    return {
+      label: 'Cảnh giác',
+      toneClass: 'bg-rose-500/16 text-rose-200 ring-rose-400/35',
+    };
+  }
+  if (/(sốc|choáng|chấn\s*động|kinh\s*ngạc|không\s*tin\s*nổi)/i.test(combinedText)) {
+    return {
+      label: 'Chấn động, nể phục',
+      toneClass: 'bg-amber-500/16 text-amber-200 ring-amber-400/35',
+    };
+  }
+  if (/(rung\s*động|đỏ\s*mặt|xao\s*xuyến|ngượng|mê\s*mẩn|phải\s*lòng)/i.test(combinedText)) {
+    return {
+      label: 'Xao xuyến, rung động',
+      toneClass: 'bg-pink-500/18 text-pink-200 ring-pink-400/35',
+    };
+  }
+  if (/(ngưỡng\s*mộ|kính\s*trọng|kính\s*nể|khâm\s*phục)/i.test(combinedText)) {
+    return {
+      label: 'Ngưỡng mộ',
+      toneClass: 'bg-amber-500/16 text-amber-200 ring-amber-400/35',
+    };
+  }
+  if (/(thân\s*thiện|vui\s*vẻ|nhiệt\s*tình|hào\s*hứng)/i.test(combinedText)) {
+    return {
+      label: 'Thân thiện',
+      toneClass: 'bg-emerald-500/16 text-emerald-200 ring-emerald-400/35',
+    };
+  }
+
+  if (rel.affinity < 0) {
+    return {
+      label: 'Ác cảm, dè chừng',
+      toneClass: 'bg-rose-500/16 text-rose-200 ring-rose-400/35',
+    };
+  }
+  if (rel.affinity >= 80) {
+    return {
+      label: 'Rung động sâu sắc',
+      toneClass: 'bg-pink-500/18 text-pink-200 ring-pink-400/35',
+    };
+  }
+  if (rel.affinity >= 60) {
+    return {
+      label: 'Ấn tượng rất tốt',
+      toneClass: 'bg-emerald-500/16 text-emerald-200 ring-emerald-400/35',
+    };
+  }
+  if (rel.affinity >= 35) {
+    return {
+      label: 'Ấn tượng tốt',
+      toneClass: 'bg-emerald-500/16 text-emerald-200 ring-emerald-400/35',
+    };
+  }
+  if (rel.affinity >= 15) {
+    return {
+      label: 'Thân thiện',
+      toneClass: 'bg-cyan-500/15 text-cyan-200 ring-cyan-400/35',
+    };
+  }
+  return {
+    label: 'Lịch sự, xã giao',
+    toneClass: 'bg-slate-400/15 text-slate-200 ring-slate-300/25',
+  };
+}
+
+function resolveCashbackRomancePercent(
+  rel: MvuTycoonCashbackRelationItem,
+  snapshotRel: MvuRelationItem | null,
+  statRec: Record<string, unknown> | null,
+): number {
+  const rawRel = rel as unknown as Record<string, unknown>;
+  const rawSnap = (snapshotRel || null) as Record<string, unknown> | null;
+  const romanceKeys = [
+    /^(rung[\s_-]?dong|rung[\s_-]?động|độ[\s_-]?rung[\s_-]?động|do[\s_-]?rung[\s_-]?dong|romance|affection|flutter|crush|love|intimacy|thân[\s_-]?mật|than[\s_-]?mat)$/i,
+  ];
+
+  const explicitNum =
+    readCashbackRecordNumber(rawRel, romanceKeys) ??
+    readCashbackRecordNumber(rawSnap, romanceKeys) ??
+    readCashbackRecordNumber(statRec, romanceKeys);
+
+  if (explicitNum !== null) {
+    return Math.min(100, Math.max(0, Math.round(explicitNum)));
+  }
+
+  const combinedNote = `${rel.note || ''} ${snapshotRel?.statusNote || ''}`;
+  const noteMatch = /(?:rung\s*động|affection|romance)[^0-9]{0,12}(\d{1,3})\s*%?/i.exec(
+    combinedNote,
+  );
+  if (noteMatch) {
+    const parsed = Number(noteMatch[1]);
+    if (Number.isFinite(parsed)) {
+      return Math.min(100, Math.max(0, Math.round(parsed)));
+    }
+  }
+
+  const affinity = Number.isFinite(rel.affinity) ? rel.affinity : 0;
+  if (affinity <= 15) return 0;
+
+  let derived = 0;
+  if (affinity <= 40) {
+    derived = ((affinity - 15) / 25) * 10;
+  } else if (affinity <= 70) {
+    derived = 10 + ((affinity - 40) / 30) * 20;
+  } else {
+    derived = 30 + ((affinity - 70) / 30) * 70;
+  }
+
+  if (/(rung\s*động|đỏ\s*mặt|xao\s*xuyến|phải\s*lòng|mê\s*mẩn|thầm\s*thích)/i.test(combinedNote)) {
+    derived += 8;
+  }
+
+  return Math.min(100, Math.max(0, Math.round(derived)));
+}
+
 interface TycoonCashbackStatusModalProps {
   snapshot: MvuSnapshot | null;
   profile?: Partial<TycoonCashbackProfile> | null;
@@ -1255,23 +1872,201 @@ function TycoonCashbackStatusModal({
     );
   };
 
+  const { femaleRelations, maleRelations, totalRelationsCount } = useMemo(() => {
+    const sourceRelations: MvuTycoonCashbackRelationItem[] =
+      meta.relationships.length > 0
+        ? meta.relationships
+        : (snapshot?.relations || []).map((r) => ({
+            name: r.name,
+            role: r.kind || r.faction || r.realm || 'Nhân vật',
+            affinity: typeof r.affinity === 'number' ? r.affinity : 0,
+            shockLevel: r.attitude || undefined,
+            note: r.statusNote || undefined,
+          }));
+
+    const snapshotRelByKey = new Map<string, MvuRelationItem>();
+    for (const r of snapshot?.relations || []) {
+      const k = normalizeMvuEntityKey(r.name);
+      if (k && !snapshotRelByKey.has(k)) {
+        snapshotRelByKey.set(k, r);
+      }
+    }
+
+    const female: CashbackEnrichedRelation[] = [];
+    const male: CashbackEnrichedRelation[] = [];
+
+    for (const rel of sourceRelations) {
+      const key = normalizeMvuEntityKey(rel.name);
+      const snapshotRel = key ? snapshotRelByKey.get(key) || null : null;
+      const statRec = findCashbackStatRelationRecord(snapshot?.statData, rel.name);
+      const gender = inferCashbackRelationGender(rel, snapshotRel, statRec);
+      const attitude = resolveCashbackRelationAttitude(rel, snapshotRel, statRec);
+      const romancePct = resolveCashbackRomancePercent(rel, snapshotRel, statRec);
+      const statNote = readCashbackRecordString(statRec, [
+        /^(note|ghi[\s_-]?chú|ghi[\s_-]?chu|mô[\s_-]?tả|mo[\s_-]?ta|status[\s_-]?note|diễn[\s_-]?biến|tương[\s_-]?tác|summary)$/i,
+      ]);
+      const latestNote =
+        (rel.note || '').trim() ||
+        (snapshotRel?.statusNote || '').trim() ||
+        statNote ||
+        (rel.shockLevel || '').trim() ||
+        'Chưa có ghi nhận tương tác gần nhất.';
+
+      const baseRole = (rel.role || '').trim() || snapshotRel?.kind || 'Nhân vật';
+      const roleLabel =
+        typeof rel.beautyScore === 'number' && rel.beautyScore > 0
+          ? `${baseRole} · Nhan sắc ${rel.beautyScore}/100`
+          : baseRole;
+
+      const entry: CashbackEnrichedRelation = {
+        rel,
+        gender,
+        initial: getCashbackRelationInitial(rel.name),
+        roleLabel,
+        attitudeLabel: attitude.label,
+        attitudeClass: attitude.toneClass,
+        latestNote,
+        affinity: Number.isFinite(rel.affinity) ? Math.round(rel.affinity) : 0,
+        romancePct,
+      };
+
+      if (gender === 'female') {
+        female.push(entry);
+      } else {
+        male.push(entry);
+      }
+    }
+
+    return {
+      femaleRelations: female,
+      maleRelations: male,
+      totalRelationsCount: female.length + male.length,
+    };
+  }, [meta.relationships, snapshot?.relations, snapshot?.statData]);
+
+  const renderRelationCard = (
+    item: CashbackEnrichedRelation,
+    idx: number,
+  ) => {
+    const isFemale = item.gender === 'female';
+    const affinityPct = Math.min(100, Math.max(0, item.affinity));
+    const affinityLabel =
+      item.affinity > 0 ? `+${item.affinity}` : `${item.affinity}`;
+
+    return (
+      <div
+        key={`${item.rel.name}-${idx}`}
+        className={`flex min-w-0 flex-col gap-3 rounded-2xl border bg-[#101827] p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-colors ${
+          isFemale
+            ? 'border-pink-400/20 hover:border-pink-400/35'
+            : 'border-sky-400/20 hover:border-sky-400/35'
+        }`}
+      >
+        {/* Top row: Dark initial avatar + bold name + light cyan role | Attitude pill badge */}
+        <div className="flex min-w-0 items-start justify-between gap-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <div
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border text-sm font-extrabold uppercase shadow-inner ${
+                isFemale
+                  ? 'border-pink-400/35 bg-[#171c2e] text-pink-200'
+                  : 'border-sky-400/35 bg-[#131e30] text-sky-200'
+              }`}
+              aria-hidden="true"
+            >
+              {item.initial}
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <div className="break-words text-sm font-bold leading-snug text-white">
+                {item.rel.name}
+              </div>
+              <div className="mt-0.5 break-words text-[11px] font-medium leading-snug text-cyan-300/90">
+                {item.roleLabel}
+              </div>
+            </div>
+          </div>
+
+          <span
+            className={`max-w-[46%] shrink-0 rounded-full px-2.5 py-1 text-right text-[10px] font-semibold leading-tight ring-1 ring-inset break-words ${item.attitudeClass}`}
+          >
+            {item.attitudeLabel}
+          </span>
+        </div>
+
+        {/* Middle row: Left colored vertical accent bar + latest interaction/event note */}
+        <div
+          className={`min-w-0 border-l-2 py-0.5 pl-2.5 text-[11px] leading-relaxed text-slate-300 break-words ${
+            isFemale ? 'border-pink-400/70' : 'border-sky-400/70'
+          }`}
+        >
+          {item.latestNote}
+        </div>
+
+        {/* Bottom row: Two parallel horizontal progress bars (Thiện cảm & Rung động) */}
+        <div className="grid min-w-0 grid-cols-2 gap-3 border-t border-white/[0.06] pt-2.5">
+          <div className="min-w-0">
+            <div className="flex items-center justify-between gap-1 text-[11px]">
+              <span className="truncate font-medium text-slate-300">
+                Thiện cảm
+              </span>
+              <span
+                className={`shrink-0 font-bold tabular-nums ${
+                  item.affinity < 0 ? 'text-rose-300' : 'text-sky-300'
+                }`}
+              >
+                {affinityLabel}
+              </span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${
+                  item.affinity < 0
+                    ? 'bg-rose-400'
+                    : 'bg-gradient-to-r from-blue-500 via-sky-400 to-cyan-300'
+                }`}
+                style={{ width: `${affinityPct}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="min-w-0">
+            <div className="flex items-center justify-between gap-1 text-[11px]">
+              <span className="truncate font-medium text-slate-300">
+                Rung động
+              </span>
+              <span className="shrink-0 font-bold text-pink-300 tabular-nums">
+                {item.romancePct}%
+              </span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-pink-500 via-rose-400 to-orange-400 transition-all duration-300"
+                style={{ width: `${item.romancePct}%` }}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div
-      className="fixed inset-0 z-[92] flex items-end justify-center bg-black/80 sm:items-center sm:p-4"
+      className="fixed inset-0 z-[92] flex items-end justify-center bg-black/80 pt-[max(1rem,var(--safe-t))] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Bảng Trạng Thái Hệ Thống Thần Hào Cẩu Huyết"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border border-amber-400/25 bg-[#0b111c] text-slate-100 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.85)] sm:rounded-3xl"
+        className="flex max-h-[calc(100dvh-max(1.25rem,var(--safe-t)))] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border border-amber-400/25 bg-[#0b111c] text-slate-100 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.85)] sm:max-h-[90dvh] sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top System Header (pinned, never shrinks) */}
-        <div className="shrink-0 border-b border-white/[0.08] bg-gradient-to-r from-[#11192b] via-[#131d2f] to-[#1c1710] px-4 py-3.5 sm:px-5">
+        {/* Top System Header (pinned, never shrinks, generous top padding for safe-area) */}
+        <div className="shrink-0 border-b border-white/[0.08] bg-gradient-to-r from-[#11192b] via-[#131d2f] to-[#1c1710] px-4 pt-[max(1.25rem,calc(var(--safe-t)+0.75rem))] pb-4 sm:px-5 sm:pt-5 sm:pb-4">
           <div className="flex min-w-0 items-start justify-between gap-3">
-            <div className="flex min-w-0 flex-1 items-center gap-3">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-amber-400/35 bg-[#152036]">
+            <div className="flex min-w-0 flex-1 items-start gap-3">
+              <div className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-amber-400/35 bg-[#152036]">
                 {mcAvatarData || snapshot?.portraitImage ? (
                   <ResolvedAvatarImage
                     src={mcAvatarData || snapshot?.portraitImage || ''}
@@ -1286,7 +2081,7 @@ function TycoonCashbackStatusModal({
 
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <h2 className="truncate text-sm font-bold text-white sm:text-base">
+                  <h2 className="break-words text-sm font-bold leading-snug text-white sm:text-base">
                     {mcName || snapshot?.destiny?.name || 'Ký Chủ Hệ Thống'}
                   </h2>
                   <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold tracking-wide text-amber-200 ring-1 ring-inset ring-amber-400/40">
@@ -1299,7 +2094,7 @@ function TycoonCashbackStatusModal({
                   </span>
                 </div>
 
-                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                <div className="mt-2 flex flex-wrap items-center gap-2">
                   <div className="h-1.5 w-24 overflow-hidden rounded-full bg-white/[0.08] sm:w-32">
                     <div
                       className="h-full rounded-full bg-gradient-to-r from-amber-400 to-emerald-400 transition-all duration-300"
@@ -1312,7 +2107,7 @@ function TycoonCashbackStatusModal({
                   </span>
                 </div>
 
-                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400">
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400">
                   <span className="inline-flex items-center gap-1">
                     <MapPin className="h-3 w-3 shrink-0 text-sky-300" />
                     <span className="break-words">{meta.city}</span>
@@ -1668,9 +2463,9 @@ function TycoonCashbackStatusModal({
             )}
           </section>
 
-          {/* 4. MỐI QUAN HỆ NHÂN VẬT */}
+          {/* 4. MỐI QUAN HỆ NHÂN VẬT (2 cột Nữ / Nam · Thẻ Kính Giới) */}
           <section
-            className="flex shrink-0 min-w-0 flex-col gap-2.5"
+            className="flex shrink-0 min-w-0 flex-col gap-3"
             aria-label="Mối quan hệ nhân vật"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1679,55 +2474,64 @@ function TycoonCashbackStatusModal({
                 <span>Mối Quan Hệ Nhân Vật</span>
               </h3>
               <span className="text-[11px] text-slate-400 tabular-nums">
-                {meta.relationships.length} người
+                {totalRelationsCount} người · {femaleRelations.length} nữ ·{' '}
+                {maleRelations.length} nam
               </span>
             </div>
 
-            {meta.relationships.length > 0 ? (
-              <div className="flex min-w-0 flex-col gap-2">
-                {meta.relationships.map((rel, idx) => (
-                  <div
-                    key={`${rel.name}-${idx}`}
-                    className="min-w-0 rounded-2xl border border-white/[0.08] bg-[#121c2e] px-3.5 py-2.5"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="break-words text-xs font-bold text-white">
-                            {rel.name}
-                          </span>
-                          {typeof rel.beautyScore === 'number' &&
-                            rel.beautyScore > 0 && (
-                              <span className="shrink-0 rounded bg-amber-500/18 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 tabular-nums">
-                                Nhan sắc {rel.beautyScore}/100
-                              </span>
-                            )}
-                        </div>
-                        <div className="mt-0.5 break-words text-[11px] text-sky-200/90">
-                          {rel.role}
-                          {rel.shockLevel ? ` · ${rel.shockLevel}` : ''}
-                        </div>
-                      </div>
+            <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2">
+              {/* Cột trái: Nhân vật nữ */}
+              <div className="flex min-w-0 flex-col gap-2.5 rounded-2xl border border-pink-400/20 bg-pink-950/10 p-3">
+                <div className="flex items-center justify-between gap-2 border-b border-pink-400/15 pb-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-pink-500/20 text-pink-300 ring-1 ring-inset ring-pink-400/35">
+                      <Heart className="h-3.5 w-3.5" />
+                    </span>
+                    <span className="truncate text-xs font-bold uppercase tracking-wider text-pink-200">
+                      NHÂN VẬT NỮ ({femaleRelations.length})
+                    </span>
+                  </div>
+                </div>
 
-                      <div className="flex shrink-0 items-center gap-1 rounded-lg bg-rose-500/15 px-2 py-1 text-[11px] font-bold text-rose-200 ring-1 ring-inset ring-rose-400/30 tabular-nums">
-                        <Heart className="h-3 w-3 shrink-0 fill-rose-400 text-rose-400" />
-                        <span>{rel.affinity}/100</span>
-                      </div>
-                    </div>
-                    {rel.note && (
-                      <div className="mt-1.5 break-words text-[11px] leading-relaxed text-slate-300">
-                        {rel.note}
-                      </div>
+                {femaleRelations.length > 0 ? (
+                  <div className="flex min-w-0 flex-col gap-2.5">
+                    {femaleRelations.map((item, idx) =>
+                      renderRelationCard(item, idx),
                     )}
                   </div>
-                ))}
+                ) : (
+                  <div className="rounded-xl border border-dashed border-pink-400/15 bg-[#0e1626]/70 px-3 py-4 text-center text-xs text-slate-400">
+                    Chưa có nhân vật nào
+                  </div>
+                )}
               </div>
-            ) : (
-              <div className="min-w-0 rounded-2xl border border-dashed border-white/[0.1] bg-[#101827] px-4 py-4 text-center text-xs leading-relaxed text-slate-400">
-                Chưa ghi nhận nhân vật hay mối quan hệ nào trong mạch truyện
-                hiện tại.
+
+              {/* Cột phải: Nhân vật nam */}
+              <div className="flex min-w-0 flex-col gap-2.5 rounded-2xl border border-sky-400/20 bg-sky-950/10 p-3">
+                <div className="flex items-center justify-between gap-2 border-b border-sky-400/15 pb-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-sky-500/20 text-sky-300 ring-1 ring-inset ring-sky-400/35">
+                      <UserRound className="h-3.5 w-3.5" />
+                    </span>
+                    <span className="truncate text-xs font-bold uppercase tracking-wider text-sky-200">
+                      NHÂN VẬT NAM ({maleRelations.length})
+                    </span>
+                  </div>
+                </div>
+
+                {maleRelations.length > 0 ? (
+                  <div className="flex min-w-0 flex-col gap-2.5">
+                    {maleRelations.map((item, idx) =>
+                      renderRelationCard(item, idx),
+                    )}
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-sky-400/15 bg-[#0e1626]/70 px-3 py-4 text-center text-xs text-slate-400">
+                    Chưa có nhân vật nào
+                  </div>
+                )}
               </div>
-            )}
+            </div>
           </section>
         </div>
       </div>
