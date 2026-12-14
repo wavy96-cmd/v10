@@ -1775,7 +1775,7 @@ export function extractEmbeddedSillyTavernRegexRules(
 }
 
 export const LKP_HTML_CLASS_RE =
-  /\blkp-(?:w|cot-box|status|ccard|ch-wrap|mind|paper|folio|fx|dlg)\b/i;
+  /\blkp-(?:w|cot-box|status|ccard|ch-wrap|mind|paper|folio|fx|dlg|prose(?:-[a-z0-9_-]+)?|stamp|parallel|book|sheet)\b/i;
 
 export function hasLkpHtmlMarkup(text: string): boolean {
   if (!text || !text.includes('<')) return false;
@@ -2142,6 +2142,15 @@ function applyRuleListInOrder(
     if (!rule.enabled) continue;
     if (rule.scope !== 'both' && rule.scope !== target) continue;
 
+    // Keep Cục Diện Kính Giới's default colors untouched: pure skin-recolor regexes are applied
+    // to the prose book-page container by Ark Lite instead of injecting HUD-wide recolor overrides.
+    if (
+      target === 'display' &&
+      isPureKinhGioiSkinRecolorRule(rule)
+    ) {
+      continue;
+    }
+
     // Prevent Kính Giới (lkp-*) display rules from mutating inside card <script>/<style>/HUD/StatusPlaceHolder,
     // while keeping 100% of preset HTML/CSS/prose effects active on story text.
     const isLkpProseRule = target === 'display' && isLkpProseDisplayRule(rule);
@@ -2331,8 +2340,8 @@ export const KINH_GIOI_SKINS: readonly KinhGioiSkinDef[] = [
     shortName: 'Giấy Tuyên',
     subtitle: 'Giấy cổ · Chu sa',
     isLight: true,
-    swatchBg: '#f4ebdb',
-    swatchAccent: '#a13827',
+    swatchBg: '#f4ecda',
+    swatchAccent: '#4a2511',
     regexNamePattern: /giấy\s*tuyên|tuyên\s*chỉ|thư\s*quyển|xuan\s*paper|tuyên\s*thư/i,
   },
   {
@@ -2341,8 +2350,8 @@ export const KINH_GIOI_SKINS: readonly KinhGioiSkinDef[] = [
     shortName: 'Tinh Khung',
     subtitle: 'Đêm sao · Lăng kính',
     isLight: false,
-    swatchBg: '#121530',
-    swatchAccent: '#818cf8',
+    swatchBg: '#0d152a',
+    swatchAccent: '#4f6fa8',
     regexNamePattern: /lăng\s*kính|tinh\s*khung|starfield|prism\s*sky|tinh\s*hà/i,
   },
   {
@@ -2351,8 +2360,8 @@ export const KINH_GIOI_SKINS: readonly KinhGioiSkinDef[] = [
     shortName: 'Mặc Ngọc',
     subtitle: 'Ngọc trầm · Êm mắt',
     isLight: false,
-    swatchBg: '#0c1c19',
-    swatchAccent: '#34d399',
+    swatchBg: '#090b10',
+    swatchAccent: '#d1d5db',
     regexNamePattern: /mặc\s*ngọc|đọc\s*đêm|dark\s*jade|mặc\s*bích/i,
   },
   {
@@ -2361,8 +2370,8 @@ export const KINH_GIOI_SKINS: readonly KinhGioiSkinDef[] = [
     shortName: 'Thanh Từ',
     subtitle: 'Men ngọc · Thủy mặc',
     isLight: true,
-    swatchBg: '#e8f0ec',
-    swatchAccent: '#1f6f66',
+    swatchBg: '#e6efe9',
+    swatchAccent: '#7aa396',
     regexNamePattern: /thanh\s*từ|thủy\s*mặc|celadon|porcelain/i,
   },
   {
@@ -2371,8 +2380,8 @@ export const KINH_GIOI_SKINS: readonly KinhGioiSkinDef[] = [
     shortName: 'Sương Hồng',
     subtitle: 'Hồng ngà · Son trầm',
     isLight: true,
-    swatchBg: '#f9eceb',
-    swatchAccent: '#b3455d',
+    swatchBg: '#f8ecef',
+    swatchAccent: '#c98a9b',
     regexNamePattern: /sương\s*hồng|ngà\s*say|blush|yên\s*hà|hồng\s*ngà/i,
   },
 ];
@@ -2386,6 +2395,50 @@ function matchRuleToKinhGioiSkin(rule: SillyTavernRegexRule): KinhGioiSkinId | n
     }
   }
   return null;
+}
+
+function isPureKinhGioiSkinRecolorRule(rule: SillyTavernRegexRule): boolean {
+  if (!matchRuleToKinhGioiSkin(rule)) return false;
+  // Never skip rules that parse structural Kính Giới tags
+  if (
+    /lk_(?:stamp|status|parallel|mind|ruby|cot|choices|review)/i.test(
+      rule.findRegex || '',
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+const KINH_GIOI_PROSE_BEAUTIFY_NAME_RE =
+  /dàn\s*trang|chính\s*văn\s*đọc\s*mượt|làm\s*đẹp.*(?:dàn\s*trang|chính\s*văn|đọc\s*mượt|trang\s*sách|văn\s*bản|prose)|prose\s*(?:beautif|smooth|layout|read)/i;
+
+export function isKinhGioiProseBeautifyRule(rule: SillyTavernRegexRule): boolean {
+  if (matchRuleToKinhGioiSkin(rule)) return false;
+  const name = (rule.scriptName || '').trim();
+  if (name && KINH_GIOI_PROSE_BEAUTIFY_NAME_RE.test(name)) {
+    return true;
+  }
+  const rep = rule.replaceString || '';
+  if (/\blkp-prose(?:-on|-wrap|-body|-card|-page)?\b/i.test(rep)) {
+    return true;
+  }
+  return false;
+}
+
+export function isKinhGioiProseBeautifyEnabled(
+  customRules?: SillyTavernRegexRule[],
+): boolean {
+  const rules = getEffectiveSillyTavernRegexRules(customRules);
+  const proseRules = rules.filter(
+    (r) =>
+      (r.scope === 'display' || r.scope === 'both') &&
+      isKinhGioiProseBeautifyRule(r),
+  );
+  if (proseRules.length > 0) {
+    return proseRules.some((r) => r.enabled);
+  }
+  return true;
 }
 
 export function readStoredKinhGioiSkin(): KinhGioiSkinId {
@@ -2409,47 +2462,52 @@ export function writeStoredKinhGioiSkin(skinId: KinhGioiSkinId): void {
   } catch {
     // Ignore storage errors
   }
+  notifySillyTavernRegexListeners();
 }
 
 export function detectActiveKinhGioiSkin(
   customRules?: SillyTavernRegexRule[],
 ): KinhGioiSkinId {
   const rules = customRules ?? readStoredSillyTavernRegexRules();
-  let hasAnySkinRegexRule = false;
   for (const rule of rules) {
     const matchedSkin = matchRuleToKinhGioiSkin(rule);
-    if (!matchedSkin) continue;
-    hasAnySkinRegexRule = true;
-    if (rule.enabled) {
+    if (matchedSkin && rule.enabled) {
       return matchedSkin;
     }
   }
-  if (hasAnySkinRegexRule) {
-    return 'kinh_uyen';
-  }
   return readStoredKinhGioiSkin();
+}
+
+export function getEffectiveKinhGioiBookSkin(
+  customRules?: SillyTavernRegexRule[],
+): KinhGioiSkinId {
+  const activeSkin = detectActiveKinhGioiSkin(customRules);
+  if (activeSkin === 'kinh_uyen') return 'kinh_uyen';
+  if (!isKinhGioiProseBeautifyEnabled(customRules)) return 'kinh_uyen';
+  return activeSkin;
 }
 
 export function applyKinhGioiSkinToRegexRules(skinId: KinhGioiSkinId): {
   nextRules: SillyTavernRegexRule[];
   matchedRuleName?: string;
   changed: boolean;
+  proseBeautifyEnabled: boolean;
 } {
-  writeStoredKinhGioiSkin(skinId);
   const current = readStoredSillyTavernRegexRules();
   let matchedRuleName: string | undefined;
   let changed = false;
 
+  // Keep preset HUD skin-recolor regex rules disabled so Cục Diện Kính Giới keeps its
+  // default colors; Ark Lite applies the chosen book-page skin directly to the prose container.
   const nextRules = current.map((rule) => {
     const ruleSkin = matchRuleToKinhGioiSkin(rule);
     if (!ruleSkin) return rule;
-    const shouldEnable = skinId !== 'kinh_uyen' && ruleSkin === skinId;
-    if (shouldEnable && !matchedRuleName) {
+    if (skinId !== 'kinh_uyen' && ruleSkin === skinId && !matchedRuleName) {
       matchedRuleName = rule.scriptName;
     }
-    if (rule.enabled !== shouldEnable) {
+    if (isPureKinhGioiSkinRecolorRule(rule) && rule.enabled) {
       changed = true;
-      return { ...rule, enabled: shouldEnable };
+      return { ...rule, enabled: false };
     }
     return rule;
   });
@@ -2457,8 +2515,14 @@ export function applyKinhGioiSkinToRegexRules(skinId: KinhGioiSkinId): {
   if (changed) {
     writeStoredSillyTavernRegexRules(nextRules);
   }
+  writeStoredKinhGioiSkin(skinId);
 
-  return { nextRules, matchedRuleName, changed };
+  return {
+    nextRules,
+    matchedRuleName,
+    changed,
+    proseBeautifyEnabled: isKinhGioiProseBeautifyEnabled(nextRules),
+  };
 }
 
 // ============================================================================

@@ -44,6 +44,7 @@ import {
   applySillyTavernRegexRules,
   ensureSillyTavernMainWindowPolyfills,
   getActiveCardRegexRules,
+  getEffectiveKinhGioiBookSkin,
   getLiveArkCardContextSnapshot,
   getSillyTavernRegexVersion,
   getTavernHelperVarsVersion,
@@ -56,6 +57,7 @@ import {
   substituteDisplayCardMacros,
   TAVERN_HELPER_VARS_STORAGE_KEY,
   writeStoredTavernHelperVars,
+  type KinhGioiSkinId,
 } from '../utils/sillyTavernPreset';
 import { StoryBeatImageCard } from './StoryBeatImageCard';
 import {
@@ -314,6 +316,9 @@ function ensureSmartThemeRootVars(): void {
 :where(.lkp-render-root .ark-ui-island summary),
 :where(.lkp-render-root .ark-ui-island li) {
   text-indent: 0;
+}
+:where(.lkp-render-root) .lkp-prose-on {
+  display: none !important;
 }`;
   document.head.appendChild(styleEl);
 }
@@ -739,7 +744,7 @@ function hasInteractiveCardMarkup(
       /\bdata-(?:modal|popup|tab|toggle|open|panel|drawer|phone|shop)\s*=/i.test(
         scrubbed,
       ) ||
-      (/<details\b(?![^>]*\bark-ui-island\b)/i.test(scrubbed) &&
+      (/<details\b(?![^>]*\b(?:ark-ui-island|lkp-)\b)/i.test(scrubbed) &&
         (/<style\b/i.test(scrubbed) ||
           /\bclass\s*=\s*["'][^"']*(?:phone|shop|store|profile|modal|popup|drawer|panel|hud|card)[^"']*["']/i.test(
             scrubbed,
@@ -747,7 +752,11 @@ function hasInteractiveCardMarkup(
   ) {
     return true;
   }
-  if (hasLkpHtmlMarkup(scrubbed)) {
+  const hasKinhGioiStyleOnly =
+    /<style\b[^>]*>[\s\S]*?(?:\blkp-|\.mes_text\b)[\s\S]*?<\/style\s*>/i.test(
+      scrubbed,
+    ) && !/\bdata-fv\s*=/i.test(scrubbed);
+  if (hasLkpHtmlMarkup(scrubbed) || hasKinhGioiStyleOnly) {
     const hasNonLkpButton = /<button\b(?![^>]*\bdata-lkp-(?:send|cmode)\b)[^>]*>/i.test(scrubbed);
     if (!hasNonLkpButton) {
       return false;
@@ -1015,7 +1024,10 @@ const TURN_SUMMARY_TAG_RE =
  * 3. Standalone `◇` lines or trailing `◇` at the end of a line/block
  * Strictly preserves all preset HTML/classes/styles, `<script>`, `<style>`, `<StatusPlaceHolderV300/>`, and HUD.
  */
-function sanitizeLeakedDisplayMarkers(raw: string): string {
+function sanitizeLeakedDisplayMarkers(
+  raw: string,
+  preserveLkpProseOn = false,
+): string {
   if (!raw) return raw;
   const hasLkpProseOn = raw.includes('lkp-prose-on');
   const hasQuadColon = raw.includes('::::');
@@ -1043,17 +1055,18 @@ function sanitizeLeakedDisplayMarkers(raw: string): string {
   }
 
   if (hasLkpProseOn) {
-    working = working
-      // Exact raw `<span class="lkp-prose-on"...></span>` (any attribute order, empty body)
-      .replace(
+    if (!preserveLkpProseOn) {
+      // Only strip raw `<span class="lkp-prose-on"></span>` in plain-text-only paths
+      working = working.replace(
         /<span\b[^>]*\bclass\s*=\s*(?:["'][^"']*\blkp-prose-on\b[^"']*["']|lkp-prose-on(?:\s|>|\/))[^>]*>\s*<\/span\s*>/gi,
         '',
-      )
-      // HTML-escaped `&lt;span class=&quot;lkp-prose-on&quot; ...&gt;&lt;/span&gt;`
-      .replace(
-        /&lt;span\b(?:(?!&gt;).)*?\blkp-prose-on\b(?:(?!&gt;).)*?&gt;\s*&lt;\/span\s*&gt;/gi,
-        '',
       );
+    }
+    // Always strip HTML-escaped `&lt;span class=&quot;lkp-prose-on&quot; ...&gt;&lt;/span&gt;`
+    working = working.replace(
+      /&lt;span\b(?:(?!&gt;).)*?\blkp-prose-on\b(?:(?!&gt;).)*?&gt;\s*&lt;\/span\s*&gt;/gi,
+      '',
+    );
   }
 
   if (hasQuadColon) {
@@ -5238,6 +5251,22 @@ function scopeCssSelectorToRenderRoot(selectorText: string): string {
       ) {
         return sel;
       }
+      // Map SillyTavern `.mes_text` container selectors (e.g. `#chat .mes .mes_text:has(.lkp-prose-on) p`)
+      // so preset prose-beautify `<style>` blocks apply directly inside `.lkp-render-root`
+      const stMesTextRe =
+        /^(?:#chat\s+)?(?:\.mes(?:\[[^\]]*\])?(?::[a-z0-9_-]+(?:\([^)]*\))?)*\s+)?(?:\.mes_block\s+)?\.mes_text(?=[\s.:#\[>+~]|$)/i;
+      if (stMesTextRe.test(sel)) {
+        const targetsEndHud =
+          /\.(?:lkp-status|lkp-ccard|lkp-ch-wrap|lkp-parallel|lkp-hud)\b/i.test(
+            sel,
+          );
+        return sel.replace(
+          stMesTextRe,
+          targetsEndHud
+            ? ':where(.lkp-render-root)'
+            : ':where(.lkp-render-root) .ark-kg-prose-frame',
+        );
+      }
       if (/^(?::root|html|body)(?=[\s.:#\[>+~]|$)/i.test(sel)) {
         return sel.replace(
           /^(?::root|html|body)(?=[\s.:#\[>+~]|$)/i,
@@ -5689,6 +5718,241 @@ function wrapLkpDirectProseIntoParagraphs(
   }
 }
 
+const KINH_GIOI_END_HUD_CLASS_RE =
+  /\b(?:lkp-status|lkp-ccard|lkp-ch-wrap|lkp-parallel|lkp-hud)\b/i;
+
+const KINH_GIOI_END_HUD_SELECTOR =
+  '.lkp-status, .lkp-ccard, .lkp-ch-wrap, .lkp-parallel, .lkp-hud, [data-lk-status], [data-lkp-status]';
+
+const KINH_GIOI_END_HUD_TITLE_RE =
+  /cục\s*diện\s*kính\s*giới|cục\s*diện\s*hiện\s*tại|bảng\s*cục\s*diện|thế\s*giới\s*song\s*song/i;
+
+function isKinhGioiEndHudElement(el: Element): boolean {
+  const tag = el.tagName.toLowerCase();
+  if (tag === 'style' || tag === 'p' || tag === 'span' || tag === 'br') {
+    return false;
+  }
+  const cls = el.getAttribute('class') || '';
+  if (KINH_GIOI_END_HUD_CLASS_RE.test(cls)) {
+    return true;
+  }
+  if (
+    el.hasAttribute('data-lk-status') ||
+    el.hasAttribute('data-lkp-status') ||
+    /\b(?:lkp-status|lk-status)\b/i.test(el.getAttribute('id') || '')
+  ) {
+    return true;
+  }
+
+  // Never misclassify the opening stamp (<lk_stamp>) or CoT box or inline mind block as end HUD
+  if (/\b(?:lkp-stamp|lkp-cot-box|lkp-mind)\b/i.test(cls)) {
+    return false;
+  }
+
+  // If element contains standalone story prose paragraphs outside HUD/widget blocks, it's a whole-turn wrapper
+  const paragraphs = Array.from(el.querySelectorAll('p'));
+  const hasNarrativeProseOutsideHud = paragraphs.some(
+    (p) =>
+      (p.textContent || '').trim().length > 0 &&
+      !p.closest(
+        `${KINH_GIOI_END_HUD_SELECTOR}, .lkp-cot-box, .lkp-mind, .ark-ui-island, details`,
+      ),
+  );
+  if (hasNarrativeProseOutsideHud) {
+    return false;
+  }
+
+  if (el.querySelector(KINH_GIOI_END_HUD_SELECTOR)) {
+    return true;
+  }
+
+  const headerEl = el.querySelector('summary, header, .lkp-hdr, .lkp-hd, .lkp-title, h1, h2, h3, h4');
+  const headerSnippet = (
+    headerEl?.textContent ||
+    (el.textContent || '').slice(0, 180)
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (headerSnippet && KINH_GIOI_END_HUD_TITLE_RE.test(headerSnippet)) {
+    return true;
+  }
+
+  return false;
+}
+
+function wrapKinhGioiProseRegion(
+  doc: Document,
+  root: Element,
+  activeBookSkin: KinhGioiSkinId,
+): void {
+  const children = Array.from(root.childNodes);
+  if (children.length === 0) return;
+
+  const styleNodes: Node[] = [];
+  const leadingNonProseNodes: Node[] = [];
+  const proseMarkerNodes: Node[] = [];
+  const proseNodes: Node[] = [];
+  const trailingHudNodes: Node[] = [];
+
+  let seenProseContent = false;
+  let seenEndHud = false;
+
+  const isProseOnSpan = (node: Node): boolean =>
+    node.nodeType === Node.ELEMENT_NODE &&
+    (node as Element).tagName.toLowerCase() === 'span' &&
+    /\blkp-prose-on\b/i.test((node as Element).getAttribute('class') || '');
+
+  const isCotBox = (node: Node): boolean =>
+    node.nodeType === Node.ELEMENT_NODE &&
+    /\blkp-cot-box\b/i.test((node as Element).getAttribute('class') || '');
+
+  for (const child of children) {
+    if (
+      child.nodeType === Node.ELEMENT_NODE &&
+      (child as Element).tagName.toLowerCase() === 'style'
+    ) {
+      styleNodes.push(child);
+      continue;
+    }
+
+    if (isProseOnSpan(child)) {
+      proseMarkerNodes.push(child);
+      continue;
+    }
+
+    if (
+      child.nodeType === Node.TEXT_NODE &&
+      !(child.nodeValue || '').trim()
+    ) {
+      continue;
+    }
+
+    if (!seenProseContent && !seenEndHud && isCotBox(child)) {
+      leadingNonProseNodes.push(child);
+      continue;
+    }
+
+    if (
+      !seenEndHud &&
+      child.nodeType === Node.ELEMENT_NODE &&
+      isKinhGioiEndHudElement(child as Element)
+    ) {
+      seenEndHud = true;
+      trailingHudNodes.push(child);
+      continue;
+    }
+
+    if (seenEndHud) {
+      trailingHudNodes.push(child);
+      continue;
+    }
+
+    seenProseContent = true;
+    proseNodes.push(child);
+  }
+
+  // If the entire turn was wrapped in a single outer prose shell div (e.g. `<div class="lkp-prose">`)
+  // that ALSO holds trailing Cục Diện Kính Giới children inside it, hoist those trailing HUD children
+  // cleanly outside so Cục Diện Kính Giới keeps its untouched default colors while preserving the wrapper.
+  let reusedShellEl: Element | null = null;
+  if (
+    proseNodes.length === 1 &&
+    proseNodes[0].nodeType === Node.ELEMENT_NODE &&
+    LKP_PROSE_SHELL_TAGS.has((proseNodes[0] as Element).tagName.toLowerCase()) &&
+    !isLkpWidgetElement(proseNodes[0] as Element)
+  ) {
+    const shell = proseNodes[0] as Element;
+    const shellChildren = Array.from(shell.childNodes);
+    const firstHudIdx = shellChildren.findIndex(
+      (n) =>
+        n.nodeType === Node.ELEMENT_NODE &&
+        isKinhGioiEndHudElement(n as Element),
+    );
+    if (firstHudIdx >= 0) {
+      const hoisted: Node[] = [];
+      for (let i = firstHudIdx; i < shellChildren.length; i += 1) {
+        const n = shellChildren[i];
+        if (
+          n.nodeType === Node.ELEMENT_NODE &&
+          (n as Element).tagName.toLowerCase() === 'style'
+        ) {
+          styleNodes.push(n);
+        } else {
+          hoisted.push(n);
+        }
+        shell.removeChild(n);
+      }
+      trailingHudNodes.unshift(...hoisted);
+    }
+    reusedShellEl = shell;
+  }
+
+  // Mark every trailing HUD node (Cục Diện Kính Giới / parallel / choices) as protected from prose skin
+  for (const hudNode of trailingHudNodes) {
+    if (hudNode.nodeType === Node.ELEMENT_NODE) {
+      (hudNode as Element).setAttribute('data-ark-kg-status-island', '1');
+    }
+  }
+
+  // Verify whether there is meaningful prose to frame
+  const hasVisibleProse = proseNodes.some((n) => {
+    if (n.nodeType === Node.TEXT_NODE) return Boolean((n.nodeValue || '').trim());
+    if (n.nodeType === Node.ELEMENT_NODE) {
+      const el = n as Element;
+      if (el.querySelector('img, svg, [data-ark-fate-slot]')) return true;
+      return Boolean((el.textContent || '').trim());
+    }
+    return false;
+  });
+
+  while (root.firstChild) {
+    root.removeChild(root.firstChild);
+  }
+
+  for (const st of styleNodes) {
+    root.appendChild(st);
+  }
+  for (const pre of leadingNonProseNodes) {
+    root.appendChild(pre);
+  }
+
+  if (hasVisibleProse) {
+    let frameEl: Element;
+    if (reusedShellEl) {
+      frameEl = reusedShellEl;
+      for (let i = proseMarkerNodes.length - 1; i >= 0; i -= 1) {
+        frameEl.insertBefore(proseMarkerNodes[i], frameEl.firstChild);
+      }
+    } else {
+      frameEl = doc.createElement('div');
+      for (const m of proseMarkerNodes) {
+        frameEl.appendChild(m);
+      }
+      for (const pNode of proseNodes) {
+        frameEl.appendChild(pNode);
+      }
+    }
+    frameEl.classList.add('ark-kg-prose-frame', 'mes_text');
+    if (activeBookSkin !== 'kinh_uyen') {
+      frameEl.setAttribute('data-kg-skin', activeBookSkin);
+    } else {
+      frameEl.removeAttribute('data-kg-skin');
+    }
+    root.appendChild(frameEl);
+  } else {
+    for (const m of proseMarkerNodes) {
+      root.appendChild(m);
+    }
+    for (const pNode of proseNodes) {
+      root.appendChild(pNode);
+    }
+  }
+
+  for (const hud of trailingHudNodes) {
+    root.appendChild(hud);
+  }
+}
+
 function compileLkpDisplayHtml(
   rawHtml: string,
   highlightQuery: string,
@@ -5696,11 +5960,12 @@ function compileLkpDisplayHtml(
   preExtractedFateBlocks: LkpFateBlockList[] = [],
   charMatcher: CharacterMatcher = EMPTY_CHAR_MATCHER,
   isSillyTavernCard = false,
+  activeBookSkin: KinhGioiSkinId = 'kinh_uyen',
 ): LkpCompiledDisplayResult {
   const query = highlightQuery.trim();
   const canUseCache = useCache && preExtractedFateBlocks.length === 0;
   const cacheKey = canUseCache
-    ? `${isSillyTavernCard ? 1 : 0}\u0001${query}\u0001${charMatcher.signature}\u0001${rawHtml}`
+    ? `${isSillyTavernCard ? 1 : 0}\u0001${activeBookSkin}\u0001${query}\u0001${charMatcher.signature}\u0001${rawHtml}`
     : '';
   if (canUseCache) {
     const cached = lkpHtmlCache.get(cacheKey);
@@ -5711,12 +5976,14 @@ function compileLkpDisplayHtml(
     }
   }
 
-  // Clean any Ark Lite internal tags, un-transformed raw Kính Giới control tags, & leaked display markers
+  // Clean any Ark Lite internal tags, un-transformed raw Kính Giới control tags, & leaked markers
+  // (strictly preserving `<style>` and `<span class="lkp-prose-on"></span>` for preset prose styling)
   let preCleaned = sanitizeLeakedDisplayMarkers(
     stripArkInternalTagsForLkp(rawHtml)
       .replace(/<!--\s*lk_[\s\S]*?-->/gi, '')
       .replace(/<(lk_cot|lk_review|lk_choices)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
       .replace(/<(lk_cot|lk_review|lk_choices)\b[^>]*>[\s\S]*$/gi, ''),
+    true,
   );
 
   // Fallback extraction if any WeChat / Bank / News / Dashboard / FateUI blocks remain in preCleaned
@@ -5849,7 +6116,8 @@ function compileLkpDisplayHtml(
         /\blkp-prose-on\b/i.test(el.getAttribute('class') || '') &&
         !(el.textContent || '').trim()
       ) {
-        parent.removeChild(el);
+        // Preserve invisible `.lkp-prose-on` marker so preset `:has(.lkp-prose-on)` CSS rules stay active
+        el.setAttribute('aria-hidden', 'true');
         continue;
       }
 
@@ -6004,6 +6272,7 @@ function compileLkpDisplayHtml(
       }
     });
   wrapLkpDirectProseIntoParagraphs(doc, root, query, charMatcher);
+  wrapKinhGioiProseRegion(doc, root, activeBookSkin);
 
   const result: LkpCompiledDisplayResult = {
     html: root.innerHTML,
@@ -8183,6 +8452,11 @@ export const ChatMessage = memo(function ChatMessage({
 
   const effectiveVarsVersion = hasVarDependentCardContent ? tavernVarsVersion + cardVarRefreshTick : 0;
 
+  const activeBookSkin = useMemo<KinhGioiSkinId>(
+    () => getEffectiveKinhGioiBookSkin(),
+    [stRegexVersion],
+  );
+
   const regexFilteredMainText = useMemo(() => {
     if (showRawTags) return parsedAi.mainText;
     const baseText = hasVarDependentCardContent
@@ -8192,7 +8466,7 @@ export const ChatMessage = memo(function ChatMessage({
     const resolved = hasVarDependentCardContent
       ? substituteDisplayCardMacros(regexApplied, readStoredTavernHelperVars())
       : regexApplied;
-    return sanitizeLeakedDisplayMarkers(resolved);
+    return sanitizeLeakedDisplayMarkers(resolved, true);
   }, [parsedAi.mainText, showRawTags, stRegexVersion, hasVarDependentCardContent, effectiveVarsVersion]);
 
   const charMatcher = useMemo(
@@ -8324,6 +8598,7 @@ export const ChatMessage = memo(function ChatMessage({
       preExtractedFateBlocks,
       charMatcher,
       isSillyTavernCard,
+      activeBookSkin,
     );
     return {
       ...compiled,
@@ -8341,6 +8616,7 @@ export const ChatMessage = memo(function ChatMessage({
     isStreamingCurrentPage,
     interactiveCardIframeHtml,
     isSillyTavernCard,
+    activeBookSkin,
   ]);
 
   const lkpRootRef = useRef<HTMLDivElement | null>(null);
@@ -9481,14 +9757,27 @@ export const ChatMessage = memo(function ChatMessage({
                     )}
                   </>
                 ) : mainStorySegments ? (
-                  <>
+                  <div
+                    className={
+                      !showRawTags && activeBookSkin !== 'kinh_uyen'
+                        ? 'ark-kg-prose-frame mes_text min-w-0 max-w-full'
+                        : 'min-w-0 max-w-full'
+                    }
+                    data-kg-skin={
+                      !showRawTags && activeBookSkin !== 'kinh_uyen'
+                        ? activeBookSkin
+                        : undefined
+                    }
+                  >
                     <div className="min-w-0 max-w-full space-y-2">
                       {mainStorySegments.top.map((seg, sIdx) =>
                         seg.kind === 'fate_ui' ? (
-                          <FateUiRenderer
+                          <div
                             key={`top_fate_${sIdx}`}
-                            blocks={seg.blocks}
-                          />
+                            className="ark-ui-island"
+                          >
+                            <FateUiRenderer blocks={seg.blocks} />
+                          </div>
                         ) : (
                           <div
                             key={`top_prose_${sIdx}`}
@@ -9506,10 +9795,12 @@ export const ChatMessage = memo(function ChatMessage({
                       <div className="min-w-0 max-w-full space-y-2">
                         {mainStorySegments.bottom.map((seg, sIdx) =>
                           seg.kind === 'fate_ui' ? (
-                            <FateUiRenderer
+                            <div
                               key={`bot_fate_${sIdx}`}
-                              blocks={seg.blocks}
-                            />
+                              className="ark-ui-island"
+                            >
+                              <FateUiRenderer blocks={seg.blocks} />
+                            </div>
                           ) : (
                             <div
                               key={`bot_prose_${sIdx}`}
@@ -9521,9 +9812,20 @@ export const ChatMessage = memo(function ChatMessage({
                         )}
                       </div>
                     )}
-                  </>
+                  </div>
                 ) : (
-                  <>
+                  <div
+                    className={
+                      !showRawTags && activeBookSkin !== 'kinh_uyen'
+                        ? 'ark-kg-prose-frame mes_text min-w-0 max-w-full'
+                        : 'min-w-0 max-w-full'
+                    }
+                    data-kg-skin={
+                      !showRawTags && activeBookSkin !== 'kinh_uyen'
+                        ? activeBookSkin
+                        : undefined
+                    }
+                  >
                     <div
                       className={STORY_PROSE_CONTAINER_CLASS}
                       onClick={handleDelegatedProseClick}
@@ -9541,7 +9843,7 @@ export const ChatMessage = memo(function ChatMessage({
                         }}
                       />
                     )}
-                  </>
+                  </div>
                 )}
                 {isStreamingMainStory && (
                   <span

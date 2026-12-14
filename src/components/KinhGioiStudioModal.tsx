@@ -715,12 +715,14 @@ export const KinhGioiStudioModal = memo(function KinhGioiStudioModal({
     const skinMeta = KINH_GIOI_SKINS.find((s) => s.id === skinId);
     const res = applyKinhGioiSkinToRegexRules(skinId);
     if (skinId === 'kinh_uyen') {
-      flashNotice('Đã chuyển giao diện về Kính Uyên (mặc định).');
-    } else if (res.matchedRuleName) {
-      flashNotice(`Đã bật skin "${skinMeta?.name || skinId}" trên khung truyện.`);
+      flashNotice('Đã trả giao diện chính văn về Kính Uyên (nền mặc định ARK LITE).');
+    } else if (res.proseBeautifyEnabled) {
+      flashNotice(
+        `Đã áp dụng trang sách "${skinMeta?.name || skinId}" lên khung chính văn.`,
+      );
     } else {
       flashNotice(
-        `Đã đổi bảng màu Phòng Chiếu sang "${skinMeta?.name || skinId}".`,
+        `Đã chọn "${skinMeta?.name || skinId}" (bật "Làm Đẹp · Dàn Trang Chính Văn Đọc Mượt" để áp dụng lên khung truyện).`,
       );
     }
   };

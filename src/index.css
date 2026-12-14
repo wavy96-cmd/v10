@@ -755,3 +755,355 @@ select {
     filter: brightness(0.9);
   }
 }
+
+/* ============================================================================
+ * Phòng Chiếu Kính Giới — 6 Book-Page Reading Skins (Prose Container ONLY)
+ * Strictly isolated to `.ark-kg-prose-frame[data-kg-skin]` before Cục Diện Kính Giới;
+ * never alters Cục Diện Kính Giới (`[data-ark-kg-status-island="1"]` / `.lkp-status`).
+ * ============================================================================ */
+
+/* Fix Vietnamese diacritic splitting (e.g. "Đâ ̀u") across book-frame prose & opening subtitles on Safari/Chrome */
+.ark-kg-prose-frame,
+.ark-kg-prose-frame * {
+  font-variant-ligatures: none !important;
+  font-feature-settings: "liga" 0, "clig" 0, "dlig" 0 !important;
+  text-rendering: optimizeLegibility !important;
+}
+
+.ark-kg-prose-frame :where(
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6,
+  [class*="title"],
+  [class*="sub"],
+  [class*="stamp"],
+  [class*="hdr"],
+  [class*="hd"],
+  [class*="head"],
+  [class*="chap"],
+  [class*="opener"],
+  [class*="kicker"]
+) {
+  font-variant-ligatures: none !important;
+  font-feature-settings: "liga" 0, "clig" 0, "dlig" 0 !important;
+  text-rendering: optimizeLegibility !important;
+  letter-spacing: normal !important;
+}
+
+.lkp-render-root .ark-kg-prose-frame[data-kg-skin],
+.ark-kg-prose-frame[data-kg-skin] {
+  position: relative !important;
+  box-sizing: border-box !important;
+  border-radius: 0.75rem !important;
+  padding: 1.25rem !important;
+  margin-bottom: 1rem !important;
+  opacity: 1 !important;
+  isolation: isolate !important;
+  transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
+}
+
+@media (min-width: 640px) {
+  .lkp-render-root .ark-kg-prose-frame[data-kg-skin],
+  .ark-kg-prose-frame[data-kg-skin] {
+    padding: 1.75rem !important;
+  }
+}
+
+.ark-kg-prose-frame[data-kg-skin] + [data-ark-kg-status-island="1"] {
+  margin-top: 1rem;
+}
+
+/* Keep nested plain prose wrappers transparent so the solid book-page surface always shines through */
+.ark-kg-prose-frame[data-kg-skin] :where(.lkp-prose, .lkp-paper, .lkp-folio, .lkp-body, .lkp-content, .lkp-main, .lkp-text) {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+/* 1. Giấy Tuyên Thư Quyển — solid warm parchment (#f4ecda), double bronze border (#b89f72), deep ink (#261d15), warm russet titles (#4a2511) */
+.lkp-render-root .ark-kg-prose-frame[data-kg-skin="giay_tuyen"],
+.ark-kg-prose-frame[data-kg-skin="giay_tuyen"] {
+  background-color: #f4ecda !important;
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      rgba(138, 108, 66, 0.03) 0px,
+      rgba(138, 108, 66, 0.03) 1px,
+      transparent 1px,
+      transparent 28px
+    ),
+    radial-gradient(
+      rgba(116, 86, 48, 0.045) 0.75px,
+      transparent 0.75px
+    ),
+    linear-gradient(180deg, #f4ecda 0%, #f4ecda 60%, #eee2c9 100%) !important;
+  background-size: 100% 28px, 18px 18px, 100% 100% !important;
+  border: 4px double #b89f72 !important;
+  outline: 1px solid rgba(184, 159, 114, 0.5) !important;
+  outline-offset: -8px !important;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.34), inset 0 0 0 1px rgba(255, 252, 244, 0.45) !important;
+  color: #261d15 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="giay_tuyen"] :where(p, li, span:not([class*="lkp-badge"]):not([class*="lkp-tag"]), div:not(.ark-ui-island):not([class*="lkp-status"]):not([class*="lkp-mind"])) {
+  color: #261d15 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="giay_tuyen"] :where(h1, h2, h3, h4, h5, h6, .lkp-title, .lkp-sub, .lkp-subtitle, .lkp-hdr, .lkp-hd, [class*="title"], [class*="sub"]) {
+  color: #4a2511 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="giay_tuyen"] :where(strong, b) {
+  color: #1c140d !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="giay_tuyen"] :where(em, i) {
+  color: #4a3726 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="giay_tuyen"] :where(.lkp-dlg) {
+  color: #4a2511 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="giay_tuyen"] :where(blockquote) {
+  background-color: rgba(184, 159, 114, 0.18) !important;
+  border-left-color: #9e8253 !important;
+  color: #36281c !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="giay_tuyen"] :where(hr) {
+  border-color: rgba(184, 159, 114, 0.55) !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="giay_tuyen"] :where(ruby) {
+  color: #261d15 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="giay_tuyen"] :where(rt) {
+  color: #6b4122 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="giay_tuyen"] :where(code) {
+  background-color: rgba(138, 108, 66, 0.14) !important;
+  color: #4a2511 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="giay_tuyen"] button[data-ark-char] {
+  color: #5c2712 !important;
+  background-color: rgba(184, 159, 114, 0.2) !important;
+  border-color: rgba(154, 120, 72, 0.42) !important;
+}
+
+/* 2. Thanh Từ Thủy Mặc — solid celadon paper (#e6efe9), muted jade border (#7aa396), deep ink-green text (#162622) */
+.lkp-render-root .ark-kg-prose-frame[data-kg-skin="thanh_tu"],
+.ark-kg-prose-frame[data-kg-skin="thanh_tu"] {
+  background-color: #e6efe9 !important;
+  background-image:
+    radial-gradient(
+      rgba(22, 38, 34, 0.04) 0.75px,
+      transparent 0.75px
+    ),
+    linear-gradient(180deg, #eaf2ed 0%, #e6efe9 60%, #dde9e1 100%) !important;
+  background-size: 20px 20px, 100% 100% !important;
+  border: 2px solid #7aa396 !important;
+  outline: 1px solid rgba(122, 163, 150, 0.4) !important;
+  outline-offset: -6px !important;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.32), inset 0 0 0 1px rgba(255, 255, 255, 0.4) !important;
+  color: #162622 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="thanh_tu"] :where(p, li, span:not([class*="lkp-badge"]):not([class*="lkp-tag"]), div:not(.ark-ui-island):not([class*="lkp-status"]):not([class*="lkp-mind"])) {
+  color: #162622 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="thanh_tu"] :where(h1, h2, h3, h4, h5, h6, .lkp-title, .lkp-sub, .lkp-subtitle, .lkp-hdr, .lkp-hd, [class*="title"], [class*="sub"]) {
+  color: #0e3d35 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="thanh_tu"] :where(strong, b) {
+  color: #0d1c18 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="thanh_tu"] :where(em, i) {
+  color: #2d4a44 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="thanh_tu"] :where(.lkp-dlg) {
+  color: #0f473e !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="thanh_tu"] :where(blockquote) {
+  background-color: rgba(122, 163, 150, 0.14) !important;
+  border-left-color: #5b8b7c !important;
+  color: #1f3631 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="thanh_tu"] :where(hr) {
+  border-color: rgba(122, 163, 150, 0.5) !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="thanh_tu"] :where(ruby) {
+  color: #162622 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="thanh_tu"] :where(rt) {
+  color: #245c52 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="thanh_tu"] :where(code) {
+  background-color: rgba(122, 163, 150, 0.16) !important;
+  color: #0e3d35 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="thanh_tu"] button[data-ark-char] {
+  color: #0f443b !important;
+  background-color: rgba(122, 163, 150, 0.18) !important;
+  border-color: rgba(91, 139, 124, 0.42) !important;
+}
+
+/* 3. Sương Hồng Ngà Say — solid warm ivory-rose paper (#f8ecef), classic peach-rose border (#c98a9b), deep rose-brown text (#2d161e) */
+.lkp-render-root .ark-kg-prose-frame[data-kg-skin="suong_hong"],
+.ark-kg-prose-frame[data-kg-skin="suong_hong"] {
+  background-color: #f8ecef !important;
+  background-image:
+    radial-gradient(
+      rgba(165, 76, 98, 0.04) 0.75px,
+      transparent 0.75px
+    ),
+    linear-gradient(180deg, #faf0f3 0%, #f8ecef 60%, #f2e1e6 100%) !important;
+  background-size: 20px 20px, 100% 100% !important;
+  border: 2px solid #c98a9b !important;
+  outline: 1px solid rgba(201, 138, 155, 0.4) !important;
+  outline-offset: -6px !important;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.32), inset 0 0 0 1px rgba(255, 255, 255, 0.42) !important;
+  color: #2d161e !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="suong_hong"] :where(p, li, span:not([class*="lkp-badge"]):not([class*="lkp-tag"]), div:not(.ark-ui-island):not([class*="lkp-status"]):not([class*="lkp-mind"])) {
+  color: #2d161e !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="suong_hong"] :where(h1, h2, h3, h4, h5, h6, .lkp-title, .lkp-sub, .lkp-subtitle, .lkp-hdr, .lkp-hd, [class*="title"], [class*="sub"]) {
+  color: #6e2236 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="suong_hong"] :where(strong, b) {
+  color: #220f16 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="suong_hong"] :where(em, i) {
+  color: #542d3a !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="suong_hong"] :where(.lkp-dlg) {
+  color: #75253b !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="suong_hong"] :where(blockquote) {
+  background-color: rgba(201, 138, 155, 0.14) !important;
+  border-left-color: #b56e82 !important;
+  color: #42222c !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="suong_hong"] :where(hr) {
+  border-color: rgba(201, 138, 155, 0.5) !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="suong_hong"] :where(ruby) {
+  color: #2d161e !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="suong_hong"] :where(rt) {
+  color: #7d2e44 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="suong_hong"] :where(code) {
+  background-color: rgba(201, 138, 155, 0.16) !important;
+  color: #6e2236 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="suong_hong"] button[data-ark-char] {
+  color: #732339 !important;
+  background-color: rgba(201, 138, 155, 0.18) !important;
+  border-color: rgba(181, 110, 130, 0.42) !important;
+}
+
+/* 4. Lăng Kính Tinh Khung — solid deep night-blue (#0d152a), silver-blue border (#4f6fa8), bright ivory text (#e2e8f0) */
+.lkp-render-root .ark-kg-prose-frame[data-kg-skin="lang_kinh"],
+.ark-kg-prose-frame[data-kg-skin="lang_kinh"] {
+  background-color: #0d152a !important;
+  background-image:
+    radial-gradient(1px 1px at 14% 22%, rgba(199, 210, 254, 0.5) 0, transparent 100%),
+    radial-gradient(1px 1px at 78% 18%, rgba(165, 180, 252, 0.42) 0, transparent 100%),
+    radial-gradient(1.2px 1.2px at 42% 64%, rgba(186, 230, 253, 0.36) 0, transparent 100%),
+    radial-gradient(1px 1px at 88% 76%, rgba(147, 197, 253, 0.42) 0, transparent 100%),
+    linear-gradient(175deg, #0d152a 0%, #101b36 55%, #0b1224 100%) !important;
+  border: 1.5px solid #4f6fa8 !important;
+  outline: 1px solid rgba(79, 111, 168, 0.3) !important;
+  outline-offset: -5px !important;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.42) !important;
+  color: #e2e8f0 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="lang_kinh"] :where(p, li, span:not([class*="lkp-badge"]):not([class*="lkp-tag"]), div:not(.ark-ui-island):not([class*="lkp-status"]):not([class*="lkp-mind"])) {
+  color: #e2e8f0 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="lang_kinh"] :where(h1, h2, h3, h4, h5, h6, .lkp-title, .lkp-sub, .lkp-subtitle, .lkp-hdr, .lkp-hd, [class*="title"], [class*="sub"]) {
+  color: #dbeafe !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="lang_kinh"] :where(strong, b) {
+  color: #f8fafc !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="lang_kinh"] :where(em, i) {
+  color: #cbd5e1 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="lang_kinh"] :where(blockquote) {
+  background-color: rgba(79, 111, 168, 0.14) !important;
+  border-left-color: #6085c4 !important;
+  color: #dbeafe !important;
+}
+
+/* 5. Mặc Ngọc Đọc Đêm — solid deep obsidian-jade (#090b10), smoke-gray border (#272d3a), soft bright silver text (#d1d5db) */
+.lkp-render-root .ark-kg-prose-frame[data-kg-skin="mac_ngoc"],
+.ark-kg-prose-frame[data-kg-skin="mac_ngoc"] {
+  background-color: #090b10 !important;
+  background-image: linear-gradient(180deg, #090b10 0%, #0c0f16 100%) !important;
+  border: 1.5px solid #272d3a !important;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5) !important;
+  color: #d1d5db !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="mac_ngoc"] :where(p, li, span:not([class*="lkp-badge"]):not([class*="lkp-tag"]), div:not(.ark-ui-island):not([class*="lkp-status"]):not([class*="lkp-mind"])) {
+  color: #d1d5db !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="mac_ngoc"] :where(h1, h2, h3, h4, h5, h6, .lkp-title, .lkp-sub, .lkp-subtitle, .lkp-hdr, .lkp-hd, [class*="title"], [class*="sub"]) {
+  color: #f3f4f6 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="mac_ngoc"] :where(strong, b) {
+  color: #f9fafb !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="mac_ngoc"] :where(em, i) {
+  color: #cbd5e1 !important;
+}
+
+.ark-kg-prose-frame[data-kg-skin="mac_ngoc"] :where(blockquote) {
+  background-color: rgba(39, 45, 58, 0.45) !important;
+  border-left-color: #4b5563 !important;
+  color: #e5e7eb !important;
+}
+
+/* Re-shield dark FateUI / collapsible <details> (Tiếng lòng / HUD) islands nested inside book-page skins */
+.ark-kg-prose-frame[data-kg-skin] :where(.ark-ui-island, .ark-ui-island *, details, details *) {
+  color: revert-layer !important;
+}
+
+
