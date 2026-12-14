@@ -88,44 +88,30 @@ export function stripTechnicalAiTags(raw: string): string {
   out = out.replace(TECHNICAL_TAG_BLOCK_RE, '');
   out = out.replace(STRAY_TECHNICAL_TAG_RE, '');
   if (
-    out.includes('lkp-prose-') ||
+    out.includes('lkp-prose-on') ||
     out.includes('::::') ||
-    out.includes('◇') ||
-    out.includes('hidden')
+    out.includes('◇')
   ) {
-    if (out.includes('lkp-prose-') || out.includes('hidden')) {
+    if (out.includes('lkp-prose-on')) {
       out = out
         .replace(
-          /<span\b[^>]*\bclass\s*=\s*(?:["'][^"']*\blkp-prose-[^"']*["']|lkp-prose-[^\s>]+)[^>]*\bhidden\b[^>]*>[\s\S]*?<\/span\s*>/gi,
+          /<span\b[^>]*\bclass\s*=\s*(?:["'][^"']*\blkp-prose-on\b[^"']*["']|lkp-prose-on(?:\s|>|\/))[^>]*>\s*<\/span\s*>/gi,
           '',
         )
         .replace(
-          /<span\b[^>]*\bhidden\b[^>]*\bclass\s*=\s*(?:["'][^"']*\blkp-prose-[^"']*["']|lkp-prose-[^\s>]+)[^>]*>[\s\S]*?<\/span\s*>/gi,
-          '',
-        )
-        .replace(
-          /<span\b[^>]*\bclass\s*=\s*(?:["'][^"']*\blkp-prose-[^"']*["']|lkp-prose-[^\s>]+)[^>]*>\s*<\/span\s*>/gi,
-          '',
-        )
-        .replace(/<span\b[^>]*\bhidden\b[^>]*>\s*<\/span\s*>/gi, '')
-        .replace(
-          /&lt;span\b[^&]*\blkp-prose-[^&]*&gt;\s*&lt;\/span\s*&gt;/gi,
+          /&lt;span\b(?:(?!&gt;).)*?\blkp-prose-on\b(?:(?!&gt;).)*?&gt;\s*&lt;\/span\s*&gt;/gi,
           '',
         );
     }
     if (out.includes('::::')) {
       out = out
-        .replace(
-          /:{4,}[ \t]*(?:system|sys|notice|info|status|hud|event|meta|update|alert|card|end)?\b[ \t]*/gi,
-          '',
-        )
+        .replace(/:{4,}[ \t]*system\b[ \t]*/gi, '')
         .replace(/:{4,}/g, '');
     }
     if (out.includes('◇')) {
       out = out
-        .replace(/^[ \t]*◇(?:[ \t]*◇)*[ \t]*$/gm, '')
-        .replace(/[ \t]*◇+[ \t]*(?=\r?\n|$)/g, '')
-        .replace(/^[ \t]*◇+[ \t]+/gm, '');
+        .replace(/^[ \t\u00a0\u3000]*◇(?:[ \t\u00a0\u3000]*◇)*[ \t\u00a0\u3000]*$/gm, '')
+        .replace(/[ \t\u00a0\u3000]*◇+[ \t\u00a0\u3000]*(?=\r?\n|$)/g, '');
     }
   }
   return out.replace(/\n{3,}/g, '\n\n').trim();

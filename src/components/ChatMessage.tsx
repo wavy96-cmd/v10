@@ -718,7 +718,7 @@ function hasInteractiveCardMarkup(text: string): boolean {
     /<iframe\b[^>]*\bsrcdoc\s*=/i.test(scrubbed) ||
     /\bonclick\s*=|\bonchange\s*=|\bonsubmit\s*=/i.test(scrubbed) ||
     /<(?:input|select|textarea|form)\b/i.test(scrubbed) ||
-    /\bdata-(?:command|slash|send|step|fv)\s*=/i.test(scrubbed) ||
+    /\bdata-(?:command|slash|send|step)\s*=/i.test(scrubbed) ||
     /\brole\s*=\s*["']?button["']?/i.test(scrubbed) ||
     /<!DOCTYPE\b|<html\b/i.test(scrubbed)
   ) {
@@ -731,7 +731,7 @@ function hasInteractiveCardMarkup(text: string): boolean {
     }
     return true;
   }
-  return /<(?:div|section|article|main|header|footer|aside|nav|fieldset|details|table|dialog|body|button|style)\b/i.test(
+  return /\bdata-fv\s*=|<(?:div|section|article|main|header|footer|aside|nav|fieldset|details|table|dialog|body|button|style)\b/i.test(
     scrubbed,
   );
 }
@@ -986,25 +986,29 @@ const TURN_SUMMARY_TAG_RE =
   /<(?:Tổng\s*kết|Tổng_kết|tong_ket|TongKet)\b[^>]*>([\s\S]*?)<\/(?:Tổng\s*kết|Tổng_kết|tong_ket|TongKet)\s*>/giu;
 
 /**
- * Lightweight, fast-path display sanitizer for leaked internal markers:
- * - hidden `<span class="lkp-prose-..." hidden></span>` marker spans (raw or HTML-escaped)
- * - stray 4-colon delimiters (`::::system`, `::::`) while preserving 3-colon FateUI (`:::`)
- * - standalone/orphaned `◇` separators at line/block boundaries
- * Preserves `<script>`, `<style>`, `<StatusPlaceHolderV300/>`, HUD nodes, and all story prose.
+ * Surgical, fast-path display sanitizer for leaked internal markers ONLY:
+ * 1. `<span class="lkp-prose-on"[^>]*></span>` (both raw HTML and HTML-escaped forms)
+ * 2. `::::system` / `::::` (4+ colons, preserving 3-colon FateUI `:::`)
+ * 3. Standalone `◇` lines or trailing `◇` at the end of a line/block
+ * Strictly preserves all preset HTML/classes/styles, `<script>`, `<style>`, `<StatusPlaceHolderV300/>`, and HUD.
  */
 function sanitizeLeakedDisplayMarkers(raw: string): string {
   if (!raw) return raw;
-  const hasLkpProse = raw.includes('lkp-prose-');
-  const hasHidden = raw.includes('hidden');
+  const hasLkpProseOn = raw.includes('lkp-prose-on');
   const hasQuadColon = raw.includes('::::');
   const hasDiamond = raw.includes('◇');
-  if (!hasLkpProse && !hasHidden && !hasQuadColon && !hasDiamond) {
+  if (!hasLkpProseOn && !hasQuadColon && !hasDiamond) {
     return raw;
   }
 
   const protectedScriptStyle: string[] = [];
   let working = raw;
-  if (raw.includes('<script') || raw.includes('<SCRIPT') || raw.includes('<style') || raw.includes('<STYLE')) {
+  if (
+    raw.includes('<script') ||
+    raw.includes('<SCRIPT') ||
+    raw.includes('<style') ||
+    raw.includes('<STYLE')
+  ) {
     working = working.replace(
       /<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
       (full) => {
@@ -1015,48 +1019,37 @@ function sanitizeLeakedDisplayMarkers(raw: string): string {
     );
   }
 
-  if (hasLkpProse || hasHidden) {
+  if (hasLkpProseOn) {
     working = working
-      // Remove hidden lkp-prose-* marker spans (any attribute order)
+      // Exact raw `<span class="lkp-prose-on"...></span>` (any attribute order, empty body)
       .replace(
-        /<span\b[^>]*\bclass\s*=\s*(?:["'][^"']*\blkp-prose-[^"']*["']|lkp-prose-[^\s>]+)[^>]*\bhidden\b[^>]*>[\s\S]*?<\/span\s*>/gi,
+        /<span\b[^>]*\bclass\s*=\s*(?:["'][^"']*\blkp-prose-on\b[^"']*["']|lkp-prose-on(?:\s|>|\/))[^>]*>\s*<\/span\s*>/gi,
         '',
       )
+      // HTML-escaped `&lt;span class=&quot;lkp-prose-on&quot; ...&gt;&lt;/span&gt;`
       .replace(
-        /<span\b[^>]*\bhidden\b[^>]*\bclass\s*=\s*(?:["'][^"']*\blkp-prose-[^"']*["']|lkp-prose-[^\s>]+)[^>]*>[\s\S]*?<\/span\s*>/gi,
-        '',
-      )
-      // Remove empty lkp-prose-* spans or self-closing variants
-      .replace(
-        /<span\b[^>]*\bclass\s*=\s*(?:["'][^"']*\blkp-prose-[^"']*["']|lkp-prose-[^\s>]+)[^>]*>(?:\s*<\/span\s*>)?/gi,
-        (full) => (/<\/span\s*>$/i.test(full) || /\/>$/.test(full) ? '' : full),
-      )
-      // Remove any empty hidden span marker
-      .replace(/<span\b[^>]*\bhidden\b[^>]*>\s*<\/span\s*>/gi, '')
-      // Remove HTML-escaped hidden lkp-prose-* marker spans
-      .replace(
-        /&lt;span\b[^&]*\blkp-prose-[^&]*&gt;\s*&lt;\/span\s*&gt;/gi,
+        /&lt;span\b(?:(?!&gt;).)*?\blkp-prose-on\b(?:(?!&gt;).)*?&gt;\s*&lt;\/span\s*&gt;/gi,
         '',
       );
   }
 
   if (hasQuadColon) {
     working = working
-      .replace(
-        /:{4,}[ \t]*(?:system|sys|notice|info|status|hud|event|meta|update|alert|card|end)?\b[ \t]*/gi,
-        '',
-      )
+      .replace(/:{4,}[ \t]*system\b[ \t]*/gi, '')
       .replace(/:{4,}/g, '');
   }
 
   if (hasDiamond) {
     working = working
-      // Standalone lines consisting only of ◇ separators
-      .replace(/^[ \t]*◇(?:[ \t]*◇)*[ \t]*$/gm, '')
+      // Empty <p>/<span> containing only ◇
+      .replace(/<(p|span)\b[^>]*>[ \t\u00a0\u3000]*◇+[ \t\u00a0\u3000]*<\/\1\s*>/gi, '')
+      // Standalone lines consisting only of ◇
+      .replace(/^[ \t\u00a0\u3000]*◇(?:[ \t\u00a0\u3000]*◇)*[ \t\u00a0\u3000]*$/gm, '')
       // Trailing ◇ at end of line, paragraph, or block
-      .replace(/[ \t]*◇+[ \t]*(?=\r?\n|$|<\/(?:p|div|li|section)\b|<br\b)/gi, '')
-      // Leading detached ◇ at start of line or right after <p>/<br>
-      .replace(/(^|\r?\n|<p\b[^>]*>|<br\s*\/?>)[ \t]*◇+[ \t]+/gi, '$1');
+      .replace(
+        /[ \t\u00a0\u3000]*◇+[ \t\u00a0\u3000]*(?=\r?\n|$|<\/(?:p|div|span|li|section|article)\b|<br\b)/gi,
+        '',
+      );
   }
 
   if (working !== raw) {
@@ -1120,6 +1113,9 @@ function renderTurnSummaryBlockHtml(
   return `<section class="my-3.5 overflow-hidden rounded-xl border border-amber-400/25 bg-[#121628]/90"><div class="flex items-center justify-between border-b border-white/[0.07] bg-amber-500/[0.07] px-3.5 py-1.5 text-[11.5px] font-semibold uppercase tracking-wider text-amber-200/95"><span>Tổng kết lượt</span></div><div class="px-3.5 py-2">${rowsHtml}</div></section>`;
 }
 
+const PRESET_SAFE_INLINE_HTML_TAG_RE =
+  /<\/?(?:span|ruby|rt|rp|em|strong|b|i|u|s|del|mark|small|sub|sup|br|hr|a|code)\b[^>]*>/gi;
+
 function formatProseAroundCardBlocksToHtml(proseChunk: string): string {
   if (!proseChunk || !proseChunk.trim()) return proseChunk;
   const paragraphs = proseChunk.split(/\r?\n\s*\r?\n/);
@@ -1128,7 +1124,17 @@ function formatProseAroundCardBlocksToHtml(proseChunk: string): string {
       const trimmed = para.trim();
       if (!trimmed) return '';
       const lines = trimmed.split(/\r?\n/).map((ln) => {
-        let escaped = escapeHtml(ln);
+        // Preserve safe inline preset HTML tags (e.g. <span class="lkp-dlg">, <ruby>, <em>, <br>)
+        // so preset styling is never escaped into literal text inside interactive card iframes.
+        const inlineHtmlTokens: string[] = [];
+        const maskedLine = ln.includes('<')
+          ? ln.replace(PRESET_SAFE_INLINE_HTML_TAG_RE, (tag) => {
+              const idx = inlineHtmlTokens.length;
+              inlineHtmlTokens.push(tag);
+              return `\uE00DARKINL_${idx}\uE00E`;
+            })
+          : ln;
+        let escaped = escapeHtml(maskedLine);
         escaped = escaped
           .replace(/\*\*\*([^*\n]+?)\*\*\*/g, '<strong><em>$1</em></strong>')
           .replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
@@ -1137,6 +1143,12 @@ function formatProseAroundCardBlocksToHtml(proseChunk: string): string {
             /(^|[\s(\[—–\-:"“「&;])\*([^*\n]+?)\*(?=$|[\s)\].,;:!?"”」—–\-])/g,
             '$1<em>$2</em>',
           );
+        if (inlineHtmlTokens.length > 0) {
+          escaped = escaped.replace(
+            /\uE00DARKINL_(\d+)\uE00E/g,
+            (_m, idxStr: string) => inlineHtmlTokens[Number(idxStr)] ?? '',
+          );
+        }
         const hMatch = /^\s*(#{1,4})\s+(.+)$/.exec(escaped);
         if (hMatch) {
           const level = Math.min(4, hMatch[1].length + 1);
@@ -4600,6 +4612,18 @@ function compileLkpDisplayHtml(
       }
 
       if (child.nodeType === Node.TEXT_NODE) {
+        const rawNodeVal = child.nodeValue || '';
+        if (
+          rawNodeVal &&
+          (rawNodeVal.includes('::::') ||
+            rawNodeVal.includes('◇') ||
+            rawNodeVal.includes('lkp-prose-on'))
+        ) {
+          const cleanedNodeVal = sanitizeLeakedDisplayMarkers(rawNodeVal);
+          if (cleanedNodeVal !== rawNodeVal) {
+            child.nodeValue = cleanedNodeVal;
+          }
+        }
         if (skipProseFormat || deferDirectTextForParagraphWrap || !hasLkp) continue;
         const val = child.nodeValue || '';
         if (!val.trim()) continue;
@@ -4648,7 +4672,7 @@ function compileLkpDisplayHtml(
 
       if (
         tag === 'span' &&
-        (el.hasAttribute('hidden') || /\blkp-prose-/i.test(el.getAttribute('class') || '')) &&
+        /\blkp-prose-on\b/i.test(el.getAttribute('class') || '') &&
         !(el.textContent || '').trim()
       ) {
         parent.removeChild(el);

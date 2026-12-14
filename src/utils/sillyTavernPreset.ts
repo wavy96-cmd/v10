@@ -2140,20 +2140,35 @@ function applyRuleListInOrder(
     if (!rule.enabled) continue;
     if (rule.scope !== 'both' && rule.scope !== target) continue;
 
-    // Prevent Kính Giới (lkp-*) display rules from mutating inside <script>/<style>,
-    // while letting Card-specific Display Regex rules run on the full card text/HTML.
+    // Prevent Kính Giới (lkp-*) display rules from mutating inside card <script>/<style>/HUD/StatusPlaceHolder,
+    // while keeping 100% of preset HTML/CSS/prose effects active on story text.
     const isLkpProseRule = target === 'display' && isLkpProseDisplayRule(rule);
 
-    if (isLkpProseRule && /<(?:script|style)\b/i.test(out)) {
+    if (
+      isLkpProseRule &&
+      (/<(?:script|style)\b/i.test(out) ||
+        /\bdata-fv\s*=|<StatusPlaceHolder[A-Za-z0-9_-]*\s*\/?>/i.test(out))
+    ) {
       const protectedBlocks: string[] = [];
-      const masked = out.replace(
-        /<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
-        (full) => {
+      const masked = out
+        .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, (full) => {
           const idx = protectedBlocks.length;
           protectedBlocks.push(full);
           return `\uE009ARKSS_${idx}\uE00A`;
-        },
-      );
+        })
+        .replace(
+          /<div\b[^>]*\bdata-fv\s*=[^>]*>[\s\S]*?<\/div\s*>/gi,
+          (full) => {
+            const idx = protectedBlocks.length;
+            protectedBlocks.push(full);
+            return `\uE009ARKSS_${idx}\uE00A`;
+          },
+        )
+        .replace(/<StatusPlaceHolder[A-Za-z0-9_-]*\s*\/?>/gi, (full) => {
+          const idx = protectedBlocks.length;
+          protectedBlocks.push(full);
+          return `\uE009ARKSS_${idx}\uE00A`;
+        });
       const applied = applySingleSillyTavernRegexRule(masked, rule);
       out =
         protectedBlocks.length > 0
@@ -2187,14 +2202,14 @@ export function applySillyTavernRegexRules(
       'display',
       activeCardRegexRules,
     );
-    const cardHasRichHtmlOrHud =
-      (afterCardRules !== input &&
-        /<(?:script|style|div|section|button|form|iframe|html|!DOCTYPE)\b/i.test(
-          afterCardRules,
-        )) ||
-      /\bdata-fv\s*=|<StatusPlaceHolder[A-Za-z0-9_-]*\s*\/?>/i.test(
-        afterCardRules,
-      );
+    // Only skip global Kính Giới prose wrappers when the Card's own regex generated a
+    // standalone full-page HTML document / interactive creator wizard (<!DOCTYPE>, <html>, or <form>/<button> app),
+    // NOT on normal story turns that merely include a HUD container or <StatusPlaceHolderV300/>.
+    const cardGeneratedStandaloneHtmlApp =
+      afterCardRules !== input &&
+      (/<!DOCTYPE\b|<html[\s>]|<body[\s>]/i.test(afterCardRules) ||
+        (/<script\b/i.test(afterCardRules) &&
+          /<(?:button|form|input|select)\b/i.test(afterCardRules)));
 
     const globalRules = readStoredSillyTavernRegexRules();
     if (globalRules.length === 0) return afterCardRules;
@@ -2202,8 +2217,9 @@ export function applySillyTavernRegexRules(
     const cardIds = new Set(activeCardRegexRules.map((r) => r.id));
     const remainingGlobals = globalRules.filter((r) => {
       if (cardIds.has(r.id)) return false;
-      // Do not let Kính Giới prose wrappers/markers corrupt HTML/HUD rendered by the Card
-      if (cardHasRichHtmlOrHud && isLkpProseDisplayRule(r)) return false;
+      if (cardGeneratedStandaloneHtmlApp && isLkpProseDisplayRule(r)) {
+        return false;
+      }
       return true;
     });
     if (remainingGlobals.length === 0) return afterCardRules;
