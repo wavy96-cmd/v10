@@ -642,6 +642,180 @@ export interface ChatMessage {
   content: string | MessageContentPart[];
 }
 
+function sanitizeVisionDataOrRemoteUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  const dataMatch = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/is.exec(trimmed);
+  if (dataMatch) {
+    let mime = dataMatch[1].toLowerCase();
+    if (mime === 'image/jpg') mime = 'image/jpeg';
+    const cleanB64 = dataMatch[2].replace(/\s+/g, '');
+    return cleanB64 ? `data:${mime};base64,${cleanB64}` : '';
+  }
+  if (/^https?:\/\/\S+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return '';
+}
+
+function sanitizeChatMessageContentParts(
+  parts: MessageContentPart[],
+): MessageContentPart[] {
+  const cleaned: MessageContentPart[] = [];
+  for (const part of parts) {
+    if (!part || typeof part !== 'object') continue;
+    if (part.type === 'image_url') {
+      const cleanUrl = sanitizeVisionDataOrRemoteUrl(part.image_url?.url || '');
+      if (cleanUrl) {
+        cleaned.push({
+          type: 'image_url',
+          image_url: { url: cleanUrl },
+        });
+      }
+    } else if (part.type === 'text') {
+      const textVal = typeof part.text === 'string' ? part.text : '';
+      if (textVal.trim().length > 0) {
+        cleaned.push({ type: 'text', text: textVal });
+      }
+    }
+  }
+  return cleaned;
+}
+
+function transformChatMessageContentText(
+  content: ChatMessage['content'],
+  transformFn: (text: string) => string,
+): ChatMessage['content'] {
+  if (typeof content === 'string') {
+    return transformFn(content);
+  }
+  if (Array.isArray(content)) {
+    return content.map((part) => {
+      if (part.type === 'text') {
+        return {
+          type: 'text' as const,
+          text: transformFn(typeof part.text === 'string' ? part.text : ''),
+        };
+      }
+      if (part.type === 'image_url') {
+        const cleanUrl = sanitizeVisionDataOrRemoteUrl(part.image_url?.url || '');
+        return {
+          type: 'image_url' as const,
+          image_url: { url: cleanUrl || part.image_url?.url || '' },
+        };
+      }
+      return part;
+    });
+  }
+  return content;
+}
+
+function appendTextToChatMessageContent(
+  content: ChatMessage['content'],
+  extraText: string,
+  position: 'append' | 'prepend' = 'append',
+): ChatMessage['content'] {
+  const cleanExtra = String(extraText || '').trim();
+  if (!cleanExtra) return content;
+  if (typeof content === 'string') {
+    const base = content.trim();
+    if (!base) return cleanExtra;
+    return position === 'prepend'
+      ? `${cleanExtra}\n\n${base}`
+      : `${base}\n\n${cleanExtra}`;
+  }
+  if (Array.isArray(content)) {
+    const sanitized = sanitizeChatMessageContentParts(content);
+    const extraPart: MessageContentPart = { type: 'text', text: cleanExtra };
+    if (position === 'prepend') {
+      return [extraPart, ...sanitized];
+    }
+    return [...sanitized, extraPart];
+  }
+  return cleanExtra;
+}
+
+function mergeConsecutiveChatMessages(
+  prev: ChatMessage,
+  next: ChatMessage,
+): ChatMessage {
+  if (typeof prev.content === 'string' && typeof next.content === 'string') {
+    return {
+      role: prev.role,
+      content: `${prev.content}\n\n${next.content}`,
+    };
+  }
+  const toParts = (c: ChatMessage['content']): MessageContentPart[] => {
+    if (typeof c === 'string') {
+      return c.trim() ? [{ type: 'text', text: c }] : [];
+    }
+    if (Array.isArray(c)) {
+      return sanitizeChatMessageContentParts(c);
+    }
+    return [];
+  };
+  return {
+    role: prev.role,
+    content: [...toParts(prev.content), ...toParts(next.content)],
+  };
+}
+
+function extractReadableHttpErrorSnippet(rawText: string): string {
+  const raw = String(rawText ?? '').trim();
+  if (!raw) return '';
+  // Try structured JSON error first
+  if (raw.startsWith('{') || raw.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const nestedErr =
+        parsed.error && typeof parsed.error === 'object'
+          ? (parsed.error as Record<string, unknown>)
+          : null;
+      const picked =
+        nestedErr?.message ??
+        parsed.message ??
+        parsed.detail ??
+        (typeof parsed.error === 'string' ? parsed.error : '') ??
+        '';
+      if (typeof picked === 'string' && picked.trim()) {
+        return picked.replace(/\s+/g, ' ').trim().slice(0, 360);
+      }
+    } catch {
+      // fall through to text/HTML extraction
+    }
+  }
+  // Extract Cloudflare / Nginx / Reverse Proxy HTML page title & error code cleanly
+  if (/<!doctype\s+html|<html\b|<head\b|<title\b/i.test(raw)) {
+    const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(raw);
+    const h1Match = /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(raw);
+    const cfCodeMatch = /Error\s+(\d{3,4})\b/i.exec(raw);
+    const strippedBody = raw
+      .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const parts = [
+      titleMatch?.[1]?.replace(/\s+/g, ' ').trim() || '',
+      h1Match?.[1]?.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() || '',
+      cfCodeMatch ? `Cloudflare Error ${cfCodeMatch[1]}` : '',
+    ].filter(Boolean);
+    const uniqueParts = Array.from(new Set(parts));
+    if (uniqueParts.length > 0) {
+      return `${uniqueParts.join(' · ')}`.slice(0, 360);
+    }
+    return strippedBody.slice(0, 320);
+  }
+  return raw.replace(/\s+/g, ' ').trim().slice(0, 360);
+}
+
+function describeProxyHost(targetUrl: string): string {
+  try {
+    return new URL(targetUrl).host || targetUrl;
+  } catch {
+    return targetUrl;
+  }
+}
+
 export function normalizeProxyBaseUrl(rawUrl: string): string {
   return String(rawUrl ?? '').trim().replace(/\/+$/, '');
 }
@@ -695,38 +869,67 @@ export async function fetchProxyTarget(options: {
     referrerPolicy,
   } = options;
 
-  if (useServerProxy) {
-    return fetch('/api/proxy', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'ArkLiteProxy',
-      },
-      body: JSON.stringify({
+  let payloadBytes = 0;
+  const transportLabel = useServerProxy
+    ? 'Server Proxy (/api/proxy)'
+    : 'Trình duyệt trực tiếp (Direct)';
+  const targetHost = describeProxyHost(url);
+  const isTryCloudflare = /trycloudflare\.com/i.test(url);
+
+  try {
+    if (useServerProxy) {
+      const wrappedBody = JSON.stringify({
         targetUrl: url,
         method,
         headers,
         ...(body !== undefined ? { body } : {}),
-      }),
+      });
+      payloadBytes = wrappedBody.length;
+      return await fetch('/api/proxy', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'ArkLiteProxy',
+        },
+        body: wrappedBody,
+        signal,
+      });
+    }
+
+    const serializedBody =
+      method === 'GET' || method === 'HEAD' || body === undefined
+        ? undefined
+        : typeof body === 'string'
+          ? body
+          : JSON.stringify(body);
+    payloadBytes = serializedBody ? serializedBody.length : 0;
+
+    return await fetch(url, {
+      method,
+      headers,
+      ...(serializedBody !== undefined ? { body: serializedBody } : {}),
+      ...(credentials ? { credentials } : {}),
+      ...(referrerPolicy ? { referrerPolicy } : {}),
       signal,
     });
+  } catch (err) {
+    if (isAbortLikeError(err, signal)) {
+      throw err;
+    }
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const sizeInfo = payloadBytes > 0 ? ` · gói gửi ~${formatBytesCompact(payloadBytes)}` : '';
+    const tunnelHint = !useServerProxy
+      ? isTryCloudflare
+        ? ' (Tunnel trycloudflare.com có thể đã đóng, quá tải dung lượng POST, hoặc trả lỗi 413/502 thiếu header CORS nên trình duyệt chặn đọc mã HTTP — hãy bật Server Proxy /api/proxy trong Cấu hình).'
+        : ' (Kết nối trực tiếp bị ngắt mạng, vượt dung lượng hoặc bị chặn CORS — thử bật Server Proxy /api/proxy).'
+      : isTryCloudflare
+        ? ' (Server Proxy /api/proxy hoặc Cloudflare Tunnel trycloudflare.com đã ngắt kết nối khi gửi payload lớn — kiểm tra Tunnel còn chạy hoặc hạ cỡ ảnh).'
+        : ' (Không kết nối được Server Proxy /api/proxy hoặc kết nối tới proxy đích bị ngắt giữa chừng).';
+    const enriched = new Error(
+      `${rawMsg || 'Failed to fetch'} [${transportLabel} -> ${targetHost}${sizeInfo}]${tunnelHint}`,
+    );
+    throw enriched;
   }
-
-  const serializedBody =
-    method === 'GET' || method === 'HEAD' || body === undefined
-      ? undefined
-      : typeof body === 'string'
-        ? body
-        : JSON.stringify(body);
-
-  return fetch(url, {
-    method,
-    headers,
-    ...(serializedBody !== undefined ? { body: serializedBody } : {}),
-    ...(credentials ? { credentials } : {}),
-    ...(referrerPolicy ? { referrerPolicy } : {}),
-    signal,
-  });
 }
 
 /**
@@ -2288,6 +2491,11 @@ export function buildMessagesPayload(
     }
     return resolveSillyTavernMacros(rawText, stMacroCtx, sharedCardMacroVars);
   };
+  const resolveOutgoingStMacrosForContent = (
+    content: ChatMessage['content'],
+  ): ChatMessage['content'] =>
+    transformChatMessageContentText(content, resolveOutgoingStMacros);
+  void resolveOutgoingStMacrosForContent;
 
   // Inject SillyTavern Character Card (World / Simulator Mode or Single Character Mode)
   if (cardMeta) {
@@ -4874,15 +5082,19 @@ export function buildMessagesPayload(
     .filter(Boolean)
     .join('\n\n');
   if (hasAttachedImages) {
+    const sanitizedUserImages = attachedImages
+      .map((url) => sanitizeVisionDataOrRemoteUrl(url) || String(url || '').trim())
+      .filter(Boolean);
+    const userContentParts: MessageContentPart[] = [
+      { type: 'text', text: userText },
+      ...sanitizedUserImages.map((url) => ({
+        type: 'image_url' as const,
+        image_url: { url },
+      })),
+    ];
     msgs.push({
       role: 'user',
-      content: [
-        { type: 'text', text: userText },
-        ...attachedImages.map((url) => ({
-          type: 'image_url' as const,
-          image_url: { url },
-        })),
-      ],
+      content: userContentParts,
     });
   } else {
     msgs.push({ role: 'user', content: userText });
@@ -4908,7 +5120,18 @@ export function buildMessagesPayload(
         return;
       }
       const oldCost = estimateMessageTokens(msgs[idx]);
-      msgs[idx] = { ...msgs[idx], content: nextContent };
+      const existing = msgs[idx];
+      if (Array.isArray(existing.content)) {
+        const preservedImages = existing.content.filter(
+          (part) => part.type === 'image_url',
+        );
+        msgs[idx] = {
+          ...existing,
+          content: [{ type: 'text', text: nextContent }, ...preservedImages],
+        };
+      } else {
+        msgs[idx] = { ...existing, content: nextContent };
+      }
       totalTokens += estimateMessageTokens(msgs[idx]) - oldCost;
     };
 
@@ -5082,22 +5305,23 @@ export function normalizeMessagesForRequest(
       }
       cleaned.push({ role: m.role, content: m.content });
     } else if (Array.isArray(m.content) && m.content.length) {
-      cleaned.push({ role: m.role, content: m.content });
+      const sanitizedParts = sanitizeChatMessageContentParts(m.content);
+      if (sanitizedParts.length > 0) {
+        cleaned.push({ role: m.role, content: sanitizedParts });
+      }
     }
   }
 
   const merged: ChatMessage[] = [];
   for (const item of cleaned) {
     const prev = merged[merged.length - 1];
-    if (
-      prev &&
-      prev.role === item.role &&
-      typeof prev.content === 'string' &&
-      typeof item.content === 'string'
-    ) {
-      prev.content = `${prev.content}\n\n${item.content}`;
+    if (prev && prev.role === item.role) {
+      merged[merged.length - 1] = mergeConsecutiveChatMessages(prev, item);
     } else {
-      merged.push({ ...item });
+      merged.push({
+        role: item.role,
+        content: Array.isArray(item.content) ? [...item.content] : item.content,
+      });
     }
   }
 
@@ -6109,12 +6333,21 @@ function replaceAttachedImageUrlsInMessages(
     }
   }
   if (lastUserIdx < 0) return messages;
+  const cleanImageUrls = imageUrls
+    .map((u) => sanitizeVisionDataOrRemoteUrl(u))
+    .filter(Boolean);
   return messages.map((msg, idx) => {
-    if (idx !== lastUserIdx || !Array.isArray(msg.content)) return msg;
-    const textParts = msg.content.filter((p) => p.type === 'text');
+    if (idx !== lastUserIdx) return msg;
+    const textParts: MessageContentPart[] = Array.isArray(msg.content)
+      ? msg.content
+          .filter((p) => p.type === 'text' && typeof p.text === 'string')
+          .map((p) => ({ type: 'text' as const, text: p.type === 'text' ? p.text : '' }))
+      : typeof msg.content === 'string' && msg.content.trim()
+        ? [{ type: 'text' as const, text: msg.content }]
+        : [];
     const nextParts: MessageContentPart[] = [
       ...textParts,
-      ...imageUrls.map((url) => ({
+      ...cleanImageUrls.map((url) => ({
         type: 'image_url' as const,
         image_url: { url },
       })),
@@ -6351,15 +6584,19 @@ export async function executeModelTurn(options: {
     const configuredQuality = clampChatImageQuality(
       state.config.chatImageQuality,
     );
+    // Cap initial outgoing image to <= 1024px & JPEG quality <= 0.8 so proxy / Cloudflare Tunnel
+    // payloads stay light and never trip request entity limits.
     const maxDimension = compact
-      ? configuredDim > 0
+      ? Math.min(configuredDim > 0 ? configuredDim : 1024, 768)
+      : configuredDim > 0
         ? Math.min(configuredDim, 1024)
-        : 1024
-      : configuredDim;
-    const quality = compact ? Math.min(configuredQuality, 0.72) : configuredQuality;
+        : 1024;
+    const quality = compact
+      ? Math.min(configuredQuality, 0.68)
+      : Math.min(configuredQuality, 0.8);
     const perImageBudgetKb = compact
-      ? Math.max(260, Math.floor(1800 / Math.max(1, rawAttachedImages.length)))
-      : Math.max(520, Math.floor(4200 / Math.max(1, rawAttachedImages.length)));
+      ? Math.max(160, Math.floor(520 / Math.max(1, rawAttachedImages.length)))
+      : Math.max(240, Math.floor(850 / Math.max(1, rawAttachedImages.length)));
 
     const urls: string[] = [];
     const errors: string[] = [];
@@ -6638,9 +6875,17 @@ export async function executeModelTurn(options: {
           ) => {
             const sysPrompts = reqMessages
               .filter((m) => m.role === 'system')
-              .map((m) => (typeof m.content === 'string' ? m.content : ''))
+              .map((m) => extractTextFromStructuredContent(m.content).trim())
               .filter(Boolean);
             const nonSys = reqMessages.filter((m) => m.role !== 'system');
+            const sanitizedOpenAiMessages = reqMessages.map((m) =>
+              Array.isArray(m.content)
+                ? {
+                    ...m,
+                    content: sanitizeChatMessageContentParts(m.content),
+                  }
+                : m,
+            );
             const geminiGenConfig: Record<string, unknown> = {
               ...(targetMaxTokens !== undefined
                 ? { maxOutputTokens: targetMaxTokens }
@@ -6663,37 +6908,53 @@ export async function executeModelTurn(options: {
                         },
                       }
                     : {}),
-                  contents: nonSys.map((m) => ({
-                    role: m.role === 'assistant' ? 'model' : 'user',
-                    parts: Array.isArray(m.content)
-                      ? m.content
-                          .map((c) => {
-                            if (c.type === 'image_url') {
-                              const rawUrl = (c.image_url?.url || '').trim();
-                              const mimeMatch =
-                                /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s.exec(
-                                  rawUrl,
-                                );
-                              if (!mimeMatch || !mimeMatch[2]) return null;
-                              return {
-                                inlineData: {
-                                  mimeType: mimeMatch[1].toLowerCase(),
-                                  data: mimeMatch[2].replace(/\s+/g, ''),
-                                },
-                              };
-                            }
-                            return { text: c.text || '' };
-                          })
-                          .filter((p): p is NonNullable<typeof p> => Boolean(p))
-                      : [
-                          {
-                            text:
-                              typeof m.content === 'string'
-                                ? m.content
-                                : JSON.stringify(m.content),
-                          },
-                        ],
-                  })),
+                  contents: nonSys.map((m) => {
+                    let parts: Array<Record<string, unknown>>;
+                    if (Array.isArray(m.content)) {
+                      parts = m.content
+                        .map((c): Record<string, unknown> | null => {
+                          if (c.type === 'image_url') {
+                            const rawUrl = sanitizeVisionDataOrRemoteUrl(
+                              c.image_url?.url || '',
+                            );
+                            const mimeMatch =
+                              /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/is.exec(
+                                rawUrl,
+                              );
+                            if (!mimeMatch || !mimeMatch[2]) return null;
+                            let mime = mimeMatch[1].toLowerCase();
+                            if (mime === 'image/jpg') mime = 'image/jpeg';
+                            const cleanData = mimeMatch[2].replace(/\s+/g, '');
+                            if (!cleanData) return null;
+                            return {
+                              inlineData: {
+                                mimeType: mime,
+                                data: cleanData,
+                              },
+                            };
+                          }
+                          const txt = typeof c.text === 'string' ? c.text : '';
+                          return txt.trim() ? { text: txt } : null;
+                        })
+                        .filter((p): p is Record<string, unknown> => Boolean(p));
+                      if (parts.length === 0) {
+                        parts = [{ text: ' ' }];
+                      }
+                    } else {
+                      parts = [
+                        {
+                          text:
+                            typeof m.content === 'string'
+                              ? m.content
+                              : JSON.stringify(m.content),
+                        },
+                      ];
+                    }
+                    return {
+                      role: m.role === 'assistant' ? 'model' : 'user',
+                      parts,
+                    };
+                  }),
                   ...(Object.keys(geminiGenConfig).length > 0
                     ? { generationConfig: geminiGenConfig }
                     : {}),
@@ -6706,7 +6967,7 @@ export async function executeModelTurn(options: {
                 }
               : {
                   model,
-                  messages: reqMessages,
+                  messages: sanitizedOpenAiMessages,
                   ...(targetMaxTokens !== undefined
                     ? { max_tokens: targetMaxTokens }
                     : {}),
@@ -7152,8 +7413,15 @@ export async function executeModelTurn(options: {
                   aborted: true,
                 };
               }
-              lastErr = `HTTP ${res.status} [${variant.label} · ${mode.modeLabel}] tại ${url}${
-                errTxt ? `: ${errTxt.slice(0, 320)}` : ''
+              const transportNote = shouldUseServerProxy(state.config)
+                ? 'Server Proxy (/api/proxy)'
+                : 'Direct';
+              const readableErr = extractReadableHttpErrorSnippet(errTxt);
+              const statusLabelPart = res.statusText
+                ? `${res.status} ${res.statusText}`
+                : `${res.status}`;
+              lastErr = `HTTP ${statusLabelPart} [${variant.label} · ${mode.modeLabel} · ${transportNote}] tại ${url}${
+                readableErr ? `: ${readableErr}` : ''
               }`;
               onLog(lastErr);
 
@@ -7166,7 +7434,7 @@ export async function executeModelTurn(options: {
                 sawHttp413 = true;
                 compactRetryApplied = true;
                 onLog(
-                  '[Ảnh đính kèm] Máy chủ báo gói ảnh quá lớn (HTTP 413) — tự động nén gọn xuống ≤1024px và thử lại...',
+                  '[Ảnh đính kèm] Máy chủ báo gói ảnh quá lớn (HTTP 413) — tự động nén gọn xuống ≤768px và thử lại...',
                 );
                 const rePrepped = await normalizeTurnImages({
                   compactRetry: true,
@@ -7607,6 +7875,24 @@ export async function executeModelTurn(options: {
             return { ok: false, text: '', statusLabel: 'Đã dừng', aborted: true };
           }
           const errMsg = err instanceof Error ? err.message : String(err);
+          if (
+            hasAttachedImages &&
+            !compactRetryApplied &&
+            isNetworkStreamDropError(err)
+          ) {
+            compactRetryApplied = true;
+            onLog(
+              `[Ảnh đính kèm] Kết nối bị ngắt khi gửi ảnh (${errMsg}) — tự động nén ảnh gọn hơn (≤768px) để giảm dung lượng qua Proxy/Tunnel và thử lại...`,
+            );
+            const rePrepped = await normalizeTurnImages({
+              compactRetry: true,
+            });
+            if (rePrepped.ok && rePrepped.urls.length > 0) {
+              activeImageUrls = rePrepped.urls;
+              attemptVariants = buildAttemptVariants(activeImageUrls);
+              continue;
+            }
+          }
           if (isNetworkStreamDropError(err)) {
             const retryDecision = await tryScheduleSilentEmptyRetry(
               `Lỗi mạng khi kết nối stream (${errMsg})`,
@@ -8004,17 +8290,22 @@ export async function callAiJsonOrTextDetailed(
   }> => {
     const timed = createTimedAbortSignal(options?.signal, remainingMs);
     try {
-      const validImages = attemptImages.filter(
-        (u) => u.startsWith('data:image/') || /^https?:\/\//i.test(u),
-      );
+      const validImages = attemptImages
+        .map((u) => sanitizeVisionDataOrRemoteUrl(u))
+        .filter(Boolean);
 
       const geminiUserParts: Array<Record<string, unknown>> = [];
       for (const imgUrl of validImages) {
-        const m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(imgUrl);
+        const m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/is.exec(imgUrl);
         if (m) {
-          geminiUserParts.push({
-            inlineData: { mimeType: m[1], data: m[2] },
-          });
+          let mime = m[1].toLowerCase();
+          if (mime === 'image/jpg') mime = 'image/jpeg';
+          const cleanData = m[2].replace(/\s+/g, '');
+          if (cleanData) {
+            geminiUserParts.push({
+              inlineData: { mimeType: mime, data: cleanData },
+            });
+          }
         }
       }
       if (
@@ -8099,11 +8390,8 @@ export async function callAiJsonOrTextDetailed(
             errorMessage: 'Yêu cầu đã bị hủy.',
           };
         }
-        const cleanSnippet = String(errTxt ?? '')
-          .replace(/\s+/g, ' ')
-          .trim()
-          .slice(0, 180);
-        const msg = `Lỗi Proxy HTTP ${res.status} (model=${model})${
+        const cleanSnippet = extractReadableHttpErrorSnippet(errTxt);
+        const msg = `Lỗi Proxy HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''} (model=${model})${
           cleanSnippet ? `: ${cleanSnippet}` : ''
         }`;
         options?.onLog?.(`${logPrefix} ${msg} (${url})`);

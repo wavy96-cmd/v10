@@ -9,13 +9,13 @@ export const DEFAULT_CHAT_IMAGE_MAX_INPUT_MB = 30;
 export const MIN_CHAT_IMAGE_MAX_INPUT_MB = 5;
 export const MAX_CHAT_IMAGE_MAX_INPUT_MB = 80;
 
-export const DEFAULT_CHAT_IMAGE_MAX_DIMENSION = 1600;
-export const DEFAULT_CHAT_IMAGE_QUALITY = 0.84;
-export const DEFAULT_CHAT_IMAGE_TARGET_PAYLOAD_KB = 1500;
+export const DEFAULT_CHAT_IMAGE_MAX_DIMENSION = 1024;
+export const DEFAULT_CHAT_IMAGE_QUALITY = 0.8;
+export const DEFAULT_CHAT_IMAGE_TARGET_PAYLOAD_KB = 700;
 
 export const CHAT_IMAGE_MAX_INPUT_MB_OPTIONS = [15, 30, 50, 80] as const;
 export const CHAT_IMAGE_MAX_DIMENSION_OPTIONS = [
-  { value: 1024, label: '1024px (Nhẹ · nhanh qua 4G)' },
+  { value: 1024, label: '1024px (Nhẹ · khuyên dùng cho Proxy)' },
   { value: 1280, label: '1280px (Cân bằng)' },
   { value: 1600, label: '1600px (Rõ chữ chụp màn hình)' },
   { value: 2048, label: '2048px (Chi tiết cao)' },
@@ -23,7 +23,8 @@ export const CHAT_IMAGE_MAX_DIMENSION_OPTIONS = [
 ] as const;
 export const CHAT_IMAGE_QUALITY_OPTIONS = [
   { value: 0.72, label: '72% (Nhẹ máy)' },
-  { value: 0.84, label: '84% (Khuyên dùng)' },
+  { value: 0.8, label: '80% (Khuyên dùng · nhẹ proxy)' },
+  { value: 0.84, label: '84% (Nét vừa)' },
   { value: 0.92, label: '92% (Nét cao)' },
 ] as const;
 
@@ -579,14 +580,40 @@ export async function normalizeChatImageForVisionApi(
   }
 
   let mimeType = parsedMatch[1].toLowerCase();
+  if (mimeType === 'image/jpg') mimeType = 'image/jpeg';
   let base64 = parsedMatch[2].replace(/\s+/g, '');
   let cleanDataUrl = `data:${mimeType};base64,${base64}`;
   let bytes = estimateDataUrlBytes(cleanDataUrl);
 
+  let exceedsDimensionLimit = false;
+  if (
+    typeof document !== 'undefined' &&
+    maxDimension > 0 &&
+    !options?.forceRecompress &&
+    bytes <= targetMaxBytes &&
+    mimeType === 'image/jpeg'
+  ) {
+    const probeBlob = sourceBlob || dataUrlToBlob(cleanDataUrl);
+    if (probeBlob) {
+      let probeDecoded: DecodedImageHandle | null = null;
+      try {
+        probeDecoded = await decodeBlobToDrawable(probeBlob);
+        exceedsDimensionLimit =
+          Math.max(probeDecoded.width, probeDecoded.height) > maxDimension;
+      } catch {
+        // Fallback: if we cannot probe dimensions, let existing bytes threshold decide
+      } finally {
+        probeDecoded?.cleanup();
+      }
+    }
+  }
+
   const needsRecompress =
     Boolean(options?.forceRecompress) ||
     bytes > targetMaxBytes ||
-    (mimeType !== 'image/jpeg' && mimeType !== 'image/png');
+    exceedsDimensionLimit ||
+    (mimeType !== 'image/jpeg' &&
+      (bytes > 120 * 1024 || mimeType !== 'image/png'));
 
   if (needsRecompress && typeof document !== 'undefined') {
     const blobForCanvas = sourceBlob || dataUrlToBlob(cleanDataUrl);
@@ -602,6 +629,7 @@ export async function normalizeChatImageForVisionApi(
         );
         if (reMatch) {
           mimeType = reMatch[1].toLowerCase();
+          if (mimeType === 'image/jpg') mimeType = 'image/jpeg';
           base64 = reMatch[2].replace(/\s+/g, '');
           cleanDataUrl = `data:${mimeType};base64,${base64}`;
           bytes = transcoded.compressedBytes;
