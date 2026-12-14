@@ -4091,6 +4091,8 @@ export interface MvuSnapshot {
   modernLife?: MvuModernLifeMeta;
   /** Dữ liệu mở rộng cho Thế giới Kỳ ảo / Giả tưởng (fantasy) */
   fantasy?: MvuFantasyMeta;
+  /** Dữ liệu trạng thái động tùy biến (stat_data / biến số mở rộng của SillyTavern Character Card) */
+  statData?: Record<string, unknown>;
   /** Ảnh chân dung hồ sơ nhân vật chính (DataURL đã nén gọn ~320x380px, URL trực tiếp, hoặc mã ảnh phiên chơi) */
   portraitImage?: string;
   /** Internal tombstones of normalized keys manually deleted by the player so history merge never resurrects them. */

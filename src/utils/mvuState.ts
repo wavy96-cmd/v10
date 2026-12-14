@@ -341,6 +341,7 @@ export { reconcileMvuSnapshotJianghuRealm } from './wuxiaJianghuRank';
 export { reconcileMvuSnapshotWuxiaPvc } from './wuxiaPvcEngine';
 
 export type MvuGenreFlavor =
+  | 'sillytavern_card'
   | 'xianxia'
   | 'wuxia'
   | 'one_piece'
@@ -371,6 +372,360 @@ export type MvuGenreFlavor =
 export interface MvuEligibility {
   eligible: boolean;
   flavor: MvuGenreFlavor;
+}
+
+/**
+ * Returns true when the current world originated from an imported SillyTavern Character Card.
+ * SillyTavern Character Cards must NEVER fall back to built-in genre presets (such as Showbiz VOGUE/BILLBOARD).
+ */
+export function isSillyTavernCardWorld(world?: WorldInfo | null): boolean {
+  if (!world || typeof world !== 'object') return false;
+  if (world.characterCard && typeof world.characterCard === 'object') {
+    if (
+      String(world.characterCard.cardName || '').trim() ||
+      String(world.characterCard.specVersion || '').trim() ||
+      Boolean(world.characterCard.importedAt) ||
+      Boolean(world.characterCard.roleMode)
+    ) {
+      return true;
+    }
+  }
+  const genreLabel = String(world.genreLabel || '').trim();
+  if (/silly\s*tavern|character\s*card/i.test(genreLabel)) {
+    return true;
+  }
+  return false;
+}
+
+const KNOWN_MVU_TOP_LEVEL_KEYS = new Set<string>([
+  'destiny',
+  'profile',
+  'character',
+  'mc',
+  'vitals',
+  'status',
+  'stats',
+  'equipment',
+  'loadout',
+  'gear',
+  'techniques',
+  'skills',
+  'martialArts',
+  'martial_arts',
+  'abilities',
+  'inventory',
+  'items',
+  'bag',
+  'relations',
+  'relationships',
+  'npcs',
+  'factions',
+  'objectives',
+  'quests',
+  'missions',
+  'rumors',
+  'news',
+  'gossip',
+  'beautyBoard',
+  'beauty_board',
+  'journal',
+  'onePiece',
+  'one_piece',
+  'xianxia',
+  'jadeSlip',
+  'systemPanel',
+  'system',
+  'showbiz',
+  'entertainment',
+  'football',
+  'soccer',
+  'career',
+  'webnovel',
+  'author',
+  'qidian',
+  'tycoon',
+  'business',
+  'sandboxGod',
+  'sandbox_god',
+  'beastTamer',
+  'beast_tamer',
+  'realWorldSim',
+  'real_world_sim',
+  'huangTianHouThu',
+  'huang_tian_hou_thu',
+  'eidolonVrmmo',
+  'eidolon_vrmmo',
+  'kairoStudio',
+  'kairo_studio',
+  'pokemon',
+  'pokedex',
+  'hongKong',
+  'hong_kong',
+  'esports',
+  'hunter',
+  'jujutsu',
+  'court',
+  'palace',
+  'apocalypse',
+  'frozenGlobal',
+  'douluo',
+  'dongKinh',
+  'dong_kinh',
+  'differentLife',
+  'different_life',
+  'khacBietVanTuong',
+  'khac_biet_van_tuong',
+  'cyberpunk',
+  'modernLife',
+  'modern_life',
+  'dailyLife',
+  'fantasy',
+  'westernFantasy',
+  'western_fantasy',
+  'statData',
+  'stat_data',
+  'portraitImage',
+  'deletedInventoryKeys',
+  'deletedRelationKeys',
+]);
+
+function clonePlainJsonValue(value: unknown, depth = 0): unknown {
+  if (depth > 8 || value === undefined || typeof value === 'function' || typeof value === 'symbol') {
+    return undefined;
+  }
+  if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value
+      .slice(0, 120)
+      .map((item) => clonePlainJsonValue(item, depth + 1))
+      .filter((item) => item !== undefined);
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    const entries = Object.entries(value as Record<string, unknown>).slice(0, 120);
+    for (const [k, v] of entries) {
+      if (!k || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      const cloned = clonePlainJsonValue(v, depth + 1);
+      if (cloned !== undefined) {
+        out[k] = cloned;
+      }
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function extractDynamicStatDataFromRoot(
+  root: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const out: Record<string, unknown> = {};
+  const explicitStatData =
+    root.stat_data && typeof root.stat_data === 'object' && !Array.isArray(root.stat_data)
+      ? (root.stat_data as Record<string, unknown>)
+      : root.statData && typeof root.statData === 'object' && !Array.isArray(root.statData)
+        ? (root.statData as Record<string, unknown>)
+        : null;
+
+  if (explicitStatData) {
+    for (const [k, v] of Object.entries(explicitStatData)) {
+      if (!k || k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      const cloned = clonePlainJsonValue(v);
+      if (cloned !== undefined) {
+        out[k] = cloned;
+      }
+    }
+  }
+
+  for (const [k, v] of Object.entries(root)) {
+    if (!k || KNOWN_MVU_TOP_LEVEL_KEYS.has(k) || k === '__proto__' || k === 'constructor' || k === 'prototype') {
+      continue;
+    }
+    const cloned = clonePlainJsonValue(v);
+    if (cloned !== undefined && !(k in out)) {
+      out[k] = cloned;
+    }
+  }
+
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export function mergeDynamicStatData(
+  prev?: Record<string, unknown> | null,
+  incoming?: Record<string, unknown> | null,
+  depth = 0,
+): Record<string, unknown> | undefined {
+  const hasPrev = Boolean(prev && typeof prev === 'object' && !Array.isArray(prev) && Object.keys(prev).length > 0);
+  const hasInc = Boolean(incoming && typeof incoming === 'object' && !Array.isArray(incoming) && Object.keys(incoming).length > 0);
+  if (!hasPrev && !hasInc) return undefined;
+  if (!hasPrev) return clonePlainJsonValue(incoming) as Record<string, unknown>;
+  if (!hasInc) return clonePlainJsonValue(prev) as Record<string, unknown>;
+
+  const result: Record<string, unknown> = {
+    ...(clonePlainJsonValue(prev) as Record<string, unknown>),
+  };
+
+  for (const [key, incVal] of Object.entries(incoming as Record<string, unknown>)) {
+    if (!key || key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    const prevVal = result[key];
+    if (
+      depth < 6 &&
+      prevVal &&
+      incVal &&
+      typeof prevVal === 'object' &&
+      typeof incVal === 'object' &&
+      !Array.isArray(prevVal) &&
+      !Array.isArray(incVal)
+    ) {
+      const mergedChild = mergeDynamicStatData(
+        prevVal as Record<string, unknown>,
+        incVal as Record<string, unknown>,
+        depth + 1,
+      );
+      if (mergedChild) {
+        result[key] = mergedChild;
+      }
+    } else {
+      const cloned = clonePlainJsonValue(incVal);
+      if (cloned !== undefined) {
+        result[key] = cloned;
+      }
+    }
+  }
+
+  return Object.keys(result).length > 0 ? result : undefined;
+}
+
+function decodeJsonPointerSegment(seg: string): string {
+  return seg.replace(/~1/g, '/').replace(/~0/g, '~');
+}
+
+function applyGenericJsonPatchOpsToStatData(
+  base: Record<string, unknown> | null | undefined,
+  ops: Array<{ op?: string; path?: string; value?: unknown }>,
+): Record<string, unknown> {
+  const root: Record<string, unknown> =
+    base && typeof base === 'object' && !Array.isArray(base)
+      ? (clonePlainJsonValue(base) as Record<string, unknown>)
+      : {};
+
+  for (const item of ops) {
+    const op = String(item?.op || '').toLowerCase();
+    const rawPath = String(item?.path || '').trim();
+    if (!rawPath || !rawPath.startsWith('/')) continue;
+    const segments = rawPath
+      .slice(1)
+      .split('/')
+      .map(decodeJsonPointerSegment)
+      .filter((s) => s.length > 0 && s !== '__proto__' && s !== 'constructor' && s !== 'prototype');
+    if (segments.length === 0) continue;
+
+    let cursor: unknown = root;
+    for (let i = 0; i < segments.length - 1; i += 1) {
+      const seg = segments[i];
+      if (Array.isArray(cursor)) {
+        const idx = Number(seg);
+        if (!Number.isInteger(idx) || idx < 0) {
+          cursor = null;
+          break;
+        }
+        if (cursor[idx] === undefined || typeof cursor[idx] !== 'object' || cursor[idx] === null) {
+          cursor[idx] = {};
+        }
+        cursor = cursor[idx];
+      } else if (cursor && typeof cursor === 'object') {
+        const obj = cursor as Record<string, unknown>;
+        if (obj[seg] === undefined || typeof obj[seg] !== 'object' || obj[seg] === null) {
+          obj[seg] = {};
+        }
+        cursor = obj[seg];
+      } else {
+        cursor = null;
+        break;
+      }
+    }
+    if (!cursor || typeof cursor !== 'object') continue;
+    const lastSeg = segments[segments.length - 1];
+    if (op === 'remove') {
+      if (Array.isArray(cursor)) {
+        const idx = Number(lastSeg);
+        if (Number.isInteger(idx) && idx >= 0 && idx < cursor.length) {
+          cursor.splice(idx, 1);
+        }
+      } else {
+        delete (cursor as Record<string, unknown>)[lastSeg];
+      }
+    } else if (op === 'add' || op === 'replace') {
+      const clonedVal = clonePlainJsonValue(item.value);
+      if (clonedVal === undefined) continue;
+      if (Array.isArray(cursor)) {
+        if (lastSeg === '-') {
+          cursor.push(clonedVal);
+        } else {
+          const idx = Number(lastSeg);
+          if (Number.isInteger(idx) && idx >= 0) {
+            if (op === 'add' && idx <= cursor.length) {
+              cursor.splice(idx, 0, clonedVal);
+            } else {
+              cursor[idx] = clonedVal;
+            }
+          }
+        }
+      } else {
+        (cursor as Record<string, unknown>)[lastSeg] = clonedVal;
+      }
+    }
+  }
+  return root;
+}
+
+function extractGenericJsonPatchOpsFromText(
+  source: string,
+  requireClosed?: boolean,
+): Array<{ op?: string; path?: string; value?: unknown }> {
+  const blocks: string[] = [];
+  const jpRe = /<JSONPatch\b[^>]*>([\s\S]*?)<\/JSONPatch\s*>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = jpRe.exec(source)) !== null) {
+    if (m[1]?.trim()) blocks.push(m[1].trim());
+  }
+  if (blocks.length === 0 && !requireClosed) {
+    const openMatch = /<JSONPatch\b[^>]*>([\s\S]*)$/i.exec(source);
+    if (openMatch?.[1]?.trim()) {
+      blocks.push(openMatch[1].replace(/<\/(?:JSONPatch|UpdateVariable)\b[\s\S]*$/i, '').trim());
+    }
+  }
+  const ops: Array<{ op?: string; path?: string; value?: unknown }> = [];
+  for (const raw of blocks) {
+    const cleaned = raw
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```\s*$/i, '')
+      .trim();
+    if (!cleaned) continue;
+    const tryParseArr = (text: string): unknown => {
+      try {
+        return JSON.parse(text);
+      } catch {
+        const repaired = repairTruncatedJson(text);
+        if (!repaired) return null;
+        try {
+          return JSON.parse(repaired);
+        } catch {
+          return null;
+        }
+      }
+    };
+    const parsed = tryParseArr(cleaned);
+    if (Array.isArray(parsed)) {
+      for (const entry of parsed) {
+        if (entry && typeof entry === 'object' && typeof (entry as { path?: unknown }).path === 'string') {
+          ops.push(entry as { op?: string; path?: string; value?: unknown });
+        }
+      }
+    }
+  }
+  return ops;
 }
 
 export type MvuRumorStatusTone = 'hot' | 'verified' | 'unverified';
@@ -2002,6 +2357,18 @@ export function inferEquipmentSlotFromItem(
 }
 
 export function getMvuFlavorMeta(flavor: MvuGenreFlavor): MvuFlavorMeta {
+  if (flavor === 'sillytavern_card') {
+    return {
+      panelTitle: 'Hồ Sơ & Trạng Thái Thế Giới · Dynamic Dossier',
+      badgeLabel: 'Card MVU',
+      buttonTitle:
+        'Mở Hồ Sơ & Trạng Thái Thế Giới (SillyTavern Character Card · Dynamic Dossier)',
+      buttonAriaLabel: 'Mở Bảng Trạng Thái SillyTavern Character Card',
+      techUnit: 'kỹ năng',
+      itemUnit: 'vật phẩm',
+      relUnit: 'nhân vật',
+    };
+  }
   if (flavor === 'wuxia') {
     return {
       panelTitle: 'MVU · Giang Hồ & Võ Học',
@@ -2422,6 +2789,19 @@ function detectMvuFlavorFromTurns(
   for (let i = turns.length - 1; i >= 0; i -= 1) {
     const snap = turns[i]?.mvuState;
     if (!snap || typeof snap !== 'object') continue;
+    if (
+      snap.statData &&
+      Object.keys(snap.statData).length > 0 &&
+      !snap.showbiz &&
+      !snap.realWorldSim &&
+      !snap.huangTianHouThu &&
+      !snap.eidolonVrmmo &&
+      !snap.kairoStudio &&
+      !snap.pokemon &&
+      !snap.football
+    ) {
+      return 'sillytavern_card';
+    }
     if (snap.showbiz) return 'showbiz';
     if (snap.realWorldSim) return 'real_world_sim';
     if (snap.huangTianHouThu) return 'huang_tian_hou_thu';
@@ -2469,6 +2849,11 @@ function detectMvuFlavorFromTurns(
  */
 export function getMvuEligibility(state?: ArkState | null): MvuEligibility {
   if (!state) return { eligible: false, flavor: 'xianxia' };
+
+  // SillyTavern Character Card worlds are ALWAYS strictly isolated from built-in genre presets (especially Showbiz VOGUE/BILLBOARD).
+  if (isSillyTavernCardWorld(state.world)) {
+    return { eligible: true, flavor: 'sillytavern_card' };
+  }
 
   const genre = state.world?.genre;
   const genreLabel = String(state.world?.genreLabel || '').trim();
@@ -5987,6 +6372,8 @@ export function sanitizeMvuSnapshot(raw: unknown): MvuSnapshot | null {
     fantasy = sanitizeMvuFantasyMeta(rawFantasy);
   }
 
+  const statData = extractDynamicStatDataFromRoot(root);
+
   // Optional Đông Kinh Mộng Hoa Lục (Northern Song 1124) metadata
   // Only parse when no other explicit genre-specific MVU payload already exists on the snapshot
   const hasOtherFlavorPayload = Boolean(
@@ -6012,7 +6399,8 @@ export function sanitizeMvuSnapshot(raw: unknown): MvuSnapshot | null {
       modernLife ||
       fantasy ||
       journal ||
-      xianxia,
+      xianxia ||
+      (root.stat_data && typeof root.stat_data === 'object'),
   );
   let dongKinh: MvuDongKinhMeta | undefined;
   const rawDongKinh = !hasOtherFlavorPayload
@@ -6048,7 +6436,8 @@ export function sanitizeMvuSnapshot(raw: unknown): MvuSnapshot | null {
     khacBietVanTuong ||
     cyberpunk ||
     modernLife ||
-    fantasy
+    fantasy ||
+    statData
       ? inventory
       : cleanAndConsolidateMvuInventory(inventory, {
           techniques,
@@ -6088,6 +6477,7 @@ export function sanitizeMvuSnapshot(raw: unknown): MvuSnapshot | null {
     !cyberpunk &&
     !modernLife &&
     !fantasy &&
+    !statData &&
     !rawPortraitImage &&
     techniques.length === 0 &&
     consolidatedInventory.length === 0 &&
@@ -6174,6 +6564,7 @@ export function sanitizeMvuSnapshot(raw: unknown): MvuSnapshot | null {
     ...(cyberpunk ? { cyberpunk } : {}),
     ...(modernLife ? { modernLife } : {}),
     ...(fantasy ? { fantasy } : {}),
+    ...(statData ? { statData } : {}),
     ...(rawPortraitImage ? { portraitImage: rawPortraitImage } : {}),
   };
 
@@ -6285,7 +6676,8 @@ export function sanitizeMvuSnapshot(raw: unknown): MvuSnapshot | null {
     apocalypse ||
     douluo ||
     modernLife ||
-    fantasy
+    fantasy ||
+    statData
   ) {
     return baseSnapshot;
   }
@@ -6365,6 +6757,94 @@ export function extractMvuStateFromText(
   try {
     const source = String(raw || '').trim();
     if (!source) return null;
+
+    // 0. SillyTavern Character Card isolated dynamic patch/stat_data extractor:
+    // Never misroute SillyTavern Card <UpdateVariable>/<stat_data> into built-in presets (Cyberpunk/Apocalypse/DongKinh/Showbiz).
+    if (options?.flavor === 'sillytavern_card') {
+      let cardStatData: Record<string, unknown> | undefined = options?.previousMvu?.statData
+        ? (clonePlainJsonValue(options.previousMvu.statData) as Record<string, unknown>)
+        : undefined;
+      let cardPatched = false;
+
+      if (/<(?:UpdateVariable|JSONPatch)\b/i.test(source)) {
+        try {
+          const ops = extractGenericJsonPatchOpsFromText(source, options?.requireClosed);
+          if (ops.length > 0) {
+            cardStatData = applyGenericJsonPatchOpsToStatData(cardStatData, ops);
+            cardPatched = true;
+          }
+        } catch {
+          // Skip malformed Card JSONPatch
+        }
+      }
+
+      if (/<stat_data\b/i.test(source)) {
+        const statMatch = /<stat_data\b[^>]*>([\s\S]*?)<\/stat_data\s*>/i.exec(source);
+        const rawStatBody = statMatch?.[1]?.trim();
+        if (rawStatBody) {
+          try {
+            const parsedStat = JSON.parse(
+              rawStatBody.replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/i, '').trim(),
+            );
+            if (parsedStat && typeof parsedStat === 'object' && !Array.isArray(parsedStat)) {
+              cardStatData = mergeDynamicStatData(cardStatData, parsedStat as Record<string, unknown>);
+              cardPatched = true;
+            }
+          } catch {
+            // Skip malformed <stat_data>
+          }
+        }
+      }
+
+      // Also parse <mvu_state> if present and merge with any extracted cardStatData
+      let parsedCardMvu: MvuSnapshot | null = null;
+      const cardMvuMatch = /<mvu_state\b[^>]*>([\s\S]*?)<\/mvu_state\s*>/i.exec(
+        source.replace(DRAFT_STRIP_RE, '\n'),
+      );
+      if (cardMvuMatch?.[1]?.trim()) {
+        parsedCardMvu = tryParseMvuJsonBlock(cardMvuMatch[1].trim());
+      } else if (!options?.requireClosed && /<mvu_state\b/i.test(source)) {
+        const openTail = /<mvu_state\b[^>]*>([\s\S]*)$/i.exec(source.replace(DRAFT_STRIP_RE, '\n'));
+        if (openTail?.[1]?.trim()) {
+          parsedCardMvu = tryParseMvuJsonBlock(
+            openTail[1]
+              .replace(/<(?:lk_choices|story_image_prompts|image_prompts|visual_memory|UpdateVariable|JSONPatch|finish|\/mvu_state)\b[\s\S]*$/i, '')
+              .trim(),
+          );
+        }
+      }
+
+      if (parsedCardMvu || cardPatched) {
+        const mergedCardStatData = mergeDynamicStatData(cardStatData, parsedCardMvu?.statData);
+        const baseSnap: MvuSnapshot = parsedCardMvu
+          ? {
+              ...parsedCardMvu,
+              showbiz: undefined,
+              ...(mergedCardStatData ? { statData: mergedCardStatData } : {}),
+            }
+          : {
+              destiny: options?.previousMvu?.destiny || {
+                name: options?.mcName || '',
+                title: '',
+                realm: '',
+                aptitude: '',
+                fortune: '',
+                location: '',
+              },
+              ...(options?.previousMvu?.vitals ? { vitals: options.previousMvu.vitals } : {}),
+              techniques: options?.previousMvu?.techniques || [],
+              inventory: options?.previousMvu?.inventory || [],
+              relations: options?.previousMvu?.relations || [],
+              ...(options?.previousMvu?.objectives ? { objectives: options.previousMvu.objectives } : {}),
+              ...(options?.previousMvu?.rumors ? { rumors: options.previousMvu.rumors } : {}),
+              ...(options?.previousMvu?.portraitImage ? { portraitImage: options.previousMvu.portraitImage } : {}),
+              ...(mergedCardStatData ? { statData: mergedCardStatData } : {}),
+            };
+        delete baseSnap.showbiz;
+        return baseSnap;
+      }
+      return null;
+    }
 
     // 1. Support <UpdateVariable><JSONPatch>...</JSONPatch></UpdateVariable> (Cyberpunk 2099, Cuộc Đời Khác Biệt v1.4, Băng Phong Toàn Cầu v3.1.3 & Đông Kinh Mộng Hoa Lục)
     if (/<(?:UpdateVariable|JSONPatch)\b/i.test(source)) {
@@ -8747,6 +9227,7 @@ export function sanitizeMvuSnapshotInventory(
 
 export interface ShowbizTurnsSanitizeContext {
   isShowbiz?: boolean;
+  isSillyTavernCard?: boolean;
   worldGenre?: string;
   defaultLocation?: string;
   mcName?: string;
@@ -8800,11 +9281,15 @@ export function sanitizeTurnsMvuSnapshots(
   const normalizedGenre = String(showbizContext?.worldGenre || '')
     .trim()
     .toLowerCase();
-  const isShowbizSave = Boolean(
-    showbizContext?.isShowbiz || normalizedGenre === 'showbiz',
+  const isCardSave = Boolean(
+    showbizContext?.isSillyTavernCard ||
+      /silly\s*tavern|character\s*card/i.test(normalizedGenre),
   );
+  const isShowbizSave =
+    !isCardSave &&
+    Boolean(showbizContext?.isShowbiz || normalizedGenre === 'showbiz');
   const shouldScrubAncient =
-    isShowbizSave || MODERN_SCRUB_GENRES.has(normalizedGenre);
+    !isCardSave && (isShowbizSave || MODERN_SCRUB_GENRES.has(normalizedGenre));
 
   let lastEidolonTurnIdx = -1;
   for (let i = turns.length - 1; i >= 0; i -= 1) {
@@ -9182,7 +9667,14 @@ export function sanitizeTurnsMvuSnapshots(
       }
     }
 
-    if (working.showbiz || isShowbizSave) {
+    if (isCardSave && working.showbiz) {
+      const stripped = { ...working };
+      delete stripped.showbiz;
+      working = stripped;
+      turnChanged = true;
+    }
+
+    if (!isCardSave && (working.showbiz || isShowbizSave)) {
       const isLatestMvuTurn = idx === lastMvuTurnIdx;
       const turnSliceForSync: Turn[] = [
         ...nextTurns,
@@ -10353,31 +10845,14 @@ export function mergeMvuSnapshotPreservingHistory(options: {
     basePrev.fantasy,
     incoming.fantasy,
   );
+  const mergedStatData = mergeDynamicStatData(
+    basePrev.statData,
+    incoming.statData,
+  );
 
   const combinedSnapshot: MvuSnapshot =
-    flavor === 'showbiz'
+    flavor === 'sillytavern_card'
       ? {
-          destiny: mergedDestiny,
-          ...(mergedVitals ? { vitals: mergedVitals } : {}),
-          techniques: mergedTechniques,
-          inventory: mergedInventory,
-          relations: mergedRelations,
-          ...(mergedObjectives && mergedObjectives.length > 0
-            ? { objectives: mergedObjectives }
-            : {}),
-          ...(mergedRumors && mergedRumors.length > 0
-            ? { rumors: mergedRumors }
-            : {}),
-          ...(mergedShowbiz ? { showbiz: mergedShowbiz } : {}),
-          ...(mergedPortraitImage ? { portraitImage: mergedPortraitImage } : {}),
-          ...(carriedDeletedInv.length > 0
-            ? { deletedInventoryKeys: carriedDeletedInv }
-            : {}),
-          ...(carriedDeletedRel.length > 0
-            ? { deletedRelationKeys: carriedDeletedRel }
-            : {}),
-        }
-      : {
           destiny: mergedDestiny,
           ...(mergedVitals ? { vitals: mergedVitals } : {}),
           ...(hasAnyEquipment ? { equipment: mergedEquipment } : {}),
@@ -10390,37 +10865,7 @@ export function mergeMvuSnapshotPreservingHistory(options: {
           ...(mergedRumors && mergedRumors.length > 0
             ? { rumors: mergedRumors }
             : {}),
-          ...(mergedJournal ? { journal: mergedJournal } : {}),
-          ...(mergedXianxia ? { xianxia: mergedXianxia } : {}),
-          ...(mergedShowbiz ? { showbiz: mergedShowbiz } : {}),
-          ...(mergedFootball ? { football: mergedFootball } : {}),
-          ...(mergedWebnovel ? { webnovel: mergedWebnovel } : {}),
-          ...(mergedTycoon ? { tycoon: mergedTycoon } : {}),
-          ...(mergedSandboxGod ? { sandboxGod: mergedSandboxGod } : {}),
-          ...(mergedBeastTamer ? { beastTamer: mergedBeastTamer } : {}),
-          ...(mergedRealWorldSim ? { realWorldSim: mergedRealWorldSim } : {}),
-          ...(mergedHuangTianHouThu
-            ? { huangTianHouThu: mergedHuangTianHouThu }
-            : {}),
-          ...(mergedEidolonVrmmo ? { eidolonVrmmo: mergedEidolonVrmmo } : {}),
-          ...(mergedKairoStudio ? { kairoStudio: mergedKairoStudio } : {}),
-          ...(mergedPokemon ? { pokemon: mergedPokemon } : {}),
-          ...(mergedHongKong ? { hongKong: mergedHongKong } : {}),
-          ...(mergedEsports ? { esports: mergedEsports } : {}),
-          ...(mergedHunter ? { hunter: mergedHunter } : {}),
-          ...(mergedCourt ? { court: mergedCourt } : {}),
-          ...(mergedApocalypse ? { apocalypse: mergedApocalypse } : {}),
-          ...(mergedDouluo ? { douluo: mergedDouluo } : {}),
-          ...(mergedDongKinh ? { dongKinh: mergedDongKinh } : {}),
-          ...(mergedDifferentLife
-            ? { differentLife: mergedDifferentLife }
-            : {}),
-          ...(mergedKhacBietVanTuong
-            ? { khacBietVanTuong: mergedKhacBietVanTuong }
-            : {}),
-          ...(mergedCyberpunk ? { cyberpunk: mergedCyberpunk } : {}),
-          ...(mergedModernLife ? { modernLife: mergedModernLife } : {}),
-          ...(mergedFantasy ? { fantasy: mergedFantasy } : {}),
+          ...(mergedStatData ? { statData: mergedStatData } : {}),
           ...(mergedPortraitImage ? { portraitImage: mergedPortraitImage } : {}),
           ...(carriedDeletedInv.length > 0
             ? { deletedInventoryKeys: carriedDeletedInv }
@@ -10428,7 +10873,82 @@ export function mergeMvuSnapshotPreservingHistory(options: {
           ...(carriedDeletedRel.length > 0
             ? { deletedRelationKeys: carriedDeletedRel }
             : {}),
-        };
+        }
+      : flavor === 'showbiz'
+        ? {
+            destiny: mergedDestiny,
+            ...(mergedVitals ? { vitals: mergedVitals } : {}),
+            techniques: mergedTechniques,
+            inventory: mergedInventory,
+            relations: mergedRelations,
+            ...(mergedObjectives && mergedObjectives.length > 0
+              ? { objectives: mergedObjectives }
+              : {}),
+            ...(mergedRumors && mergedRumors.length > 0
+              ? { rumors: mergedRumors }
+              : {}),
+            ...(mergedShowbiz ? { showbiz: mergedShowbiz } : {}),
+            ...(mergedPortraitImage ? { portraitImage: mergedPortraitImage } : {}),
+            ...(carriedDeletedInv.length > 0
+              ? { deletedInventoryKeys: carriedDeletedInv }
+              : {}),
+            ...(carriedDeletedRel.length > 0
+              ? { deletedRelationKeys: carriedDeletedRel }
+              : {}),
+          }
+        : {
+            destiny: mergedDestiny,
+            ...(mergedVitals ? { vitals: mergedVitals } : {}),
+            ...(hasAnyEquipment ? { equipment: mergedEquipment } : {}),
+            techniques: mergedTechniques,
+            inventory: mergedInventory,
+            relations: mergedRelations,
+            ...(mergedObjectives && mergedObjectives.length > 0
+              ? { objectives: mergedObjectives }
+              : {}),
+            ...(mergedRumors && mergedRumors.length > 0
+              ? { rumors: mergedRumors }
+              : {}),
+            ...(mergedJournal ? { journal: mergedJournal } : {}),
+            ...(mergedXianxia ? { xianxia: mergedXianxia } : {}),
+            ...(mergedShowbiz ? { showbiz: mergedShowbiz } : {}),
+            ...(mergedFootball ? { football: mergedFootball } : {}),
+            ...(mergedWebnovel ? { webnovel: mergedWebnovel } : {}),
+            ...(mergedTycoon ? { tycoon: mergedTycoon } : {}),
+            ...(mergedSandboxGod ? { sandboxGod: mergedSandboxGod } : {}),
+            ...(mergedBeastTamer ? { beastTamer: mergedBeastTamer } : {}),
+            ...(mergedRealWorldSim ? { realWorldSim: mergedRealWorldSim } : {}),
+            ...(mergedHuangTianHouThu
+              ? { huangTianHouThu: mergedHuangTianHouThu }
+              : {}),
+            ...(mergedEidolonVrmmo ? { eidolonVrmmo: mergedEidolonVrmmo } : {}),
+            ...(mergedKairoStudio ? { kairoStudio: mergedKairoStudio } : {}),
+            ...(mergedPokemon ? { pokemon: mergedPokemon } : {}),
+            ...(mergedHongKong ? { hongKong: mergedHongKong } : {}),
+            ...(mergedEsports ? { esports: mergedEsports } : {}),
+            ...(mergedHunter ? { hunter: mergedHunter } : {}),
+            ...(mergedCourt ? { court: mergedCourt } : {}),
+            ...(mergedApocalypse ? { apocalypse: mergedApocalypse } : {}),
+            ...(mergedDouluo ? { douluo: mergedDouluo } : {}),
+            ...(mergedDongKinh ? { dongKinh: mergedDongKinh } : {}),
+            ...(mergedDifferentLife
+              ? { differentLife: mergedDifferentLife }
+              : {}),
+            ...(mergedKhacBietVanTuong
+              ? { khacBietVanTuong: mergedKhacBietVanTuong }
+              : {}),
+            ...(mergedCyberpunk ? { cyberpunk: mergedCyberpunk } : {}),
+            ...(mergedModernLife ? { modernLife: mergedModernLife } : {}),
+            ...(mergedFantasy ? { fantasy: mergedFantasy } : {}),
+            ...(mergedStatData ? { statData: mergedStatData } : {}),
+            ...(mergedPortraitImage ? { portraitImage: mergedPortraitImage } : {}),
+            ...(carriedDeletedInv.length > 0
+              ? { deletedInventoryKeys: carriedDeletedInv }
+              : {}),
+            ...(carriedDeletedRel.length > 0
+              ? { deletedRelationKeys: carriedDeletedRel }
+              : {}),
+          };
 
   if (flavor === 'showbiz') {
     return finalizeShowbizSnapshot(combinedSnapshot);
@@ -10583,6 +11103,7 @@ export function mergeMvuSnapshotPreservingHistory(options: {
     return combinedSnapshot;
   }
   if (
+    flavor === 'sillytavern_card' ||
     flavor === 'real_world_sim' ||
     flavor === 'huang_tian_hou_thu' ||
     flavor === 'beast_tamer' ||
@@ -13345,6 +13866,80 @@ function buildMvuSystemPromptDirectiveCore(
     ].join('\n');
   }
 
+  if (flavor === 'sillytavern_card') {
+    const cardSchema = {
+      destiny: {
+        name: mcLabel,
+        title: 'Danh xưng / Vai trò hiện tại trong thế giới Card',
+        realm: 'Cấp bậc / Cảnh giới / Trình độ hiện tại (theo đúng quy tắc Card)',
+        aptitude: 'Thiên phú / Thuộc tính cốt lõi / Đặc điểm nổi bật',
+        bodyStatus: 'Trạng thái thể chất & tinh thần hiện tại',
+        faction: 'Phe phái / Tổ chức / Gia tộc (nếu có)',
+        fortune: 'Thời điểm hiện tại trong truyện (VD: Ngày 1 · Hoàng hôn)',
+        location: 'Địa điểm hiện tại vừa kết thúc lượt',
+      },
+      vitals: {
+        hp: { current: 100, max: 100 },
+        qi: { current: 100, max: 100 },
+        condition: 'Trạng thái ngắn gọn (VD: Ổn định / Hơi mệt / Cảnh giác)',
+        currency: 'Tiền tệ / Tài nguyên chính theo đúng đơn vị của Card',
+        reputation: 'Danh vọng / Điểm nổi bật (nếu có)',
+      },
+      techniques: [
+        {
+          name: 'Tên kỹ năng / năng lực / công pháp (nếu có)',
+          category: 'Phân loại theo Card',
+          tier: 'Cấp độ / Độ thuần thục',
+          description: 'Mô tả ngắn gọn công dụng',
+        },
+      ],
+      inventory: [
+        {
+          name: 'Tên vật phẩm / trang bị',
+          category: 'Phân loại',
+          quantity: 1,
+          note: 'Công dụng / tình trạng ngắn gọn',
+        },
+      ],
+      relations: [
+        {
+          name: 'Tên nhân vật / NPC đã xuất hiện',
+          kind: 'Vai trò / Quan hệ',
+          faction: 'Phe phái / Nơi ở (nếu có)',
+          attitude: 'Thái độ hiện tại',
+          affinity: 20,
+          statusNote: '1 câu ngắn về tương tác gần nhất',
+        },
+      ],
+      objectives: [
+        {
+          title: 'Mục tiêu / Nhiệm vụ / Sự kiện đang diễn ra',
+          status: 'active',
+          progress: 'Tiến độ ngắn gọn',
+        },
+      ],
+      stat_data: {
+        'Thời gian & Địa điểm': {
+          'Thời điểm': 'Theo đúng chính văn',
+          'Vị trí': 'Địa điểm hiện tại',
+        },
+      },
+    };
+
+    return [
+      '[CHỈ THỊ ĐỒNG BỘ TRẠNG THÁI ĐỘNG CHO CHARACTER CARD (<mvu_state>)]',
+      '- ÁP DỤNG RIÊNG CHO THẾ GIỚI CHARACTER CARD (KHÔNG dùng mẫu Showbiz / VOGUE / BILLBOARD / WABYSS hay các hệ thống thể loại không liên quan).',
+      '- Sau khi viết trọn vẹn chính văn (và giữ nguyên mọi định dạng/thẻ cập nhật biến riêng của Card nếu Card có yêu cầu), xuất đúng 1 khối JSON hợp lệ bên trong `<mvu_state>...</mvu_state>` phản ánh trung thực 100% trạng thái của thế giới Card.',
+      '- Toàn bộ các biến số đặc thù riêng của Card (cảnh giới, chỉ số sinh tồn, thiện cảm, hệ thống, sự kiện, bộ đếm ngày...) đặt tự do theo cấu trúc tự nhiên vào trường `stat_data` bên trong `<mvu_state>`.',
+      '- Các mảng chưa có dữ liệu khớp chính văn thì trả về mảng rỗng `[]`.',
+      prevBlock,
+      'Định dạng JSON tham khảo bên trong <mvu_state>...</mvu_state>:',
+      '<mvu_state>',
+      JSON.stringify(cardSchema, null, 0),
+      '</mvu_state>',
+    ].join('\n');
+  }
+
   if (flavor === 'showbiz') {
     const showbizSchema = {
       destiny: {
@@ -14225,6 +14820,23 @@ export function seedInitialMvuFromWorldSetup(params: {
     relations: seededRelations,
     ...(player.avatarData ? { portraitImage: player.avatarData } : {}),
   };
+
+  if (flavor === 'sillytavern_card' || isSillyTavernCardWorld(world)) {
+    const cleanCardSnap: MvuSnapshot = {
+      ...snapshot,
+      destiny: {
+        ...snapshot.destiny,
+        title:
+          snapshot.destiny.title ||
+          world.characterCard?.cardName ||
+          world.name ||
+          '',
+        fortune: startClockLabel || snapshot.destiny.fortune || '',
+      },
+    };
+    delete cleanCardSnap.showbiz;
+    return cleanCardSnap;
+  }
 
   if (flavor === 'showbiz') {
     const stats = player.startingStats;

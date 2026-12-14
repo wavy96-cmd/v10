@@ -105,6 +105,7 @@ import {
   getMvuVitalPercent,
   inferEquipmentSlotFromItem,
   isMvuVitalDanger,
+  isSillyTavernCardWorld,
   MVU_EQUIPMENT_SLOT_KEYS,
   normalizeMvuEntityKey,
   parseMvuAffinity,
@@ -133,6 +134,7 @@ import { WuxiaLeaderboardTab } from './WuxiaLeaderboardTab';
 import { OnePieceJournalMvu } from './OnePieceJournalMvu';
 import { WuxiaChronicleMvu } from './WuxiaChronicleMvu';
 import { XianxiaJadeSlipMvu } from './XianxiaJadeSlipMvu';
+import { SillyTavernCardMvu } from './SillyTavernCardMvu';
 import { ShowbizMagazineMvu } from './ShowbizMagazineMvu';
 import { PokemonRotomMvu } from './PokemonRotomMvu';
 import { HongKongTriadMvu } from './HongKongTriadMvu';
@@ -3305,6 +3307,30 @@ export function MvuPanelModal({
         ? 'Chưa có NPC hoặc môn phái, bang hội, thế lực nào được ghi nhận trong mạch truyện tới trang này.'
         : 'Chưa có nhân vật hay đối tác nào được ghi nhận trong mạch truyện tới trang này.';
 
+  const isSillyTavernCard =
+    flavor === 'sillytavern_card' || isSillyTavernCardWorld(world);
+
+  if (isSillyTavernCard) {
+    return renderGenrePortal(
+      <SillyTavernCardMvu
+        snapshot={snapshot}
+        world={world}
+        lorebook={lorebook}
+        player={player}
+        mcName={displayName}
+        mcAvatarData={mcAvatarData}
+        storyDateLabel={storyDateLabel}
+        turns={turns}
+        currentPageIndex={currentPageIndex}
+        sourcePageIndex={sourcePageIndex}
+        isLiveStream={isLiveStream}
+        onClose={onClose}
+        onInjectAction={onInjectAction}
+        onUpdateSnapshot={onUpdateSnapshot}
+      />
+    );
+  }
+
   if (isOnePiece) {
     return renderGenrePortal(
       <div
@@ -3422,7 +3448,7 @@ export function MvuPanelModal({
     );
   }
 
-  if (flavor === 'showbiz') {
+  if (flavor === 'showbiz' && !isSillyTavernCard) {
     return renderGenrePortal(
       <ShowbizMagazineMvu
         onClose={onClose}
