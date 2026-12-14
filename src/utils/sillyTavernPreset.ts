@@ -2801,7 +2801,15 @@ interface StoredTavernHelperScriptsRecord {
 }
 
 export interface ArkTavernContextSnapshot {
-  turns: Array<{ user?: string; assistant?: string; id?: string }>;
+  turns: Array<{
+    user?: string;
+    assistant?: string;
+    id?: string;
+    mvuState?: {
+      statData?: Record<string, unknown>;
+      vitals?: { currency?: string };
+    };
+  }>;
   playerName?: string;
   charName?: string;
   personaDescription?: string;
@@ -3667,6 +3675,7 @@ interface ArkWindowExtensions extends Window {
   getVariables?: (opt?: unknown) => Record<string, unknown>;
   replaceVariables?: (vars: Record<string, unknown>, opt?: unknown) => void;
   insertOrAssignVariables?: (vars: Record<string, unknown>, opt?: unknown) => void;
+  Mvu?: Record<string, unknown>;
   getChatMessages?: (range?: unknown) => Array<Record<string, unknown>>;
   setChatMessages?: (...args: unknown[]) => Promise<void>;
   setChatMessage?: (...args: unknown[]) => Promise<void>;
@@ -3799,6 +3808,221 @@ function readStoredTavernVars(): Record<string, unknown> {
   }
 }
 
+const MVU_FUND_KEY_CANDIDATES = [
+  'Vốn',
+  'vốn',
+  'Tiền',
+  'tiền',
+  'Tiền mặt',
+  'tiền mặt',
+  'Số dư',
+  'số dư',
+  'Tài sản',
+  'tài sản',
+  '资金',
+  '本金',
+  '余额',
+  '现金',
+  'money',
+  'funds',
+  'balance',
+  'cash',
+  'capital',
+];
+
+function parseIntegerFundsValue(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? Math.round(raw) : null;
+  }
+  if (Array.isArray(raw) && raw.length > 0) {
+    return parseIntegerFundsValue(raw[0]);
+  }
+  if (raw && typeof raw === 'object') {
+    const rec = raw as Record<string, unknown>;
+    if ('value' in rec) return parseIntegerFundsValue(rec.value);
+    if ('current' in rec) return parseIntegerFundsValue(rec.current);
+    if ('amount' in rec) return parseIntegerFundsValue(rec.amount);
+    return null;
+  }
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const numTokenMatch = trimmed.match(/([-+]?\d[\d.,\s]*)/);
+  if (!numTokenMatch) return null;
+  let numStr = numTokenMatch[1].replace(/\s+/g, '');
+  const afterToken = trimmed
+    .slice((numTokenMatch.index ?? 0) + numTokenMatch[0].length)
+    .trim()
+    .toLowerCase();
+
+  let multiplier = 1;
+  if (/^(?:tỷ|ty|billion|b\b)/i.test(afterToken)) {
+    multiplier = 1_000_000_000;
+  } else if (/^(?:ức|uc|亿)/i.test(afterToken)) {
+    multiplier = 100_000_000;
+  } else if (/^(?:triệu|trieu|million|m\b)/i.test(afterToken)) {
+    multiplier = 1_000_000;
+  } else if (/^(?:vạn|van|万)/i.test(afterToken)) {
+    multiplier = 10_000;
+  } else if (/^(?:nghìn|nghin|ngàn|ngan|k\b|千)/i.test(afterToken)) {
+    multiplier = 1_000;
+  }
+
+  if (/^[-+]?\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(numStr)) {
+    numStr = numStr.replace(/\./g, '').replace(',', '.');
+  } else if (/^[-+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(numStr)) {
+    numStr = numStr.replace(/,/g, '');
+  } else if (numStr.includes(',') && !numStr.includes('.')) {
+    const parts = numStr.split(',');
+    if (parts.length === 2 && parts[1].length === 3 && multiplier === 1) {
+      numStr = numStr.replace(/,/g, '');
+    } else {
+      numStr = numStr.replace(',', '.');
+    }
+  } else if (numStr.includes('.') && !numStr.includes(',')) {
+    const parts = numStr.split('.');
+    if (parts.length > 2) {
+      numStr = numStr.replace(/\./g, '');
+    } else if (parts.length === 2 && parts[1].length === 3 && multiplier === 1) {
+      numStr = numStr.replace(/\./g, '');
+    }
+  }
+
+  const parsed = Number(numStr);
+  if (!Number.isFinite(parsed)) return null;
+  return Math.round(parsed * multiplier);
+}
+
+function extractIntegerFundsFromObject(
+  record: Record<string, unknown> | undefined | null,
+): number | null {
+  if (!record || !isPlainVarRecord(record)) return null;
+  for (const key of MVU_FUND_KEY_CANDIDATES) {
+    if (Object.prototype.hasOwnProperty.call(record, key)) {
+      const parsed = parseIntegerFundsValue(record[key]);
+      if (parsed !== null) return parsed;
+    }
+  }
+  return null;
+}
+
+function extractIntegerFundsFromVars(
+  vars: Record<string, unknown> | undefined | null,
+): number | null {
+  if (!vars || !isPlainVarRecord(vars)) return null;
+  const statData = isPlainVarRecord(vars.stat_data) ? vars.stat_data : undefined;
+  const statMc =
+    statData && isPlainVarRecord(statData['Nhân vật chính'])
+      ? statData['Nhân vật chính']
+      : undefined;
+  const topMc = isPlainVarRecord(vars['Nhân vật chính'])
+    ? vars['Nhân vật chính']
+    : undefined;
+
+  if (statMc && Object.prototype.hasOwnProperty.call(statMc, 'Vốn')) {
+    const p = parseIntegerFundsValue(statMc['Vốn']);
+    if (p !== null) return p;
+  }
+  if (topMc && Object.prototype.hasOwnProperty.call(topMc, 'Vốn')) {
+    const p = parseIntegerFundsValue(topMc['Vốn']);
+    if (p !== null) return p;
+  }
+  if (Object.prototype.hasOwnProperty.call(vars, 'Nhân vật chính.Vốn')) {
+    const p = parseIntegerFundsValue(vars['Nhân vật chính.Vốn']);
+    if (p !== null) return p;
+  }
+
+  const fromStatMc = extractIntegerFundsFromObject(statMc);
+  if (fromStatMc !== null) return fromStatMc;
+  const fromTopMc = extractIntegerFundsFromObject(topMc);
+  if (fromTopMc !== null) return fromTopMc;
+  const fromStatRoot = extractIntegerFundsFromObject(statData);
+  if (fromStatRoot !== null) return fromStatRoot;
+  const fromTopRoot = extractIntegerFundsFromObject(vars);
+  if (fromTopRoot !== null) return fromTopRoot;
+
+  return null;
+}
+
+function buildCurrentMvuStatData(
+  snap?: ArkTavernContextSnapshot | null,
+): Record<string, unknown> {
+  const storedVars = readStoredTavernVars();
+  const effectiveSnap = snap ?? liveArkContextProvider?.() ?? null;
+  const currentStatData: Record<string, unknown> = {};
+
+  // 1. Seed missing structure from latest turn's mvuState.statData (if present)
+  let latestTurnFunds: number | null = null;
+  if (effectiveSnap?.turns && effectiveSnap.turns.length > 0) {
+    for (let i = effectiveSnap.turns.length - 1; i >= 0; i -= 1) {
+      const mvuState = effectiveSnap.turns[i]?.mvuState;
+      if (!mvuState) continue;
+      if (isPlainVarRecord(mvuState.statData)) {
+        const turnStatSource = isPlainVarRecord(mvuState.statData.stat_data)
+          ? mvuState.statData.stat_data
+          : mvuState.statData;
+        if (Object.keys(currentStatData).length === 0) {
+          deepMergeCardVarObjects(
+            currentStatData,
+            deepCloneCardVars(turnStatSource),
+          );
+        }
+        if (latestTurnFunds === null) {
+          latestTurnFunds = extractIntegerFundsFromVars(mvuState.statData);
+        }
+      }
+      if (latestTurnFunds === null && mvuState.vitals?.currency) {
+        latestTurnFunds = parseIntegerFundsValue(mvuState.vitals.currency);
+      }
+      if (Object.keys(currentStatData).length > 0 && latestTurnFunds !== null) {
+        break;
+      }
+    }
+  }
+
+  // 2. Overlay non-stat_data top-level keys from storedVars (lower priority than storedVars.stat_data)
+  for (const [k, v] of Object.entries(storedVars)) {
+    if (k === 'stat_data' || k === 'Nhân vật chính.Vốn') continue;
+    if (isPlainVarRecord(v) && isPlainVarRecord(currentStatData[k])) {
+      deepMergeCardVarObjects(
+        currentStatData[k] as Record<string, unknown>,
+        deepCloneCardVars(v),
+      );
+    } else if (v !== undefined) {
+      currentStatData[k] = isPlainVarRecord(v) ? deepCloneCardVars(v) : v;
+    }
+  }
+
+  // 3. Overlay storedVars.stat_data (highest priority — reflects live updates & quick edits)
+  if (isPlainVarRecord(storedVars.stat_data)) {
+    deepMergeCardVarObjects(
+      currentStatData,
+      deepCloneCardVars(storedVars.stat_data),
+    );
+  }
+
+  // 4. Resolve startingOrCurrentFunds as a guaranteed integer
+  const storedFunds = extractIntegerFundsFromVars(storedVars);
+  const statFunds = extractIntegerFundsFromVars(currentStatData);
+  const startingOrCurrentFunds =
+    storedFunds !== null
+      ? storedFunds
+      : statFunds !== null
+        ? statFunds
+        : latestTurnFunds !== null
+          ? latestTurnFunds
+          : 0;
+
+  const existingMc = isPlainVarRecord(currentStatData['Nhân vật chính'])
+    ? { ...currentStatData['Nhân vật chính'] }
+    : {};
+  existingMc['Vốn'] = startingOrCurrentFunds;
+  currentStatData['Nhân vật chính'] = existingMc;
+
+  return currentStatData;
+}
+
 function synchronizeProtagonistVonBetweenRoots(
   prevVars: Record<string, unknown>,
   nextVars: Record<string, unknown>,
@@ -3837,14 +4061,6 @@ function synchronizeProtagonistVonBetweenRoots(
     ? cloned['Nhân vật chính.Vốn']
     : undefined;
 
-  if (
-    nextTopVon === undefined &&
-    nextStatVon === undefined &&
-    nextFlatVon === undefined
-  ) {
-    return cloned;
-  }
-
   let resolvedVon: unknown;
   const statChanged =
     nextStatVon !== undefined && nextStatVon !== prevStatVon;
@@ -3859,19 +4075,31 @@ function synchronizeProtagonistVonBetweenRoots(
     resolvedVon = nextTopVon;
   } else if (flatChanged) {
     resolvedVon = nextFlatVon;
-  } else {
+  } else if (
+    nextStatVon !== undefined ||
+    nextTopVon !== undefined ||
+    nextFlatVon !== undefined
+  ) {
     resolvedVon =
       nextStatVon !== undefined
         ? nextStatVon
         : nextTopVon !== undefined
           ? nextTopVon
           : nextFlatVon;
+  } else {
+    const inferredFunds = extractIntegerFundsFromVars(cloned);
+    if (inferredFunds !== null) {
+      resolvedVon = inferredFunds;
+    }
   }
 
   if (resolvedVon === undefined) return cloned;
 
+  const parsedIntVon = parseIntegerFundsValue(resolvedVon);
+  const normalizedVon = parsedIntVon !== null ? parsedIntVon : resolvedVon;
+
   const finalTopMc: Record<string, unknown> = nextTopMc ? { ...nextTopMc } : {};
-  finalTopMc['Vốn'] = resolvedVon;
+  finalTopMc['Vốn'] = normalizedVon;
   cloned['Nhân vật chính'] = finalTopMc;
 
   const finalStatData: Record<string, unknown> = nextStatData
@@ -3880,12 +4108,12 @@ function synchronizeProtagonistVonBetweenRoots(
   const finalStatMc: Record<string, unknown> = nextStatMc
     ? { ...nextStatMc }
     : {};
-  finalStatMc['Vốn'] = resolvedVon;
+  finalStatMc['Vốn'] = normalizedVon;
   finalStatData['Nhân vật chính'] = finalStatMc;
   cloned.stat_data = finalStatData;
 
   if (Object.prototype.hasOwnProperty.call(cloned, 'Nhân vật chính.Vốn')) {
-    cloned['Nhân vật chính.Vốn'] = resolvedVon;
+    cloned['Nhân vật chính.Vốn'] = normalizedVon;
   }
 
   return cloned;
@@ -4937,6 +5165,7 @@ export function getLiveArkCardContextSnapshot(): {
     if (!snap) return null;
     const name1 = snap.playerName?.trim() || 'Người chơi';
     const name2 = snap.charName?.trim() || 'Thế giới';
+    const currentStatData = buildCurrentMvuStatData(snap);
     const chat: Array<Record<string, unknown>> = [];
     for (const turn of snap.turns || []) {
       if (turn?.user && turn.user.trim()) {
@@ -4957,6 +5186,29 @@ export function getLiveArkCardContextSnapshot(): {
           extra: {},
         });
       }
+    }
+    if (chat.length === 0) {
+      chat.push({
+        name: name2,
+        is_user: false,
+        is_system: false,
+        mes: '',
+        extra: {},
+        swipe_id: 0,
+        variables: [{ stat_data: deepCloneCardVars(currentStatData) }],
+      });
+    } else {
+      chat[0] = {
+        ...chat[0],
+        swipe_id: 0,
+        variables: [{ stat_data: deepCloneCardVars(currentStatData) }],
+      };
+      const lastIdx = chat.length - 1;
+      chat[lastIdx] = {
+        ...chat[lastIdx],
+        swipe_id: 0,
+        variables: [{ stat_data: deepCloneCardVars(currentStatData) }],
+      };
     }
     return {
       name1,
@@ -5144,6 +5396,7 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
     const snap = liveArkContextProvider?.();
     const playerName = snap?.playerName?.trim() || 'User';
     const charName = snap?.charName?.trim() || 'Character';
+    const currentStatData = buildCurrentMvuStatData(snap);
     const out: Array<Record<string, unknown>> = [];
     for (const turn of snap?.turns || []) {
       if (turn?.user && turn.user.trim()) {
@@ -5165,7 +5418,30 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
         });
       }
     }
-    return { out, playerName, charName, snap };
+    if (out.length === 0) {
+      out.push({
+        name: charName,
+        is_user: false,
+        is_system: false,
+        mes: '',
+        extra: {},
+        swipe_id: 0,
+        variables: [{ stat_data: deepCloneCardVars(currentStatData) }],
+      });
+    } else {
+      out[0] = {
+        ...out[0],
+        swipe_id: 0,
+        variables: [{ stat_data: deepCloneCardVars(currentStatData) }],
+      };
+      const lastIdx = out.length - 1;
+      out[lastIdx] = {
+        ...out[lastIdx],
+        swipe_id: 0,
+        variables: [{ stat_data: deepCloneCardVars(currentStatData) }],
+      };
+    }
+    return { out, playerName, charName, snap, currentStatData };
   };
 
   const setExtensionPromptRaw = (
@@ -5223,7 +5499,12 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
   }
 
   const getContext = () => {
-    const { out, playerName, charName, snap } = buildChatEntries();
+    const { out, playerName, charName, snap, currentStatData } = buildChatEntries();
+    const chatMetadata = {
+      variables: {
+        stat_data: deepCloneCardVars(currentStatData),
+      },
+    };
     return createSafeStCompatProxy(
       {
         chat: out,
@@ -5250,7 +5531,10 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
         extensionSettings: win.__arkExtensionSettings || {},
         extensionPrompts: win.extension_prompts || {},
         extension_prompts: win.extension_prompts || {},
-        variables: readStoredTavernVars(),
+        variables: {
+          ...readStoredTavernVars(),
+          stat_data: deepCloneCardVars(currentStatData),
+        },
         saveSettingsDebounced,
         saveChat: async () => {},
         reloadCurrentChat: async () => {},
@@ -5259,8 +5543,8 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
         eventSource: win.eventSource || sharedEventSource,
         event_types: { ...STANDARD_TAVERN_EVENTS },
         eventTypes: { ...STANDARD_TAVERN_EVENTS },
-        chatMetadata: {},
-        chat_metadata: {},
+        chatMetadata,
+        chat_metadata: chatMetadata,
         onlineStatus: 'connected',
         callGenericPopup: async () => null,
         substituteParams: (text: string) =>
@@ -5320,6 +5604,16 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
       enumerable: true,
       get: () => getContext().chat,
     },
+    chatMetadata: {
+      configurable: true,
+      enumerable: true,
+      get: () => getContext().chatMetadata,
+    },
+    chat_metadata: {
+      configurable: true,
+      enumerable: true,
+      get: () => getContext().chat_metadata,
+    },
     name1: {
       configurable: true,
       enumerable: true,
@@ -5336,33 +5630,80 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
   }
   win.SillyTavern = createSafeStCompatProxy(stObj, 'SillyTavern');
 
+  const getMvuDataRaw = (_opt?: unknown): Record<string, unknown> => ({
+    stat_data: buildCurrentMvuStatData(),
+  });
+
   const getVariables = createSafeStCompatProxy(
-    () => readStoredTavernVars(),
+    (opt?: unknown) => {
+      const currentStatData = buildCurrentMvuStatData();
+      if (opt && typeof opt === 'object') {
+        const reqType = String((opt as { type?: unknown }).type || '')
+          .trim()
+          .toLowerCase();
+        if (reqType === 'chat' || reqType === 'message') {
+          return { stat_data: currentStatData };
+        }
+      }
+      return {
+        ...readStoredTavernVars(),
+        stat_data: currentStatData,
+      };
+    },
     'getVariables',
   );
   const replaceVariables = createSafeStCompatProxy(
-    (vars: Record<string, unknown>) => {
+    (vars: Record<string, unknown>, opt?: unknown) => {
       if (vars && typeof vars === 'object') {
+        const reqType =
+          opt && typeof opt === 'object'
+            ? String((opt as { type?: unknown }).type || '')
+                .trim()
+                .toLowerCase()
+            : '';
+        if (
+          (reqType === 'chat' || reqType === 'message') &&
+          isPlainVarRecord(vars.stat_data)
+        ) {
+          const prev = readStoredTavernVars();
+          writeStoredTavernVars({
+            ...prev,
+            stat_data: deepCloneCardVars(vars.stat_data),
+          });
+          return;
+        }
         writeStoredTavernVars(vars);
       }
     },
     'replaceVariables',
   );
-  const insertOrAssignVariables = (vars: Record<string, unknown>) => {
+  const insertOrAssignVariables = (
+    vars: Record<string, unknown>,
+    _opt?: unknown,
+  ) => {
     if (vars && typeof vars === 'object') {
-      writeStoredTavernVars({ ...readStoredTavernVars(), ...vars });
+      const merged = deepCloneCardVars(readStoredTavernVars());
+      deepMergeCardVarObjects(merged, deepCloneCardVars(vars));
+      writeStoredTavernVars(merged);
     }
   };
   const getChatMessages = () => {
-    const { out } = buildChatEntries();
-    return out.map((entry, idx) => ({
-      message_id: idx,
-      name: String(entry.name || ''),
-      role: entry.is_user ? 'user' : 'assistant',
-      is_hidden: false,
-      message: String(entry.mes || ''),
-      data: {},
-    }));
+    const { out, currentStatData } = buildChatEntries();
+    return out.map((entry, idx) => {
+      const isEdge = idx === 0 || idx === out.length - 1;
+      return {
+        message_id: idx,
+        name: String(entry.name || ''),
+        role: entry.is_user ? 'user' : 'assistant',
+        is_hidden: false,
+        message: String(entry.mes || ''),
+        swipe_id: 0,
+        data: isEdge ? { stat_data: deepCloneCardVars(currentStatData) } : {},
+        ...(isEdge
+          ? { variables: [{ stat_data: deepCloneCardVars(currentStatData) }] }
+          : {}),
+      };
+    });
   };
   const getLastMessageId = () => Math.max(0, buildChatEntries().out.length - 1);
   const triggerSlash = async (cmd: string) => {
@@ -5391,22 +5732,135 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
 
   const getTavernHelperVersion = () => '4.0.0';
 
-  if (!win.getVariables) win.getVariables = getVariables;
-  else win.getVariables = createSafeStCompatProxy(win.getVariables, 'getVariables');
+  const mvuStub: Record<string, unknown> = {
+    version: '1.0.0',
+    ready: true,
+    initialized: true,
+    isMvuInitialized: true,
+    isArkCompatStub: true,
+    events: {
+      SINGLE_VARIABLE_UPDATED: 'mag_variable_updated',
+      VARIABLE_UPDATE_STARTED: 'mag_variable_update_started',
+      VARIABLE_UPDATE_ENDED: 'mag_variable_update_ended',
+      VARIABLE_INITIALIZED: 'mag_variable_initialized',
+      COMMAND_PARSED: 'mag_command_parsed',
+    },
+    getMvuData: getMvuDataRaw,
+    replaceMvuData: async (
+      mvuData: Record<string, unknown>,
+      opt?: unknown,
+    ) => {
+      if (mvuData && typeof mvuData === 'object') {
+        const nextStatData = isPlainVarRecord(mvuData.stat_data)
+          ? mvuData.stat_data
+          : mvuData;
+        const prev = readStoredTavernVars();
+        writeStoredTavernVars({
+          ...prev,
+          stat_data: deepCloneCardVars(nextStatData),
+        });
+      }
+      void opt;
+      return getMvuDataRaw();
+    },
+    getMvuVariable: (
+      mvuDataOrPath: unknown,
+      pathOrFallback?: unknown,
+      options?: unknown,
+    ) => {
+      if (typeof mvuDataOrPath === 'string') {
+        const val = lookupCardVarByPath(getMvuDataRaw(), mvuDataOrPath);
+        return val !== undefined ? val : pathOrFallback;
+      }
+      const source = isPlainVarRecord(mvuDataOrPath)
+        ? mvuDataOrPath
+        : getMvuDataRaw();
+      const key = typeof pathOrFallback === 'string' ? pathOrFallback : '';
+      const val = lookupCardVarByPath(source, key);
+      if (val !== undefined) return val;
+      if (isPlainVarRecord(options) && 'default_value' in options) {
+        return options.default_value;
+      }
+      return undefined;
+    },
+    setMvuVariable: (
+      mvuDataOrPath: unknown,
+      pathOrVal: unknown,
+      valueOrReason?: unknown,
+    ) => {
+      if (typeof mvuDataOrPath === 'string') {
+        const cur = readStoredTavernVars();
+        const sd = isPlainVarRecord(cur.stat_data)
+          ? cur.stat_data
+          : (cur.stat_data = buildCurrentMvuStatData());
+        setCardVarAtPath(sd, mvuDataOrPath, pathOrVal);
+        setCardVarAtPath(cur, mvuDataOrPath, pathOrVal, {
+          preferFlatIfPresent: true,
+        });
+        writeStoredTavernVars(cur);
+        return true;
+      }
+      const key = typeof pathOrVal === 'string' ? pathOrVal : '';
+      if (!key) return false;
+      if (isPlainVarRecord(mvuDataOrPath)) {
+        const targetSd = isPlainVarRecord(mvuDataOrPath.stat_data)
+          ? mvuDataOrPath.stat_data
+          : mvuDataOrPath;
+        setCardVarAtPath(targetSd, key, valueOrReason);
+      }
+      const cur = readStoredTavernVars();
+      const sd = isPlainVarRecord(cur.stat_data)
+        ? cur.stat_data
+        : (cur.stat_data = buildCurrentMvuStatData());
+      setCardVarAtPath(sd, key, valueOrReason);
+      setCardVarAtPath(cur, key, valueOrReason, {
+        preferFlatIfPresent: true,
+      });
+      writeStoredTavernVars(cur);
+      return true;
+    },
+    getRecordFromMvuData: (
+      mvuData: unknown,
+      path: string,
+    ): unknown => {
+      const source = isPlainVarRecord(mvuData) ? mvuData : getMvuDataRaw();
+      return lookupCardVarByPath(source, path);
+    },
+    parseMessage: async () => getMvuDataRaw(),
+  };
 
-  if (!win.replaceVariables) win.replaceVariables = replaceVariables;
-  else win.replaceVariables = createSafeStCompatProxy(win.replaceVariables, 'replaceVariables');
+  if (!win.getVariables || win.__arkMainPolyfillsInstalled) {
+    win.getVariables = getVariables;
+  } else {
+    win.getVariables = createSafeStCompatProxy(win.getVariables, 'getVariables');
+  }
 
-  if (!win.insertOrAssignVariables) {
+  if (!win.replaceVariables || win.__arkMainPolyfillsInstalled) {
+    win.replaceVariables = replaceVariables;
+  } else {
+    win.replaceVariables = createSafeStCompatProxy(
+      win.replaceVariables,
+      'replaceVariables',
+    );
+  }
+
+  if (!win.insertOrAssignVariables || win.__arkMainPolyfillsInstalled) {
     win.insertOrAssignVariables = insertOrAssignVariables;
   }
-  if (!win.getChatMessages) win.getChatMessages = getChatMessages;
+  if (!win.getChatMessages || win.__arkMainPolyfillsInstalled) {
+    win.getChatMessages = getChatMessages;
+  }
   if (!win.setChatMessages) win.setChatMessages = async () => {};
   if (!win.setChatMessage) win.setChatMessage = async () => {};
-  if (!win.getLastMessageId) win.getLastMessageId = getLastMessageId;
+  if (!win.getLastMessageId || win.__arkMainPolyfillsInstalled) {
+    win.getLastMessageId = getLastMessageId;
+  }
   if (!win.triggerSlash) win.triggerSlash = triggerSlash;
   if (!win.st_echo) win.st_echo = stEcho;
   const winRecord = win as unknown as Record<string, unknown>;
+  if (!winRecord.Mvu || (winRecord.Mvu as Record<string, unknown>).isArkCompatStub) {
+    winRecord.Mvu = createSafeStCompatProxy(mvuStub, 'Mvu');
+  }
   if (!winRecord.getTavernHelperVersion) {
     winRecord.getTavernHelperVersion = getTavernHelperVersion;
   }
@@ -5418,13 +5872,15 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
     ...(win.TavernHelper || {}),
     version: '4.0.0',
     getTavernHelperVersion,
-    getCurrentMessageId: () => 0,
+    getCurrentMessageId: () => getLastMessageId(),
     getVariables,
     getAllVariables: getVariables,
     getGlobalVariables: getVariables,
     getCharVariables: getVariables,
-    getMessageVariables: getVariables,
-    getVariable: (key: string) => lookupCardVarByPath(readStoredTavernVars(), key),
+    getChatVariables: () => getMvuDataRaw(),
+    getMessageVariables: () => getMvuDataRaw(),
+    getVariable: (key: string) =>
+      lookupCardVarByPath(getVariables(), key),
     setVariable: (key: string, val: unknown) => {
       const cur = readStoredTavernVars();
       setCardVarAtPath(cur, key, val, { preferFlatIfPresent: true });
@@ -5644,10 +6100,10 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
         return win.extension_prompts || {};
       },
       get chatMetadata() {
-        return {};
+        return getContext().chatMetadata;
       },
       get chat_metadata() {
-        return {};
+        return getContext().chat_metadata;
       },
       saveSettingsDebounced,
       setExtensionPrompt,
