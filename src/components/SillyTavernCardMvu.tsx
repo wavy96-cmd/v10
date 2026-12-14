@@ -41,12 +41,15 @@ import type {
   WorldLorebookEntry,
 } from '../types/ark';
 import {
+  applyCardCurrencyOverride,
   extractCardDynamicSummary,
   extractMvuStateFromText,
+  formatCardCurrencyAmount,
   getMvuVitalPercent,
-  isCardInternalMetaKey,
+  isCardHiddenTechnicalKey,
   mergeDynamicStatData,
   mergeMvuSnapshotPreservingHistory,
+  parseCardCurrencyNumber,
 } from '../utils/mvuState';
 
 export interface SillyTavernCardMvuProps {
@@ -153,7 +156,7 @@ function formatScalarPreview(val: unknown): string {
           : String(rawAmount);
       return `${formattedAmount} ${rawUnit.trim()}`;
     }
-    const visibleKeys = Object.keys(val).filter((k) => !isCardInternalMetaKey(k));
+    const visibleKeys = Object.keys(val).filter((k) => !isCardHiddenTechnicalKey(k));
     return `${visibleKeys.length} trường`;
   }
   if (Array.isArray(val)) {
@@ -227,6 +230,7 @@ function deleteValueAtPath(
 }
 
 function matchesSearchQuery(key: string, val: unknown, q: string): boolean {
+  if (isCardHiddenTechnicalKey(key)) return false;
   if (!q) return true;
   if (key.toLowerCase().includes(q)) return true;
   if (val === null || val === undefined) return false;
@@ -237,7 +241,9 @@ function matchesSearchQuery(key: string, val: unknown, q: string): boolean {
     return val.some((item, idx) => matchesSearchQuery(String(idx), item, q));
   }
   if (isPlainRecord(val)) {
-    return Object.entries(val).some(([k, v]) => matchesSearchQuery(k, v, q));
+    return Object.entries(val).some(
+      ([k, v]) => !isCardHiddenTechnicalKey(k) && matchesSearchQuery(k, v, q),
+    );
   }
   return false;
 }
@@ -322,6 +328,11 @@ export function SillyTavernCardMvu({
   const [draftHpMax, setDraftHpMax] = useState('100');
   const [draftQiCur, setDraftQiCur] = useState('100');
   const [draftQiMax, setDraftQiMax] = useState('100');
+
+  // Quick balance editor state
+  const [editingQuickBalance, setEditingQuickBalance] = useState(false);
+  const [quickBalanceInput, setQuickBalanceInput] = useState('');
+  const [quickBalanceUnit, setQuickBalanceUnit] = useState('NDT');
 
   // Dynamic statData editor states
   const [editingStatPath, setEditingStatPath] = useState<string | null>(null);
@@ -458,19 +469,19 @@ export function SillyTavernCardMvu({
   const statEntries = useMemo(
     () =>
       Object.entries(combinedStatData).filter(
-        ([k]) => !isCardInternalMetaKey(k),
+        ([k]) => !isCardHiddenTechnicalKey(k),
       ),
     [combinedStatData],
   );
 
-  // Count total leaf variables inside stat_data
+  // Count total leaf variables inside stat_data (excluding hidden technical keys)
   const totalStatCount = useMemo(() => {
     const countLeaves = (v: unknown, depth = 0): number => {
       if (depth > 8) return 1;
       if (isCurrentMaxObject(v)) return 1;
       if (Array.isArray(v)) return Math.max(1, v.length);
       if (isPlainRecord(v)) {
-        const entries = Object.entries(v).filter(([k]) => !isCardInternalMetaKey(k));
+        const entries = Object.entries(v).filter(([k]) => !isCardHiddenTechnicalKey(k));
         if (entries.length === 0) return 0;
         return entries.reduce<number>(
           (sum, [, child]) => sum + countLeaves(child, depth + 1),
@@ -641,6 +652,70 @@ export function SillyTavernCardMvu({
     } else {
       setSyncNotice('Chưa tìm thấy thẻ <mvu_state> hay <stat_data> trong chính văn.');
     }
+  };
+
+  const handleOpenQuickBalanceEdit = () => {
+    const primaryRes = cardDynamicSummary.pinnedResources[0];
+    const currentRaw =
+      primaryRes?.displayValue || effectiveSnapshot.vitals?.currency || '';
+    const parsedNum = parseCardCurrencyNumber(
+      primaryRes?.rawValue ?? currentRaw,
+    );
+    const unitMatch = String(currentRaw).match(
+      /(?:NDT|VNĐ|VND|USD|CNY|RMB|EUR|JPY|GBP|tệ|nhân\s*dân\s*tệ|đ|vàng|bạc|linh\s*thạch|credits?|gold|yen|won)/iu,
+    );
+    setQuickBalanceInput(
+      parsedNum !== null ? parsedNum.toLocaleString('vi-VN') : currentRaw,
+    );
+    setQuickBalanceUnit(unitMatch ? unitMatch[0] : 'NDT');
+    setEditingQuickBalance(true);
+  };
+
+  const handleSaveQuickBalance = () => {
+    const rawText = quickBalanceInput.trim();
+    if (!rawText) return;
+    const cleanUnit = quickBalanceUnit.trim() || 'NDT';
+    const parsedNum = parseCardCurrencyNumber(rawText);
+    const isNumericEntry =
+      parsedNum !== null &&
+      /^[-+]?\s*\d[\d.,\s]*(?:[a-zA-Z\u00C0-\u024F\u1E00-\u1EFF$]*)?$/.test(
+        rawText,
+      );
+
+    let nextStat = combinedStatData;
+    let formattedDisplay = rawText;
+
+    if (isNumericEntry && parsedNum !== null) {
+      formattedDisplay = formatCardCurrencyAmount(parsedNum, cleanUnit);
+      nextStat = applyCardCurrencyOverride(combinedStatData, parsedNum, cleanUnit);
+    } else {
+      const primaryRes = cardDynamicSummary.pinnedResources[0];
+      if (
+        primaryRes &&
+        primaryRes.path.length > 0 &&
+        primaryRes.path[0] !== 'vitals'
+      ) {
+        nextStat = setValueAtPath(combinedStatData, primaryRes.path, rawText);
+      } else {
+        nextStat = setValueAtPath(combinedStatData, ['Số dư'], rawText);
+      }
+    }
+
+    commitSnapshot(
+      {
+        ...effectiveSnapshot,
+        vitals: {
+          ...(effectiveSnapshot.vitals || {
+            hp: { current: 100, max: 100 },
+            qi: { current: 100, max: 100 },
+          }),
+          currency: formattedDisplay,
+        },
+        statData: nextStat,
+      },
+      `Đã cập nhật số dư: ${formattedDisplay}.`,
+    );
+    setEditingQuickBalance(false);
   };
 
   const handleSaveStatEdit = (path: string[]) => {
@@ -877,11 +952,11 @@ export function SillyTavernCardMvu({
       return (
         <div
           key={pathId}
-          className="group rounded-lg border border-slate-800/90 bg-slate-900/70 px-3 py-2.5"
+          className="group min-w-0 overflow-hidden rounded-lg border border-slate-800/90 bg-slate-900/70 px-3 py-2.5"
         >
-          <div className="mb-1.5 flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-slate-300">{formatKeyLabel(key)}</span>
-            <div className="flex items-center gap-2">
+          <div className="mb-1.5 flex items-center justify-between gap-2 min-w-0">
+            <span className="min-w-0 truncate text-xs font-medium text-slate-300">{formatKeyLabel(key)}</span>
+            <div className="flex shrink-0 items-center gap-2">
               <span className="font-mono text-xs font-semibold text-teal-200">
                 {val.current} / {val.max}
               </span>
@@ -907,7 +982,7 @@ export function SillyTavernCardMvu({
             />
           </div>
           {val.label && (
-            <p className="mt-1 text-[11px] text-slate-400">{val.label}</p>
+            <p className="mt-1 max-h-24 overflow-y-auto text-[11px] text-slate-400 break-all [overflow-wrap:anywhere]">{val.label}</p>
           )}
         </div>
       );
@@ -921,7 +996,7 @@ export function SillyTavernCardMvu({
       return (
         <div
           key={pathId}
-          className="sm:col-span-2 rounded-lg border border-slate-800/80 bg-slate-900/60 px-3 py-2.5"
+          className="sm:col-span-2 min-w-0 overflow-hidden rounded-lg border border-slate-800/80 bg-slate-900/60 px-3 py-2.5"
         >
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <button
@@ -986,11 +1061,11 @@ export function SillyTavernCardMvu({
                     className="rounded-md border border-slate-800/70 bg-slate-950/60 px-2.5 py-1.5 text-xs text-slate-200"
                   >
                     {Object.entries(entry)
-                      .filter(([ek]) => !isCardInternalMetaKey(ek))
+                      .filter(([ek]) => !isCardHiddenTechnicalKey(ek))
                       .map(([ek, ev]) => (
-                        <div key={ek} className="flex items-start justify-between gap-2 py-0.5">
-                          <span className="text-slate-400">{formatKeyLabel(ek)}:</span>
-                          <span className="text-right text-slate-100 break-words">
+                        <div key={ek} className="flex min-w-0 items-start justify-between gap-2 py-0.5">
+                          <span className="shrink-0 text-slate-400">{formatKeyLabel(ek)}:</span>
+                          <span className="min-w-0 max-h-24 overflow-y-auto text-right text-slate-100 break-all [overflow-wrap:anywhere]">
                             {formatScalarPreview(ev)}
                           </span>
                         </div>
@@ -999,7 +1074,7 @@ export function SillyTavernCardMvu({
                 ) : (
                   <div
                     key={`${pathId}_${idx}`}
-                    className="rounded-md bg-slate-950/60 px-2.5 py-1 text-xs text-slate-200 break-words"
+                    className="min-w-0 max-h-24 overflow-y-auto rounded-md bg-slate-950/60 px-2.5 py-1 text-xs text-slate-200 break-all [overflow-wrap:anywhere]"
                   >
                     {formatScalarPreview(entry)}
                   </div>
@@ -1014,7 +1089,7 @@ export function SillyTavernCardMvu({
     if (isPlainRecord(val) && depth < 8) {
       const entries = Object.entries(val).filter(
         ([ck, cv]) =>
-          !isCardInternalMetaKey(ck) &&
+          !isCardHiddenTechnicalKey(ck) &&
           (!qLower ||
             matchesSearchQuery(ck, cv, qLower) ||
             key.toLowerCase().includes(qLower)),
@@ -1031,7 +1106,7 @@ export function SillyTavernCardMvu({
       return (
         <div
           key={pathId}
-          className="sm:col-span-2 rounded-lg border border-slate-800/85 bg-slate-950/55"
+          className="sm:col-span-2 min-w-0 overflow-hidden rounded-lg border border-slate-800/85 bg-slate-950/55"
         >
           <div className="flex items-center justify-between gap-2 px-3 py-2">
             <button
@@ -1099,11 +1174,11 @@ export function SillyTavernCardMvu({
     return (
       <div
         key={pathId}
-        className="group rounded-lg border border-slate-800/75 bg-slate-900/65 px-3 py-2 transition hover:border-slate-700"
+        className="group min-w-0 overflow-hidden rounded-lg border border-slate-800/75 bg-slate-900/65 px-3 py-2 transition hover:border-slate-700"
       >
-        <div className="flex items-start justify-between gap-3">
-          <span className="text-xs text-slate-400">{formatKeyLabel(key)}</span>
-          <div className="flex items-center gap-2 text-right">
+        <div className="flex min-w-0 items-start justify-between gap-3">
+          <span className="shrink-0 max-w-[45%] text-xs text-slate-400 break-words [overflow-wrap:anywhere]">{formatKeyLabel(key)}</span>
+          <div className="flex min-w-0 flex-1 items-start justify-end gap-2 text-right">
             {typeof val === 'boolean' ? (
               <span
                 className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
@@ -1115,12 +1190,12 @@ export function SillyTavernCardMvu({
                 {val ? 'Có' : 'Không'}
               </span>
             ) : (
-              <span className="text-xs font-medium text-slate-100 break-words">
+              <span className="min-w-0 max-h-24 overflow-y-auto text-xs font-medium text-slate-100 break-all [overflow-wrap:anywhere]">
                 {formatScalarPreview(val)}
               </span>
             )}
             {onUpdateSnapshot && (
-              <div className="flex items-center gap-1 opacity-70 transition group-hover:opacity-100">
+              <div className="flex shrink-0 items-center gap-1 opacity-70 transition group-hover:opacity-100">
                 <button
                   type="button"
                   onClick={() => {
@@ -1335,6 +1410,126 @@ export function SillyTavernCardMvu({
           {/* TAB 1: OVERVIEW */}
           {activeTab === 'overview' && (
             <div className="space-y-4">
+              {/* Highlighted Balance / Assets Card with Quick Edit */}
+              {(() => {
+                const primaryCurrency = cardDynamicSummary.pinnedResources[0];
+                const secondaryCurrencies = cardDynamicSummary.pinnedResources.slice(1, 4);
+                const balanceDisplay =
+                  primaryCurrency?.displayValue ||
+                  vitals?.currency?.trim() ||
+                  'Chưa ghi nhận';
+                const balanceLabel = primaryCurrency
+                  ? primaryCurrency.groupLabel
+                    ? `${primaryCurrency.groupLabel} › ${primaryCurrency.label}`
+                    : primaryCurrency.label
+                  : 'Tiền tệ / Vốn hiện có';
+                return (
+                  <div className="rounded-xl border border-amber-400/35 bg-gradient-to-br from-amber-500/[0.12] via-slate-900/80 to-slate-950/90 p-4 shadow-sm">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <Coins className="h-4 w-4 shrink-0 text-amber-300" />
+                          <h3 className="text-xs font-bold uppercase tracking-wider text-amber-200">
+                            Số Dư / Tài Sản
+                          </h3>
+                          <span className="truncate rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200/85">
+                            {balanceLabel}
+                          </span>
+                        </div>
+                        <p className="mt-1.5 text-xl font-bold tracking-tight text-amber-100 tabular-nums sm:text-2xl">
+                          {balanceDisplay}
+                        </p>
+                      </div>
+
+                      {onUpdateSnapshot && !editingQuickBalance && (
+                        <button
+                          type="button"
+                          onClick={handleOpenQuickBalanceEdit}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/25"
+                        >
+                          <Edit3 className="h-3.5 w-3.5 text-amber-300" />
+                          Sửa nhanh
+                        </button>
+                      )}
+                    </div>
+
+                    {editingQuickBalance && onUpdateSnapshot && (
+                      <div className="mt-3 space-y-2 rounded-lg border border-amber-400/35 bg-slate-950/85 p-3">
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_100px_auto]">
+                          <input
+                            type="text"
+                            value={quickBalanceInput}
+                            onChange={(e) => setQuickBalanceInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') handleSaveQuickBalance();
+                              if (e.key === 'Escape') setEditingQuickBalance(false);
+                            }}
+                            placeholder="Nhập số vốn mới (VD: 50.000)"
+                            className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white outline-none focus:border-amber-400 tabular-nums"
+                            autoFocus
+                          />
+                          <input
+                            type="text"
+                            value={quickBalanceUnit}
+                            onChange={(e) => setQuickBalanceUnit(e.target.value)}
+                            placeholder="NDT"
+                            aria-label="Đơn vị tiền tệ"
+                            className="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-amber-200 outline-none focus:border-amber-400"
+                          />
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditingQuickBalance(false)}
+                              className="rounded-md border border-slate-700 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                            >
+                              Hủy
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleSaveQuickBalance}
+                              className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-400"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              Lưu
+                            </button>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {[2000, 50000, 200000, 1000000].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() =>
+                                setQuickBalanceInput(preset.toLocaleString('vi-VN'))
+                              }
+                              className="rounded border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 text-[11px] font-medium text-amber-200/90 hover:border-amber-400/50"
+                            >
+                              {preset.toLocaleString('vi-VN')}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {secondaryCurrencies.length > 0 && (
+                      <div className="mt-3 flex flex-wrap gap-2 border-t border-amber-400/15 pt-2.5">
+                        {secondaryCurrencies.map((res) => (
+                          <div
+                            key={res.path.join('.')}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/20 bg-slate-950/70 px-2.5 py-1 text-[11px]"
+                          >
+                            <span className="text-slate-400">{res.label}:</span>
+                            <span className="font-semibold text-amber-100 tabular-nums">
+                              {res.displayValue}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               {/* Protagonist Identity & World Anchor Card */}
               <div className="rounded-xl border border-slate-800 bg-slate-900/65 p-4">
                 <div className="mb-3 flex items-center justify-between gap-2">
@@ -1563,40 +1758,40 @@ export function SillyTavernCardMvu({
                     </div>
 
                     {(destiny.realm || destiny.faction || cardDynamicSummary.primaryBadge) && (
-                      <div className="rounded-lg border border-slate-800/85 bg-slate-950/60 p-3">
+                      <div className="min-w-0 overflow-hidden rounded-lg border border-slate-800/85 bg-slate-950/60 p-3">
                         <span className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wider text-slate-400">
                           <Shield className="h-3 w-3 text-indigo-300" />
                           Trạng thái & Thế lực
                         </span>
-                        <p className="mt-1 text-xs font-semibold text-indigo-200">
+                        <p className="mt-1 max-h-24 overflow-y-auto text-xs font-semibold text-indigo-200 break-all [overflow-wrap:anywhere]">
                           {destiny.realm || cardDynamicSummary.primaryBadge}
                         </p>
                         {destiny.faction && (
-                          <p className="mt-0.5 text-xs text-slate-400">{destiny.faction}</p>
+                          <p className="mt-0.5 max-h-24 overflow-y-auto text-xs text-slate-400 break-all [overflow-wrap:anywhere]">{destiny.faction}</p>
                         )}
                       </div>
                     )}
 
                     {(destiny.aptitude || destiny.bodyStatus || vitals?.condition) && (
-                      <div className="rounded-lg border border-slate-800/85 bg-slate-950/60 p-3 sm:col-span-2 lg:col-span-3">
+                      <div className="min-w-0 overflow-hidden rounded-lg border border-slate-800/85 bg-slate-950/60 p-3 sm:col-span-2 lg:col-span-3">
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                           {destiny.aptitude && (
-                            <div>
+                            <div className="min-w-0">
                               <span className="text-[11px] uppercase tracking-wider text-slate-400">
                                 Thiên phú / Thuộc tính cốt lõi
                               </span>
-                              <p className="mt-0.5 text-xs text-slate-200">
+                              <p className="mt-0.5 max-h-24 overflow-y-auto text-xs text-slate-200 break-all [overflow-wrap:anywhere]">
                                 {destiny.aptitude}
                               </p>
                             </div>
                           )}
                           {(vitals?.condition || destiny.bodyStatus) && (
-                            <div>
+                            <div className="min-w-0">
                               <span className="inline-flex items-center gap-1 text-[11px] uppercase tracking-wider text-slate-400">
                                 <Activity className="h-3 w-3 text-emerald-300" />
                                 Trạng thái hiện tại
                               </span>
-                              <p className="mt-0.5 text-xs text-slate-200">
+                              <p className="mt-0.5 max-h-24 overflow-y-auto text-xs text-slate-200 break-all [overflow-wrap:anywhere]">
                                 {vitals?.condition || destiny.bodyStatus}
                               </p>
                             </div>
@@ -1774,7 +1969,7 @@ export function SillyTavernCardMvu({
                             }`}
                           >
                             {formatKeyLabel(groupKey)} (
-                            {Object.keys(groupObj).filter((k) => !isCardInternalMetaKey(k)).length})
+                            {Object.keys(groupObj).filter((k) => !isCardHiddenTechnicalKey(k)).length})
                           </button>
                         ))}
                       </div>
@@ -1804,12 +1999,12 @@ export function SillyTavernCardMvu({
                               : false
                             : false;
                         const childEntries = Object.entries(groupObj).filter(
-                          ([ck]) => !isCardInternalMetaKey(ck),
+                          ([ck]) => !isCardHiddenTechnicalKey(ck),
                         );
                         return (
                           <div
                             key={groupKey}
-                            className="rounded-xl border border-slate-800/90 bg-slate-950/65"
+                            className="min-w-0 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/65"
                           >
                             <button
                               type="button"
@@ -2105,7 +2300,7 @@ export function SillyTavernCardMvu({
                         }`}
                       >
                         {formatKeyLabel(groupKey)} (
-                        {Object.keys(groupObj).filter((k) => !isCardInternalMetaKey(k)).length})
+                        {Object.keys(groupObj).filter((k) => !isCardHiddenTechnicalKey(k)).length})
                       </button>
                     ))}
                   </div>
@@ -2190,14 +2385,14 @@ export function SillyTavernCardMvu({
                             Boolean(collapsedGroups[topKey]);
                           const childEntries = Object.entries(topVal).filter(
                             ([ck, cv]) =>
-                              !isCardInternalMetaKey(ck) &&
+                              !isCardHiddenTechnicalKey(ck) &&
                               (matchesSearchQuery(ck, cv, qLower) ||
                                 topKey.toLowerCase().includes(qLower)),
                           );
                           return (
                             <div
                               key={topKey}
-                              className="rounded-xl border border-slate-800 bg-slate-900/65"
+                              className="min-w-0 overflow-hidden rounded-xl border border-slate-800 bg-slate-900/65"
                             >
                               <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
                                 <button

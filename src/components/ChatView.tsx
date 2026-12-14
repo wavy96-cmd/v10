@@ -93,6 +93,7 @@ import {
   getActiveSillyTavernPreset,
   hasLkPrismMeta,
   hasSillyTavernChoicesEnabled,
+  writeStoredTavernHelperVars,
 } from '../utils/sillyTavernPreset';
 import {
   KinhGioiFloatingOrb,
@@ -3352,6 +3353,7 @@ export const ChatView = memo(function ChatView({
             : turns.length - 1;
       if (targetIdx < 0) return;
 
+      let syncedCardVars: Record<string, unknown> | undefined;
       onApplyRootState((prev) => {
         const prevTurns = prev.turns || [];
         const nextTurns = prevTurns.map((t, i) =>
@@ -3366,6 +3368,9 @@ export const ChatView = memo(function ChatView({
             ? { ...nextSnapshot.statData }
             : {}
           : undefined;
+        if (nextCardVars) {
+          syncedCardVars = nextCardVars;
+        }
         return {
           ...prev,
           turns: nextTurns,
@@ -3383,6 +3388,10 @@ export const ChatView = memo(function ChatView({
             : {}),
         };
       }, 'mvu_equipment_toggle');
+
+      if (syncedCardVars) {
+        writeStoredTavernHelperVars(syncedCardVars);
+      }
 
       if (notice) {
         onNotify?.(notice, 'info');
@@ -6139,23 +6148,38 @@ export const ChatView = memo(function ChatView({
                   {mvuEligibility.flavor === 'sillytavern_card' &&
                     cardDynamicSummary &&
                     cardDynamicSummary.pinnedResources.length > 0 && (
-                      <span className="flex shrink-0 items-center gap-1 overflow-hidden">
-                        {cardDynamicSummary.pinnedResources.slice(0, 3).map((res) => (
-                          <span
-                            key={res.path.join('.')}
-                            className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 ring-1 ring-inset ring-amber-400/30 tabular-nums whitespace-nowrap"
-                            title={
-                              res.groupLabel
-                                ? `${res.groupLabel} › ${res.label}: ${res.displayValue}`
-                                : `${res.label}: ${res.displayValue}`
-                            }
-                          >
-                            <Coins className="h-2.5 w-2.5 shrink-0 text-amber-300" />
-                            <span>
-                              {res.label}: {res.displayValue}
-                            </span>
-                          </span>
-                        ))}
+                      <span className="flex shrink-0 items-center gap-1">
+                        {cardDynamicSummary.pinnedResources
+                          .slice(0, 3)
+                          .map((res, idx) => {
+                            const hasCurrencyUnit =
+                              /[a-zA-Z\u00C0-\u024F\u1E00-\u1EFF\u4E00-\u9FFF$€£¥₫₽₱₩₿]/.test(
+                                res.displayValue,
+                              );
+                            const chipText =
+                              idx === 0
+                                ? hasCurrencyUnit
+                                  ? `💰 ${res.displayValue}`
+                                  : `💰 ${res.label}: ${res.displayValue}`
+                                : `${res.label}: ${res.displayValue}`;
+                            return (
+                              <span
+                                key={res.path.join('.')}
+                                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums whitespace-nowrap ring-1 ring-inset ${
+                                  idx === 0
+                                    ? 'bg-amber-500/20 text-amber-100 ring-amber-400/45'
+                                    : 'hidden sm:inline-flex bg-amber-500/12 text-amber-200 ring-amber-400/25'
+                                }`}
+                                title={
+                                  res.groupLabel
+                                    ? `${res.groupLabel} › ${res.label}: ${res.displayValue}`
+                                    : `${res.label}: ${res.displayValue}`
+                                }
+                              >
+                                <span>{chipText}</span>
+                              </span>
+                            );
+                          })}
                       </span>
                     )}
                   <span className="text-slate-500 shrink-0" aria-hidden="true">

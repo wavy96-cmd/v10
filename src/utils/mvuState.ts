@@ -813,23 +813,79 @@ export function isCardInternalMetaKey(key: string): boolean {
   return !k || CARD_INTERNAL_META_KEYS.has(k) || k.startsWith('$');
 }
 
+const CARD_HIDDEN_UPPER_VITAL_KEYS = new Set([
+  'HP_MAX',
+  'MP_MAX',
+  'SP_MAX',
+  'SAN_MAX',
+  'EXP_MAX',
+  'LEVEL_MAX',
+]);
+
+const CARD_HIDDEN_TECH_SUFFIX_RE =
+  /_(?:STATE|CACHE|CONFIG|INTERNAL|SNAPSHOT|TERMINAL|BUFFER|PAYLOAD|SCHEMA|DEBUG|RAW)$/i;
+
+const CARD_HIDDEN_TECH_PREFIX_RE = /^FX_[A-Z0-9_]+$/i;
+
+const CARD_ALL_CAPS_UNDERSCORE_RE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
+
+export function isCardHiddenTechnicalKey(key: string): boolean {
+  const trimmed = key.trim();
+  if (isCardInternalMetaKey(trimmed)) return true;
+  if (CARD_HIDDEN_TECH_PREFIX_RE.test(trimmed)) return true;
+  if (CARD_HIDDEN_TECH_SUFFIX_RE.test(trimmed)) return true;
+  if (
+    CARD_ALL_CAPS_UNDERSCORE_RE.test(trimmed) &&
+    !CARD_HIDDEN_UPPER_VITAL_KEYS.has(trimmed.toUpperCase())
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function normalizeCardKeyForTokenMatch(rawKey: string): string {
+  return rawKey
+    .trim()
+    .replace(/([a-z0-9\u00C0-\u024F\u1E00-\u1EFF])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 const CARD_CURRENCY_NEGATIVE_KEY_RE =
-  /(?:tiến\s*độ|tiền\s*sử|tiền\s*đề|tiền\s*bối|tiền\s*tuyến|tiền\s*đồ|tiền\s*kiếp|tiền\s*nhiệm|vàng\s*da|bạc\s*mệnh|bạc\s*bẽo|đồng\s*đội|đồng\s*minh|đồng\s*hồ|đồng\s*cảm|đồng\s*phục|bạc\s*đầu|điểm\s*yếu|điểm\s*mạnh|địa\s*điểm|thời\s*điểm|khuyết\s*điểm|ưu\s*điểm|tiêu\s*điểm|trọng\s*điểm|hạn\s*mức|lịch\s*sử|mô\s*tả|ghi\s*chú|tóm\s*tắt|nhật\s*ký|snapshot|terminal|console|dashboard|summary|status_?text|transcript|narrative|briefing|report|prompt|template|payload|schema|config|settings|buffer|output|debug|cache|logs?|note|desc|history|html|markdown|json)/iu;
+  /(?:tiến\s*độ|tiền\s*sử|tiền\s*đề|tiền\s*bối|tiền\s*tuyến|tiền\s*đồ|tiền\s*kiếp|tiền\s*nhiệm|số\s*tài\s*khoản|mã\s*tài\s*khoản|chủ\s*tài\s*khoản|tên\s*ngân\s*hàng|account\s*(?:id|no|number|num|name|holder)|bank\s*(?:id|no|name|code|branch)|card\s*(?:id|no|number)|iban|swift|vàng\s*da|bạc\s*mệnh|bạc\s*bẽo|đồng\s*đội|đồng\s*minh|đồng\s*hồ|đồng\s*cảm|đồng\s*phục|bạc\s*đầu|điểm\s*yếu|điểm\s*mạnh|địa\s*điểm|thời\s*điểm|khuyết\s*điểm|ưu\s*điểm|tiêu\s*điểm|trọng\s*điểm|hạn\s*mức|lịch\s*sử|mô\s*tả|ghi\s*chú|tóm\s*tắt|nhật\s*ký|snapshot|terminal|console|dashboard|summary|status\s*text|transcript|narrative|briefing|report|prompt|template|payload|schema|config|settings|internal|buffer|output|debug|cache|logs?|note|desc|history|html|markdown|json)/iu;
 
 const CARD_CURRENCY_KEY_RE =
-  /(?:^|[\s_\-./])(?:tiền(?:\s*mặt|\s*vàng|\s*bạc|\s*tệ|\s*đồng|\s*xu|\s*giấy|\s*dư)?|bạc|vàng|xu|đồng|vốn|ngân\s*lượng|ngân\s*quỹ|số\s*dư|tài\s*khoản|tài\s*chính|tài\s*sản(?:\s*ròng|\s*chính)?|tổng\s*tài\s*sản|tài\s*nguyên|linh\s*thạch|tiên\s*ngọc|ma\s*thạch|tinh\s*thạch|nguyên\s*thạch|hồn\s*tệ|kim\s*hồn\s*tệ|belis?|beri|belly|berries|credits?|cred|eb|eddies|eurodollars|gold|silver|copper|bronze|platinum|cash|money|coin|coins|currency|balance|net\s*worth|equity|funds|budget|wallet|wealth|treasury|gem|gems|diamond|diamonds|crystal|crystals|mana\s*stones?|spirit\s*stones?|mora|primogems?|yuan|rmb|cny|usd|vnd|vnđ|yen|jpy|won|krw|tích\s*phân|điểm(?:\s*hệ\s*thống|\s*thưởng|\s*cống\s*hiến|\s*kỹ\s*năng|\s*thuộc\s*tính|\s*tín\s*dụng|\s*tài\s*nguyên|\s*tiềm\s*năng|\s*mua|\s*tài\s*sản)?|lương\s*thực|vật\s*tư|nhiên\s*liệu|đạn\s*dược|thọ\s*nguyên|tokens?|points?|scrap|caps|灵石|金币|银币|铜币|金钱|现金|资金|余额|信用点|积分|点数|贝利|摩拉|原石|源石)(?:$|[\s_\-./\d])/iu;
+  /(?:^|[\s_\-./()[\]:,])(?:tiền(?:\s*mặt|\s*vàng|\s*bạc|\s*tệ|\s*đồng|\s*xu|\s*giấy|\s*dư|\s*vốn|\s*hiện\s*có)?|tien(?:\s*mat|\s*te|\s*von)?|bạc|vàng|xu|đồng|vốn|von|ngân\s*lượng|ngân\s*quỹ|quỹ|quy|ngân\s*hàng|ngan\s*hang|số\s*dư|so\s*du|tài\s*khoản|tai\s*khoan|tài\s*chính|tai\s*chinh|tài\s*sản(?:\s*ròng|\s*chính)?|tai\s*san(?:\s*rong|\s*chinh)?|tổng\s*tài\s*sản|tong\s*tai\s*san|tài\s*nguyên|tệ|nhân\s*dân\s*tệ|ndt|linh\s*thạch|tiên\s*ngọc|ma\s*thạch|tinh\s*thạch|nguyên\s*thạch|hồn\s*tệ|kim\s*hồn\s*tệ|belis?|beri|belly|berries|credits?|cred|eb|eddies|eurodollars|gold|silver|copper|bronze|platinum|cash(?:\s*balance)?|money|coin|coins|currency|balance|bank(?:\s*balance)?|net\s*worth|equity|funds?|budget|capital|wallet|wealth|treasury|assets?|gem|gems|diamond|diamonds|crystal|crystals|mana\s*stones?|spirit\s*stones?|mora|primogems?|yuan|rmb|cny|usd|vnd|vnđ|yen|jpy|won|krw|tích\s*phân|điểm(?:\s*hệ\s*thống|\s*thưởng|\s*cống\s*hiến|\s*kỹ\s*năng|\s*thuộc\s*tính|\s*tín\s*dụng|\s*tài\s*nguyên|\s*tiềm\s*năng|\s*mua|\s*tài\s*sản)?|lương\s*thực|vật\s*tư|nhiên\s*liệu|đạn\s*dược|thọ\s*nguyên|tokens?|points?|scrap|caps|灵石|金币|银币|铜币|金钱|现金|资金|余额|银行|资产|人民币|信用点|积分|点数|贝利|摩拉|原石|源石)(?:$|[\s_\-./()[\]:,\d])/iu;
 
 const CARD_CURRENCY_VALUE_RE =
-  /(?:[$€£¥₫₽₱₩₿]|(?:\d[\d.,\s]*\s*(?:tiền|bạc|vàng|xu|đồng|belis?|beri|belly|berries|credits?|cr|linh\s*thạch|tiên\s*ngọc|ma\s*thạch|ngân\s*lượng|lượng|tệ|yên|won|usd|vnđ|vnd|gold|silver|coins?|gems?|mora|caps|điểm|tích\s*phân|灵石|金币|银币|信用点|贝利)))/iu;
+  /(?:[$€£¥₫₽₱₩₿]|(?:\d[\d.,\s]*\s*(?:tiền|bạc|vàng|xu|đồng|belis?|beri|belly|berries|credits?|cr|linh\s*thạch|tiên\s*ngọc|ma\s*thạch|ngân\s*lượng|lượng|nhân\s*dân\s*tệ|ndt|tệ|yên|won|usd|vnđ|vnd|rmb|cny|đ|gold|silver|coins?|gems?|mora|caps|điểm|tích\s*phân|灵石|金币|银币|信用点|贝利)))/iu;
 
 const CARD_STRICT_COMPACT_CURRENCY_VALUE_RE =
-  /^[+-]?\s*(?:[$€£¥₫₽₱₩₿]|USD|VNĐ|VND|EUR|GBP|JPY|CNY|RMB|KRW)?\s*-?\d[\d.,\s]*(?:[%kKmMbBtT]|(?:\s*(?:triệu|tỷ|nghìn|ngàn|vạn|ức|tiền|bạc|vàng|xu|đồng|belis?|beri|belly|berries|credits?|cr|linh\s*thạch|tiên\s*ngọc|ma\s*thạch|ngân\s*lượng|lượng|tệ|yên|won|usd|vnđ|vnd|eur|gbp|jpy|cny|rmb|krw|gold|silver|coins?|gems?|mora|caps|điểm|tích\s*phân|灵石|金币|银币|信用点|贝利)))?$/iu;
+  /^[+-]?\s*(?:[$€£¥₫₽₱₩₿]|USD|VNĐ|VND|NDT|EUR|GBP|JPY|CNY|RMB|KRW)?\s*-?\d[\d.,\s]*(?:[%kKmMbBtT]|(?:\s*(?:triệu|tỷ|nghìn|ngàn|vạn|ức|tiền|bạc|vàng|xu|đồng|belis?|beri|belly|berries|credits?|cr|linh\s*thạch|tiên\s*ngọc|ma\s*thạch|ngân\s*lượng|lượng|nhân\s*dân\s*tệ|ndt|tệ|yên|won|usd|vnđ|vnd|eur|gbp|jpy|cny|rmb|krw|đ|gold|silver|coins?|gems?|mora|caps|điểm|tích\s*phân|灵石|金币|银币|信用点|贝利)))?$/iu;
 
 const CARD_PRIMARY_CASH_BALANCE_KEY_RE =
-  /(?:^|[\s_\-./])(?:tiền\s*mặt|số\s*dư|tài\s*sản(?:\s*ròng|\s*chính)?|tổng\s*tài\s*sản|tài\s*khoản\s*chính|tiền(?:\s*hiện\s*có)?|cash(?:\s*balance)?|balance|wallet|net\s*worth|equity|money|available\s*funds?|现金|余额|金钱|资金)(?:$|[\s_\-./\d])/iu;
+  /(?:^|[\s_\-./()[\]:,])(?:tiền\s*mặt|tien\s*mat|số\s*dư|so\s*du|tài\s*sản(?:\s*ròng|\s*chính)?|tai\s*san(?:\s*rong|\s*chinh)?|tổng\s*tài\s*sản|tong\s*tai\s*san|tài\s*khoản(?:\s*chính|\s*ngân\s*hàng)?|tai\s*khoan|ngân\s*hàng|ngan\s*hang|tiền(?:\s*hiện\s*có|\s*vốn|\s*tệ)?|tien(?:\s*hien\s*co)?|cash(?:\s*balance)?|balance|bank(?:\s*balance)?|wallet|net\s*worth|equity|money|available\s*funds?|initial\s*funds?|现金|余额|金钱|资金|银行|资产)(?:$|[\s_\-./()[\]:,\d])/iu;
 
 const CARD_PRIMARY_CURRENCY_KEY_RE =
-  /(?:vàng|bạc|linh\s*thạch|belis?|beri|credits?|gold|vốn|ngân\s*lượng|tài\s*chính|funds?|budget|wealth|usd|vnd|vnđ|cny|rmb|jpy|eur|灵石|金币|贝利)/iu;
+  /(?:vàng|bạc|linh\s*thạch|belis?|beri|credits?|gold|vốn|von|quỹ|quy|ngân\s*lượng|tài\s*chính|funds?|budget|capital|wealth|tệ|nhân\s*dân\s*tệ|ndt|usd|vnd|vnđ|cny|rmb|jpy|eur|灵石|金币|贝利|人民币)/iu;
+
+const CARD_CURRENCY_ANCESTOR_RE =
+  /(?:tài\s*khoản|tai\s*khoan|tài\s*sản|tai\s*san|tài\s*chính|ngân\s*hàng|ngan\s*hang|quỹ|tiền|wallet|bank|cash|funds|asset|account|balance|money|capital|treasury|银行|资金|资产|余额|现金)/iu;
+
+const CARD_GENERIC_VALUE_KEY_RE =
+  /(?:^|[\s_\-./()[\]:,])(?:hiện\s*có|khả\s*dụng|tổng|tổng\s*số|số\s*lượng|giá\s*trị|mức|hạn\s*mức|amount|value|val|total|current|available|balance|sum)(?:$|[\s_\-./()[\]:,\d])/iu;
+
+const CARD_MONETARY_OVERRIDE_KEY_RE =
+  /(?:^|[\s_\-./()[\]:,])(?:tiền(?:\s*mặt|\s*tệ|\s*vốn|\s*dư|\s*hiện\s*có|\s*đồng|\s*vàng|\s*bạc|\s*xu)?|tien(?:\s*mat|\s*te|\s*von)?|số\s*dư|so\s*du|vốn|von|quỹ|quy|tài\s*sản(?:\s*ròng|\s*chính)?|tai\s*san(?:\s*rong|\s*chinh)?|tổng\s*tài\s*sản|tong\s*tai\s*san|ngân\s*hàng|ngan\s*hang|tài\s*khoản(?:\s*chính|\s*ngân\s*hàng)?|tai\s*khoan|tài\s*chính|tai\s*chinh|nhân\s*dân\s*tệ|ndt|tệ|cash(?:\s*balance)?|balance|money|funds?|capital|budget|wallet|wealth|bank(?:\s*balance)?|currency|net\s*worth|equity|assets?|rmb|cny|usd|vnd|vnđ|yuan|gold|silver|credits?|现金|余额|金钱|资金|银行|资产|人民币)(?:$|[\s_\-./()[\]:,\d])/iu;
+
+const CARD_OVERRIDE_SUBSTRING_KEY_RE =
+  /(?:vốn|von|tiền|tien|số\s*dư|so\s*du|balance|funds|cash|money|capital|budget|wallet|tài\s*sản|tai\s*san|quỹ|quy|currency|ngân\s*hàng|ngan\s*hang|tài\s*khoản|tai\s*khoan|rmb|cny|ndt|vnd|vnđ|usd|现金|余额|金钱|资金|资产|人民币)/iu;
+
+const CARD_PROTAGONIST_GROUP_RE =
+  /^(?:nhân\s*vật\s*chính|nhan\s*vat\s*chinh|protagonist|player|main\s*character|mc|user|\{\{user\}\})$/iu;
+
+const CARD_VON_KEY_RE = /^(?:vốn|von)(?:\s*(?:hiện\s*có|khởi\s*điểm|khả\s*dụng|cá\s*nhân))?$/iu;
 
 function isConcisePinnedCurrencyValue(
   displayValue: string,
@@ -855,14 +911,277 @@ function isConcisePinnedCurrencyValue(
   return true;
 }
 
+function getCanonicalCardPathWithoutStatData(path: string[]): string[] {
+  const expanded: string[] = [];
+  for (const seg of path) {
+    if (seg.includes('.')) {
+      for (const part of seg.split('.')) {
+        const clean = part.trim();
+        if (clean) expanded.push(clean);
+      }
+    } else if (seg.trim()) {
+      expanded.push(seg.trim());
+    }
+  }
+  return expanded[0]?.toLowerCase() === 'stat_data' ? expanded.slice(1) : expanded;
+}
+
 function scorePinnedCurrencyPriority(
-  cleanKey: string,
+  normalizedKey: string,
   matchedByKey: boolean,
+  path: string[] = [],
 ): number {
-  if (CARD_PRIMARY_CASH_BALANCE_KEY_RE.test(cleanKey)) return 5;
-  if (CARD_PRIMARY_CURRENCY_KEY_RE.test(cleanKey)) return 4;
+  const cleanPath = getCanonicalCardPathWithoutStatData(path);
+  const inStatData = path[0]?.toLowerCase() === 'stat_data';
+  const parentSeg =
+    cleanPath.length >= 2 ? cleanPath[cleanPath.length - 2].trim() : '';
+  const leafSeg =
+    cleanPath.length >= 1 ? cleanPath[cleanPath.length - 1].trim() : '';
+  const isProtagonistParent = Boolean(
+    parentSeg && CARD_PROTAGONIST_GROUP_RE.test(parentSeg),
+  );
+  const isVonLeaf = Boolean(
+    leafSeg &&
+      (CARD_VON_KEY_RE.test(leafSeg) || /^(?:vốn|von)$/i.test(normalizedKey)),
+  );
+
+  // Highest priority: Nhân vật chính.Vốn / stat_data["Nhân vật chính"]["Vốn"]
+  if (isProtagonistParent && isVonLeaf) return 10;
+  // Next: Other primary cash/balance keys inside stat_data or Protagonist
+  if (inStatData && isVonLeaf) return 9;
+  if (inStatData && CARD_PRIMARY_CASH_BALANCE_KEY_RE.test(normalizedKey)) return 8;
+  if (isProtagonistParent && CARD_PRIMARY_CASH_BALANCE_KEY_RE.test(normalizedKey)) {
+    return 7;
+  }
+  if (isVonLeaf) return 6;
+  if (CARD_PRIMARY_CASH_BALANCE_KEY_RE.test(normalizedKey)) return 5;
+  if (CARD_PRIMARY_CURRENCY_KEY_RE.test(normalizedKey)) return 4;
+  if (inStatData && matchedByKey) return 3;
   if (matchedByKey) return 2;
   return 1;
+}
+
+export function formatCardCurrencyAmount(amount: number, unit = 'NDT'): string {
+  const safeNum = Number.isFinite(amount) ? amount : 0;
+  const formattedNum = Number.isInteger(safeNum)
+    ? safeNum.toLocaleString('vi-VN')
+    : safeNum.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
+  const cleanUnit = unit.trim();
+  return cleanUnit ? `${formattedNum} ${cleanUnit}` : formattedNum;
+}
+
+export function parseCardCurrencyNumber(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? raw : null;
+  }
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const tokenMatch = trimmed.match(/-?\d[\d.,\s]*/);
+  if (!tokenMatch) return null;
+  let numStr = tokenMatch[0].replace(/\s+/g, '');
+  if (/^-?\d{1,3}(?:\.\d{3})+$/.test(numStr)) {
+    numStr = numStr.replace(/\./g, '');
+  } else if (/^-?\d{1,3}(?:,\d{3})+$/.test(numStr)) {
+    numStr = numStr.replace(/,/g, '');
+  } else {
+    numStr = numStr.replace(/,/g, '');
+  }
+  const parsed = Number(numStr);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function applyCardCurrencyOverride(
+  vars: Record<string, unknown> | null | undefined,
+  amount: number,
+  unit = 'NDT',
+): Record<string, unknown> {
+  const safeAmount = Number.isFinite(amount) ? amount : 0;
+  const cleanUnit = unit.trim() || 'NDT';
+  const root: Record<string, unknown> =
+    vars && typeof vars === 'object' && !Array.isArray(vars)
+      ? (clonePlainJsonValue(vars) as Record<string, unknown>)
+      : {};
+
+  interface MonetaryTarget {
+    parent: Record<string, unknown>;
+    key: string;
+    oldVal: unknown;
+  }
+
+  const targets: MonetaryTarget[] = [];
+
+  const isTargetMonetaryKey = (
+    rawKey: string,
+    normKey: string,
+    ancestorKeys: string[],
+  ): boolean => {
+    if (CARD_CURRENCY_NEGATIVE_KEY_RE.test(normKey)) return false;
+    if (
+      CARD_MONETARY_OVERRIDE_KEY_RE.test(normKey) ||
+      CARD_OVERRIDE_SUBSTRING_KEY_RE.test(rawKey) ||
+      CARD_OVERRIDE_SUBSTRING_KEY_RE.test(normKey)
+    ) {
+      return true;
+    }
+    const hasCurrencyAncestor = ancestorKeys.some((ak) =>
+      CARD_CURRENCY_ANCESTOR_RE.test(normalizeCardKeyForTokenMatch(ak)),
+    );
+    return hasCurrencyAncestor && CARD_GENERIC_VALUE_KEY_RE.test(normKey);
+  };
+
+  const scan = (
+    node: unknown,
+    ancestorKeys: string[],
+    depth: number,
+  ): void => {
+    if (depth > 8 || !node || typeof node !== 'object' || Array.isArray(node)) {
+      return;
+    }
+    const rec = node as Record<string, unknown>;
+    for (const [rawKey, childVal] of Object.entries(rec)) {
+      if (isCardHiddenTechnicalKey(rawKey)) continue;
+      const normKey = normalizeCardKeyForTokenMatch(rawKey);
+      if (CARD_CURRENCY_NEGATIVE_KEY_RE.test(normKey)) continue;
+
+      if (
+        childVal &&
+        typeof childVal === 'object' &&
+        !Array.isArray(childVal)
+      ) {
+        const childRec = childVal as Record<string, unknown>;
+        if (formatCardAmountUnitRecord(childRec)) {
+          if (isTargetMonetaryKey(rawKey, normKey, ancestorKeys)) {
+            targets.push({
+              parent: rec,
+              key: rawKey,
+              oldVal: childVal,
+            });
+          }
+          continue;
+        }
+        scan(childVal, [...ancestorKeys, rawKey], depth + 1);
+        continue;
+      }
+
+      if (
+        typeof childVal === 'number' ||
+        typeof childVal === 'string'
+      ) {
+        if (typeof childVal === 'string' && childVal.trim().length >= 48) {
+          continue;
+        }
+        const matchedKey = isTargetMonetaryKey(rawKey, normKey, ancestorKeys);
+        const isConciseValue =
+          typeof childVal === 'number' ||
+          /\d/.test(childVal) ||
+          childVal.trim() === '';
+        if (matchedKey && isConciseValue) {
+          targets.push({
+            parent: rec,
+            key: rawKey,
+            oldVal: childVal,
+          });
+        }
+      }
+    }
+  };
+
+  scan(root, [], 0);
+
+  const computeReplacementForOldValue = (oldVal: unknown): unknown => {
+    if (typeof oldVal === 'number') {
+      return safeAmount;
+    }
+    if (oldVal && typeof oldVal === 'object' && !Array.isArray(oldVal)) {
+      const rec = { ...(oldVal as Record<string, unknown>) };
+      if ('current' in rec) {
+        rec.current = safeAmount;
+        if (typeof rec.max === 'number' && rec.max < safeAmount) {
+          rec.max = safeAmount;
+        }
+      } else if ('value' in rec) {
+        rec.value = safeAmount;
+      } else if ('val' in rec) {
+        rec.val = safeAmount;
+      } else {
+        rec.amount = safeAmount;
+      }
+      if ('unit' in rec || 'currency' in rec) {
+        if ('unit' in rec) rec.unit = cleanUnit;
+        if ('currency' in rec) rec.currency = cleanUnit;
+      } else {
+        rec.unit = cleanUnit;
+      }
+      return rec;
+    }
+    if (typeof oldVal === 'string') {
+      const trimmed = oldVal.trim();
+      if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+        return String(safeAmount);
+      }
+      return formatCardCurrencyAmount(safeAmount, cleanUnit);
+    }
+    return safeAmount;
+  };
+
+  // Determine canonical value style for Nhân vật chính.Vốn and stat_data["Nhân vật chính"]["Vốn"]
+  const rootMcGroup =
+    root['Nhân vật chính'] &&
+    typeof root['Nhân vật chính'] === 'object' &&
+    !Array.isArray(root['Nhân vật chính'])
+      ? (root['Nhân vật chính'] as Record<string, unknown>)
+      : null;
+  const statDataGroup =
+    root.stat_data &&
+    typeof root.stat_data === 'object' &&
+    !Array.isArray(root.stat_data)
+      ? (root.stat_data as Record<string, unknown>)
+      : null;
+  const statMcGroup =
+    statDataGroup &&
+    statDataGroup['Nhân vật chính'] &&
+    typeof statDataGroup['Nhân vật chính'] === 'object' &&
+    !Array.isArray(statDataGroup['Nhân vật chính'])
+      ? (statDataGroup['Nhân vật chính'] as Record<string, unknown>)
+      : null;
+
+  const existingVonVal =
+    statMcGroup?.['Vốn'] ??
+    rootMcGroup?.['Vốn'] ??
+    root['Nhân vật chính.Vốn'];
+  const canonicalVonVal =
+    existingVonVal !== undefined
+      ? computeReplacementForOldValue(existingVonVal)
+      : safeAmount;
+
+  // Update ALL matching monetary keys found anywhere in the variable tree (not just primary subset)
+  for (const target of targets) {
+    target.parent[target.key] = computeReplacementForOldValue(target.oldVal);
+  }
+
+  // Always explicitly sync Nhân vật chính.Vốn and stat_data["Nhân vật chính"]["Vốn"]
+  const nextRootMcGroup: Record<string, unknown> = rootMcGroup
+    ? { ...rootMcGroup }
+    : {};
+  nextRootMcGroup['Vốn'] = canonicalVonVal;
+  root['Nhân vật chính'] = nextRootMcGroup;
+
+  const nextStatDataGroup: Record<string, unknown> = statDataGroup
+    ? { ...statDataGroup }
+    : {};
+  const nextStatMcGroup: Record<string, unknown> = statMcGroup
+    ? { ...statMcGroup }
+    : {};
+  nextStatMcGroup['Vốn'] = canonicalVonVal;
+  nextStatDataGroup['Nhân vật chính'] = nextStatMcGroup;
+  root.stat_data = nextStatDataGroup;
+
+  if (Object.prototype.hasOwnProperty.call(root, 'Nhân vật chính.Vốn')) {
+    root['Nhân vật chính.Vốn'] = canonicalVonVal;
+  }
+
+  return root;
 }
 
 const CARD_TIME_KEY_RE =
@@ -887,7 +1206,7 @@ function formatCardStatLeafLabel(key: string): string {
 }
 
 function formatCardAmountUnitRecord(rec: Record<string, unknown>): string | null {
-  const keys = Object.keys(rec).filter((k) => !isCardInternalMetaKey(k));
+  const keys = Object.keys(rec).filter((k) => !isCardHiddenTechnicalKey(k));
   if (keys.length === 0 || keys.length > 4) return null;
   if ('current' in rec && 'max' in rec) {
     const cur = Number(rec.current);
@@ -930,16 +1249,17 @@ export function extractCardDynamicSummary(
   snapshot: MvuSnapshot | null | undefined,
   cardVars?: Record<string, unknown> | null,
 ): CardDynamicSummary {
+  // Live TavernHelper cardVars MUST override stale snapshot.statData so card phone/account apps stay 100% synced
   const mergedStatData =
     mergeDynamicStatData(
-      cardVars && Object.keys(cardVars).length > 0 ? cardVars : null,
       snapshot?.statData && Object.keys(snapshot.statData).length > 0
         ? snapshot.statData
         : null,
+      cardVars && Object.keys(cardVars).length > 0 ? cardVars : null,
     ) || {};
 
   const pinnedResources: CardPinnedResourceItem[] = [];
-  const seenResourcePaths = new Set<string>();
+  const seenResourcePaths = new Map<string, number>();
   let firstTime = '';
   let firstLocation = '';
   let firstRank = '';
@@ -947,10 +1267,56 @@ export function extractCardDynamicSummary(
   const topGroupNames: string[] = [];
 
   const pushPinnedResource = (item: CardPinnedResourceItem) => {
-    const pathKey = item.path.join('::').toLowerCase();
-    if (seenResourcePaths.has(pathKey)) return;
-    seenResourcePaths.add(pathKey);
+    const canonicalPath = getCanonicalCardPathWithoutStatData(item.path)
+      .join('::')
+      .toLowerCase();
+    const existingIdx = seenResourcePaths.get(canonicalPath);
+    if (existingIdx !== undefined) {
+      const prev = pinnedResources[existingIdx];
+      // Prefer the stat_data item (or higher priority) if both stat_data and mirrored top-level exist
+      const incomingIsStatData = item.path[0]?.toLowerCase() === 'stat_data';
+      if (item.priority > prev.priority || (incomingIsStatData && item.priority >= prev.priority)) {
+        pinnedResources[existingIdx] = item;
+      }
+      return;
+    }
+    seenResourcePaths.set(canonicalPath, pinnedResources.length);
     pinnedResources.push(item);
+  };
+
+  const evaluateCurrencyMatch = (
+    leafKey: string,
+    path: string[],
+  ): {
+    normKey: string;
+    isNegative: boolean;
+    matchedByKey: boolean;
+    effectiveLabel: string;
+  } => {
+    const normKey = normalizeCardKeyForTokenMatch(leafKey);
+    const parentKey = path.length >= 2 ? path[path.length - 2] : '';
+    const hasCurrencyAncestor = path
+      .slice(0, -1)
+      .some((seg) => CARD_CURRENCY_ANCESTOR_RE.test(normalizeCardKeyForTokenMatch(seg)));
+    const isNegative = CARD_CURRENCY_NEGATIVE_KEY_RE.test(normKey);
+    const directMatched = Boolean(
+      normKey &&
+        (CARD_CURRENCY_KEY_RE.test(normKey) ||
+          CARD_OVERRIDE_SUBSTRING_KEY_RE.test(leafKey) ||
+          CARD_OVERRIDE_SUBSTRING_KEY_RE.test(normKey)),
+    );
+    const ancestorMatched = Boolean(
+      !directMatched &&
+        hasCurrencyAncestor &&
+        normKey &&
+        CARD_GENERIC_VALUE_KEY_RE.test(normKey),
+    );
+    const matchedByKey = directMatched || ancestorMatched;
+    const effectiveLabel =
+      ancestorMatched && parentKey
+        ? formatCardStatLeafLabel(parentKey)
+        : formatCardStatLeafLabel(leafKey);
+    return { normKey, isNegative, matchedByKey, effectiveLabel };
   };
 
   const walkStatTree = (
@@ -958,9 +1324,50 @@ export function extractCardDynamicSummary(
     path: string[],
     depth: number,
   ): void => {
-    if (depth > 6 || node === null || node === undefined) return;
+    if (depth > 8 || node === null || node === undefined) return;
     if (Array.isArray(node)) {
       totalLeafVars += Math.max(1, node.length);
+      for (let i = 0; i < Math.min(node.length, 10); i += 1) {
+        const entry = node[i];
+        if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+          const rec = entry as Record<string, unknown>;
+          const pairLabel =
+            (typeof rec.name === 'string' && rec.name.trim()) ||
+            (typeof rec.label === 'string' && rec.label.trim()) ||
+            (typeof rec.key === 'string' && rec.key.trim()) ||
+            (typeof rec.title === 'string' && rec.title.trim()) ||
+            '';
+          const pairVal = rec.value ?? rec.amount ?? rec.val ?? rec.balance;
+          if (pairLabel && (typeof pairVal === 'number' || typeof pairVal === 'string')) {
+            const normLabel = normalizeCardKeyForTokenMatch(pairLabel);
+            const displayValue = formatCardLeafScalar(pairVal);
+            const matchedByKey =
+              CARD_CURRENCY_KEY_RE.test(normLabel) ||
+              CARD_OVERRIDE_SUBSTRING_KEY_RE.test(normLabel);
+            if (
+              !CARD_CURRENCY_NEGATIVE_KEY_RE.test(normLabel) &&
+              (matchedByKey ||
+                (typeof pairVal === 'string' && CARD_CURRENCY_VALUE_RE.test(displayValue))) &&
+              isConcisePinnedCurrencyValue(displayValue, pairVal, matchedByKey)
+            ) {
+              const itemPath = [...path, String(i)];
+              pushPinnedResource({
+                key: pairLabel,
+                label: formatCardStatLeafLabel(pairLabel),
+                path: itemPath,
+                groupLabel: path.length > 0 ? formatCardStatLeafLabel(path[0]) : undefined,
+                displayValue,
+                rawValue: pairVal,
+                priority: scorePinnedCurrencyPriority(
+                  normLabel,
+                  matchedByKey,
+                  itemPath,
+                ),
+              });
+            }
+          }
+        }
+      }
       return;
     }
     if (typeof node === 'object') {
@@ -969,29 +1376,36 @@ export function extractCardDynamicSummary(
       if (specialFormatted) {
         totalLeafVars += 1;
         const leafKey = path[path.length - 1] || '';
-        const cleanKey = leafKey.trim();
-        const matchedByKey = Boolean(cleanKey && CARD_CURRENCY_KEY_RE.test(cleanKey));
+        const evalMatch = evaluateCurrencyMatch(leafKey, path);
         if (
-          cleanKey &&
-          !CARD_CURRENCY_NEGATIVE_KEY_RE.test(cleanKey) &&
-          (matchedByKey || CARD_CURRENCY_VALUE_RE.test(specialFormatted)) &&
-          isConcisePinnedCurrencyValue(specialFormatted, specialFormatted, matchedByKey)
+          leafKey.trim() &&
+          !evalMatch.isNegative &&
+          (evalMatch.matchedByKey || CARD_CURRENCY_VALUE_RE.test(specialFormatted)) &&
+          isConcisePinnedCurrencyValue(
+            specialFormatted,
+            specialFormatted,
+            evalMatch.matchedByKey,
+          )
         ) {
           pushPinnedResource({
             key: leafKey,
-            label: formatCardStatLeafLabel(leafKey),
+            label: evalMatch.effectiveLabel,
             path,
             groupLabel: path.length > 1 ? formatCardStatLeafLabel(path[0]) : undefined,
             displayValue: specialFormatted,
             rawValue: node,
-            priority: scorePinnedCurrencyPriority(cleanKey, matchedByKey),
+            priority: scorePinnedCurrencyPriority(
+              evalMatch.normKey,
+              evalMatch.matchedByKey,
+              path,
+            ),
           });
         }
         return;
       }
 
       for (const [rawKey, childVal] of Object.entries(rec)) {
-        if (isCardInternalMetaKey(rawKey)) continue;
+        if (isCardHiddenTechnicalKey(rawKey)) continue;
         if (depth === 0 && childVal && typeof childVal === 'object' && !Array.isArray(childVal)) {
           if (!formatCardAmountUnitRecord(childVal as Record<string, unknown>)) {
             topGroupNames.push(rawKey);
@@ -1007,40 +1421,42 @@ export function extractCardDynamicSummary(
     const leafKey = path[path.length - 1] || '';
     const displayValue = formatCardLeafScalar(node);
     if (!leafKey || !displayValue) return;
-    const cleanKey = leafKey.trim();
-    const isNegativeCurrency = CARD_CURRENCY_NEGATIVE_KEY_RE.test(cleanKey);
-    const matchedByKey = CARD_CURRENCY_KEY_RE.test(cleanKey);
+    const evalMatch = evaluateCurrencyMatch(leafKey, path);
 
     if (
-      !isNegativeCurrency &&
-      (matchedByKey ||
+      !evalMatch.isNegative &&
+      (evalMatch.matchedByKey ||
         (typeof node === 'string' && CARD_CURRENCY_VALUE_RE.test(displayValue))) &&
-      isConcisePinnedCurrencyValue(displayValue, node, matchedByKey)
+      isConcisePinnedCurrencyValue(displayValue, node, evalMatch.matchedByKey)
     ) {
       pushPinnedResource({
         key: leafKey,
-        label: formatCardStatLeafLabel(leafKey),
+        label: evalMatch.effectiveLabel,
         path,
         groupLabel: path.length > 1 ? formatCardStatLeafLabel(path[0]) : undefined,
         displayValue,
         rawValue: node,
-        priority: scorePinnedCurrencyPriority(cleanKey, matchedByKey),
+        priority: scorePinnedCurrencyPriority(
+          evalMatch.normKey,
+          evalMatch.matchedByKey,
+          path,
+        ),
       });
     }
 
-    if (!firstTime && CARD_TIME_KEY_RE.test(cleanKey) && displayValue.length <= 42) {
+    if (!firstTime && CARD_TIME_KEY_RE.test(evalMatch.normKey) && displayValue.length <= 42) {
       firstTime = displayValue;
     }
     if (
       !firstLocation &&
-      CARD_LOCATION_KEY_RE.test(cleanKey) &&
+      CARD_LOCATION_KEY_RE.test(evalMatch.normKey) &&
       displayValue.length <= 48
     ) {
       firstLocation = displayValue;
     }
     if (
       !firstRank &&
-      CARD_RANK_STATUS_KEY_RE.test(cleanKey) &&
+      CARD_RANK_STATUS_KEY_RE.test(evalMatch.normKey) &&
       displayValue.length <= 48
     ) {
       firstRank = displayValue;
@@ -7330,6 +7746,21 @@ export function extractMvuStateFromText(
               ...(mergedCardStatData ? { statData: mergedCardStatData } : {}),
             };
         delete baseSnap.showbiz;
+        const detectedSummary = extractCardDynamicSummary(
+          baseSnap,
+          mergedCardStatData,
+        );
+        const topCurrencyDisplay =
+          detectedSummary.pinnedResources[0]?.displayValue?.trim();
+        if (topCurrencyDisplay && !baseSnap.vitals?.currency?.trim()) {
+          baseSnap.vitals = {
+            ...(baseSnap.vitals || {
+              hp: { current: 100, max: 100 },
+              qi: { current: 100, max: 100 },
+            }),
+            currency: topCurrencyDisplay,
+          };
+        }
         return baseSnap;
       }
       return null;
@@ -14591,11 +15022,28 @@ function buildMvuSystemPromptDirectiveCore(
       },
     };
 
+    const detectedCurrencyHint = (() => {
+      const topPinned = extractCardDynamicSummary(
+        previousMvu || null,
+        previousMvu?.statData,
+      ).pinnedResources[0];
+      if (topPinned) {
+        return `${topPinned.label}: ${topPinned.displayValue}`;
+      }
+      const vc = previousMvu?.vitals?.currency?.trim();
+      return vc || '';
+    })();
+
     return [
       '[CHỈ THỊ ĐỒNG BỘ TRẠNG THÁI ĐỘNG CHO CHARACTER CARD (<mvu_state>)]',
       '- ÁP DỤNG RIÊNG CHO THẾ GIỚI CHARACTER CARD (KHÔNG dùng mẫu Showbiz / VOGUE / BILLBOARD / WABYSS hay các hệ thống thể loại không liên quan).',
       '- Sau khi viết trọn vẹn chính văn (và giữ nguyên mọi định dạng/thẻ cập nhật biến riêng của Card nếu Card có yêu cầu), xuất đúng 1 khối JSON hợp lệ bên trong `<mvu_state>...</mvu_state>` phản ánh trung thực 100% trạng thái của thế giới Card.',
       '- Toàn bộ các biến số đặc thù riêng của Card (cảnh giới, chỉ số sinh tồn, thiện cảm, hệ thống, sự kiện, bộ đếm ngày...) đặt tự do theo cấu trúc tự nhiên vào trường `stat_data` bên trong `<mvu_state>`.',
+      ...(detectedCurrencyHint
+        ? [
+            `- [TÀI CHÍNH / SỐ DƯ HIỆN TẠI]: ${detectedCurrencyHint}. Bắt buộc phản ánh đúng con số và đơn vị tiền tệ này trong cả chính văn lẫn trường \`vitals.currency\` / biến số tiền tệ tương ứng trong \`stat_data\`, KHÔNG tự ý quay về mức mặc định nhỏ hơn nếu không có giao dịch tiêu/mất tiền trong truyện.`,
+          ]
+        : []),
       '- Các mảng chưa có dữ liệu khớp chính văn thì trả về mảng rỗng `[]`.',
       prevBlock,
       'Định dạng JSON tham khảo bên trong <mvu_state>...</mvu_state>:',

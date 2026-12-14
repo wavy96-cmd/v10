@@ -3689,6 +3689,7 @@ interface ArkWindowExtensions extends Window {
   __arkStEventListeners?: Map<string, Set<EventListenerFn>>;
   __arkExtensionSettings?: Record<string, unknown>;
   __arkExtensionPrompts?: Map<string, unknown>;
+  __arkChatMetadata?: Record<string, unknown>;
   __arkExecutedTavernScriptIds?: Set<string>;
   __arkFloatingWidgetsObserverInstalled?: boolean;
   __arkMainPolyfillsInstalled?: boolean;
@@ -3741,22 +3742,48 @@ function lookupCardVarByPath(
 ): unknown {
   const key = String(rawKey || '').trim();
   if (!key) return undefined;
-  if (Object.prototype.hasOwnProperty.call(vars, key)) {
-    return vars[key];
-  }
-  if (key.includes('.')) {
-    const parts = key.split('.');
-    let cur: unknown = vars;
-    for (const part of parts) {
-      if (cur && typeof cur === 'object' && part in (cur as Record<string, unknown>)) {
-        cur = (cur as Record<string, unknown>)[part];
-      } else {
-        return undefined;
-      }
+  const resolveOnRoot = (root: Record<string, unknown>, k: string): unknown => {
+    if (Object.prototype.hasOwnProperty.call(root, k)) {
+      return root[k];
     }
-    return cur;
+    if (k.includes('.') || k.startsWith('/')) {
+      const parts = k.startsWith('/')
+        ? k.slice(1).split('/').filter(Boolean)
+        : k.split('.').map((s) => s.trim()).filter(Boolean);
+      let cur: unknown = root;
+      for (const part of parts) {
+        if (
+          cur &&
+          typeof cur === 'object' &&
+          part in (cur as Record<string, unknown>)
+        ) {
+          cur = (cur as Record<string, unknown>)[part];
+        } else {
+          return undefined;
+        }
+      }
+      return cur;
+    }
+    return undefined;
+  };
+
+  const direct = resolveOnRoot(vars, key);
+  if (direct !== undefined) return direct;
+
+  if (
+    !key.startsWith('stat_data.') &&
+    !key.startsWith('/stat_data/') &&
+    vars.stat_data &&
+    typeof vars.stat_data === 'object' &&
+    !Array.isArray(vars.stat_data)
+  ) {
+    return resolveOnRoot(vars.stat_data as Record<string, unknown>, key);
   }
   return undefined;
+}
+
+function isPlainVarRecord(val: unknown): val is Record<string, unknown> {
+  return Boolean(val && typeof val === 'object' && !Array.isArray(val));
 }
 
 function readStoredTavernVars(): Record<string, unknown> {
@@ -3773,10 +3800,107 @@ function readStoredTavernVars(): Record<string, unknown> {
   }
 }
 
+function synchronizeProtagonistVonBetweenRoots(
+  prevVars: Record<string, unknown>,
+  nextVars: Record<string, unknown>,
+): Record<string, unknown> {
+  const cloned: Record<string, unknown> = { ...nextVars };
+  const prevTopMc = isPlainVarRecord(prevVars['Nhân vật chính'])
+    ? prevVars['Nhân vật chính']
+    : undefined;
+  const prevStatData = isPlainVarRecord(prevVars.stat_data)
+    ? prevVars.stat_data
+    : undefined;
+  const prevStatMc =
+    prevStatData && isPlainVarRecord(prevStatData['Nhân vật chính'])
+      ? prevStatData['Nhân vật chính']
+      : undefined;
+
+  const nextTopMc = isPlainVarRecord(cloned['Nhân vật chính'])
+    ? { ...cloned['Nhân vật chính'] }
+    : undefined;
+  const nextStatData = isPlainVarRecord(cloned.stat_data)
+    ? { ...cloned.stat_data }
+    : undefined;
+  const nextStatMc =
+    nextStatData && isPlainVarRecord(nextStatData['Nhân vật chính'])
+      ? { ...nextStatData['Nhân vật chính'] }
+      : undefined;
+
+  const prevTopVon = prevTopMc ? prevTopMc['Vốn'] : undefined;
+  const prevStatVon = prevStatMc ? prevStatMc['Vốn'] : undefined;
+  const nextTopVon = nextTopMc ? nextTopMc['Vốn'] : undefined;
+  const nextStatVon = nextStatMc ? nextStatMc['Vốn'] : undefined;
+  const nextFlatVon = Object.prototype.hasOwnProperty.call(
+    cloned,
+    'Nhân vật chính.Vốn',
+  )
+    ? cloned['Nhân vật chính.Vốn']
+    : undefined;
+
+  if (
+    nextTopVon === undefined &&
+    nextStatVon === undefined &&
+    nextFlatVon === undefined
+  ) {
+    return cloned;
+  }
+
+  let resolvedVon: unknown;
+  const statChanged =
+    nextStatVon !== undefined && nextStatVon !== prevStatVon;
+  const topChanged = nextTopVon !== undefined && nextTopVon !== prevTopVon;
+  const flatChanged =
+    nextFlatVon !== undefined &&
+    nextFlatVon !== prevVars['Nhân vật chính.Vốn'];
+
+  if (statChanged && !topChanged) {
+    resolvedVon = nextStatVon;
+  } else if (topChanged && !statChanged) {
+    resolvedVon = nextTopVon;
+  } else if (flatChanged) {
+    resolvedVon = nextFlatVon;
+  } else {
+    resolvedVon =
+      nextStatVon !== undefined
+        ? nextStatVon
+        : nextTopVon !== undefined
+          ? nextTopVon
+          : nextFlatVon;
+  }
+
+  if (resolvedVon === undefined) return cloned;
+
+  const finalTopMc: Record<string, unknown> = nextTopMc ? { ...nextTopMc } : {};
+  finalTopMc['Vốn'] = resolvedVon;
+  cloned['Nhân vật chính'] = finalTopMc;
+
+  const finalStatData: Record<string, unknown> = nextStatData
+    ? { ...nextStatData }
+    : {};
+  const finalStatMc: Record<string, unknown> = nextStatMc
+    ? { ...nextStatMc }
+    : {};
+  finalStatMc['Vốn'] = resolvedVon;
+  finalStatData['Nhân vật chính'] = finalStatMc;
+  cloned.stat_data = finalStatData;
+
+  if (Object.prototype.hasOwnProperty.call(cloned, 'Nhân vật chính.Vốn')) {
+    cloned['Nhân vật chính.Vốn'] = resolvedVon;
+  }
+
+  return cloned;
+}
+
 function writeStoredTavernVars(vars: Record<string, unknown>): void {
+  const prevVars = readStoredTavernVars();
+  const syncedVars = synchronizeProtagonistVonBetweenRoots(prevVars, vars);
   try {
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(TAVERN_HELPER_VARS_STORAGE_KEY, JSON.stringify(vars));
+      localStorage.setItem(
+        TAVERN_HELPER_VARS_STORAGE_KEY,
+        JSON.stringify(syncedVars),
+      );
     }
   } catch {
     // Ignore quota errors
@@ -3907,6 +4031,19 @@ function setCardVarAtPath(
     return true;
   }
   cur[last] = value;
+  const normalizedPath = parts.join('.').toLowerCase();
+  if (normalizedPath === 'nhân vật chính.vốn') {
+    const sd = isPlainVarRecord(root.stat_data) ? root.stat_data : (root.stat_data = {});
+    const mc = isPlainVarRecord(sd['Nhân vật chính'])
+      ? sd['Nhân vật chính']
+      : (sd['Nhân vật chính'] = {});
+    mc['Vốn'] = value;
+  } else if (normalizedPath === 'stat_data.nhân vật chính.vốn') {
+    const mc = isPlainVarRecord(root['Nhân vật chính'])
+      ? root['Nhân vật chính']
+      : (root['Nhân vật chính'] = {});
+    mc['Vốn'] = value;
+  }
   return true;
 }
 
@@ -4790,6 +4927,134 @@ function createSafeStCompatProxy<T extends object>(target: T, label: string): T 
   });
 }
 
+function parseCardFundsInteger(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return Math.round(raw);
+  }
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const numMatch = trimmed.match(/-?[\d.,]+/);
+  if (!numMatch) return null;
+  let token = numMatch[0];
+  if (/^-?\d{1,3}(?:\.\d{3})+$/.test(token)) {
+    token = token.replace(/\./g, '');
+  } else if (/^-?\d{1,3}(?:,\d{3})+$/.test(token)) {
+    token = token.replace(/,/g, '');
+  } else {
+    const lastDot = token.lastIndexOf('.');
+    const lastComma = token.lastIndexOf(',');
+    if (lastDot !== -1 && lastComma !== -1) {
+      if (lastDot > lastComma) {
+        token = token.replace(/,/g, '');
+      } else {
+        token = token.replace(/\./g, '').replace(',', '.');
+      }
+    } else if (lastComma !== -1) {
+      token = token.replace(/,/g, '.');
+    }
+  }
+  const parsed = Number(token);
+  return Number.isFinite(parsed) ? Math.round(parsed) : null;
+}
+
+const CARD_FUNDS_CURRENCY_KEY_RE =
+  /(?:vốn|tiền(?:\s*mặt)?|số\s*dư|quỹ|ngân\s*hàng|tài\s*sản|balance|money|cash|funds)/i;
+
+function resolveCardFundsInteger(
+  rawVars: Record<string, unknown>,
+  statData: Record<string, unknown>,
+): number {
+  const candidates: unknown[] = [];
+  const sdMc = isPlainVarRecord(statData['Nhân vật chính'])
+    ? (statData['Nhân vật chính'] as Record<string, unknown>)
+    : undefined;
+  const rawMc = isPlainVarRecord(rawVars['Nhân vật chính'])
+    ? (rawVars['Nhân vật chính'] as Record<string, unknown>)
+    : undefined;
+  if (sdMc) candidates.push(sdMc['Vốn']);
+  if (rawMc) candidates.push(rawMc['Vốn']);
+  if (Object.prototype.hasOwnProperty.call(rawVars, 'Nhân vật chính.Vốn')) {
+    candidates.push(rawVars['Nhân vật chính.Vốn']);
+  }
+
+  for (const cand of candidates) {
+    const parsed = parseCardFundsInteger(cand);
+    if (parsed !== null) return parsed;
+  }
+
+  const probeGroups = [
+    sdMc,
+    rawMc,
+    statData,
+    rawVars,
+    isPlainVarRecord(statData['Tài khoản'])
+      ? (statData['Tài khoản'] as Record<string, unknown>)
+      : undefined,
+    isPlainVarRecord(statData['Tài sản'])
+      ? (statData['Tài sản'] as Record<string, unknown>)
+      : undefined,
+    isPlainVarRecord(statData['Chỉ số chung'])
+      ? (statData['Chỉ số chung'] as Record<string, unknown>)
+      : undefined,
+  ];
+  for (const grp of probeGroups) {
+    if (!grp) continue;
+    for (const [k, v] of Object.entries(grp)) {
+      if (k === 'stat_data' || !CARD_FUNDS_CURRENCY_KEY_RE.test(k)) continue;
+      if (typeof v === 'number' || typeof v === 'string') {
+        const parsed = parseCardFundsInteger(v);
+        if (parsed !== null) return parsed;
+      }
+    }
+  }
+  return 0;
+}
+
+function buildCardMvuStatData(
+  varsOverride?: Record<string, unknown>,
+): Record<string, unknown> {
+  const rawVars = varsOverride ?? readStoredTavernVars();
+  const statData: Record<string, unknown> = {};
+
+  for (const [k, v] of Object.entries(rawVars)) {
+    if (k === 'stat_data' || k === 'Nhân vật chính.Vốn') continue;
+    statData[k] =
+      v && typeof v === 'object' ? deepCloneCardVars(v as Record<string, unknown>) : v;
+  }
+
+  if (isPlainVarRecord(rawVars.stat_data)) {
+    for (const [k, v] of Object.entries(rawVars.stat_data)) {
+      if (isPlainVarRecord(v) && isPlainVarRecord(statData[k])) {
+        statData[k] = {
+          ...(statData[k] as Record<string, unknown>),
+          ...deepCloneCardVars(v),
+        };
+      } else {
+        statData[k] =
+          v && typeof v === 'object' ? deepCloneCardVars(v as Record<string, unknown>) : v;
+      }
+    }
+  }
+
+  const fundsInt = resolveCardFundsInteger(rawVars, statData);
+  const mcGroup = isPlainVarRecord(statData['Nhân vật chính'])
+    ? { ...(statData['Nhân vật chính'] as Record<string, unknown>) }
+    : {};
+  mcGroup['Vốn'] = fundsInt;
+  statData['Nhân vật chính'] = mcGroup;
+
+  return statData;
+}
+
+function buildCardMvuEnvelope(
+  varsOverride?: Record<string, unknown>,
+): { stat_data: Record<string, unknown> } {
+  return {
+    stat_data: buildCardMvuStatData(varsOverride),
+  };
+}
+
 export function getLiveArkCardContextSnapshot(): {
   name1: string;
   name2: string;
@@ -4801,6 +5066,7 @@ export function getLiveArkCardContextSnapshot(): {
     if (!snap) return null;
     const name1 = snap.playerName?.trim() || 'Người chơi';
     const name2 = snap.charName?.trim() || 'Thế giới';
+    const currentStatData = buildCardMvuStatData();
     const chat: Array<Record<string, unknown>> = [];
     for (const turn of snap.turns || []) {
       if (turn?.user && turn.user.trim()) {
@@ -4810,6 +5076,8 @@ export function getLiveArkCardContextSnapshot(): {
           is_system: false,
           mes: turn.user,
           extra: {},
+          swipe_id: 0,
+          variables: [{ stat_data: deepCloneCardVars(currentStatData) }],
         });
       }
       if (turn?.assistant && turn.assistant.trim()) {
@@ -4819,6 +5087,8 @@ export function getLiveArkCardContextSnapshot(): {
           is_system: false,
           mes: turn.assistant,
           extra: {},
+          swipe_id: 0,
+          variables: [{ stat_data: deepCloneCardVars(currentStatData) }],
         });
       }
     }
@@ -5008,6 +5278,7 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
     const snap = liveArkContextProvider?.();
     const playerName = snap?.playerName?.trim() || 'User';
     const charName = snap?.charName?.trim() || 'Character';
+    const currentStatData = buildCardMvuStatData();
     const out: Array<Record<string, unknown>> = [];
     for (const turn of snap?.turns || []) {
       if (turn?.user && turn.user.trim()) {
@@ -5017,6 +5288,8 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
           is_system: false,
           mes: turn.user,
           extra: {},
+          swipe_id: 0,
+          variables: [{ stat_data: deepCloneCardVars(currentStatData) }],
         });
       }
       if (turn?.assistant && turn.assistant.trim()) {
@@ -5026,10 +5299,12 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
           is_system: false,
           mes: turn.assistant,
           extra: {},
+          swipe_id: 0,
+          variables: [{ stat_data: deepCloneCardVars(currentStatData) }],
         });
       }
     }
-    return { out, playerName, charName, snap };
+    return { out, playerName, charName, snap, currentStatData };
   };
 
   const setExtensionPromptRaw = (
@@ -5087,7 +5362,23 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
   }
 
   const getContext = () => {
-    const { out, playerName, charName, snap } = buildChatEntries();
+    const { out, playerName, charName, snap, currentStatData } = buildChatEntries();
+    const mvuEnvelope = { stat_data: currentStatData };
+    const storedMeta = isPlainVarRecord(win.__arkChatMetadata)
+      ? win.__arkChatMetadata
+      : {};
+    const storedMetaVars = isPlainVarRecord(storedMeta.variables)
+      ? storedMeta.variables
+      : {};
+    const liveChatMetadata = {
+      ...storedMeta,
+      variables: {
+        ...storedMetaVars,
+        stat_data: deepCloneCardVars(currentStatData),
+      },
+    };
+    win.__arkChatMetadata = liveChatMetadata;
+    const rawVars = readStoredTavernVars();
     return createSafeStCompatProxy(
       {
         chat: out,
@@ -5114,7 +5405,10 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
         extensionSettings: win.__arkExtensionSettings || {},
         extensionPrompts: win.extension_prompts || {},
         extension_prompts: win.extension_prompts || {},
-        variables: readStoredTavernVars(),
+        variables: {
+          ...rawVars,
+          ...mvuEnvelope,
+        },
         saveSettingsDebounced,
         saveChat: async () => {},
         reloadCurrentChat: async () => {},
@@ -5123,8 +5417,8 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
         eventSource: win.eventSource || sharedEventSource,
         event_types: { ...STANDARD_TAVERN_EVENTS },
         eventTypes: { ...STANDARD_TAVERN_EVENTS },
-        chatMetadata: {},
-        chat_metadata: {},
+        chatMetadata: liveChatMetadata,
+        chat_metadata: liveChatMetadata,
         onlineStatus: 'connected',
         callGenericPopup: async () => null,
         substituteParams: (text: string) =>
@@ -5194,6 +5488,16 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
       enumerable: true,
       get: () => getContext().name2,
     },
+    chatMetadata: {
+      configurable: true,
+      enumerable: true,
+      get: () => getContext().chatMetadata,
+    },
+    chat_metadata: {
+      configurable: true,
+      enumerable: true,
+      get: () => getContext().chat_metadata,
+    },
   });
   if (!('isArkCompatStub' in stObj)) {
     stObj.isArkCompatStub = true;
@@ -5201,13 +5505,36 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
   win.SillyTavern = createSafeStCompatProxy(stObj, 'SillyTavern');
 
   const getVariables = createSafeStCompatProxy(
-    () => readStoredTavernVars(),
+    (option?: unknown): Record<string, unknown> => {
+      const rawVars = readStoredTavernVars();
+      const envelope = buildCardMvuEnvelope(rawVars);
+      const optType =
+        option && typeof option === 'object'
+          ? (option as { type?: unknown }).type
+          : undefined;
+      if (optType === 'chat' || optType === 'message') {
+        return envelope;
+      }
+      return {
+        ...rawVars,
+        ...envelope,
+      };
+    },
     'getVariables',
   );
   const replaceVariables = createSafeStCompatProxy(
-    (vars: Record<string, unknown>) => {
+    (vars: Record<string, unknown>, _option?: unknown) => {
       if (vars && typeof vars === 'object') {
-        writeStoredTavernVars(vars);
+        if (isPlainVarRecord(vars.stat_data)) {
+          const cur = readStoredTavernVars();
+          writeStoredTavernVars({
+            ...cur,
+            ...vars,
+            stat_data: deepCloneCardVars(vars.stat_data),
+          });
+        } else {
+          writeStoredTavernVars(vars);
+        }
       }
     },
     'replaceVariables',
@@ -5218,14 +5545,16 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
     }
   };
   const getChatMessages = () => {
-    const { out } = buildChatEntries();
+    const { out, currentStatData } = buildChatEntries();
     return out.map((entry, idx) => ({
       message_id: idx,
       name: String(entry.name || ''),
       role: entry.is_user ? 'user' : 'assistant',
       is_hidden: false,
       message: String(entry.mes || ''),
-      data: {},
+      swipe_id: 0,
+      variables: [{ stat_data: deepCloneCardVars(currentStatData) }],
+      data: { stat_data: deepCloneCardVars(currentStatData) },
     }));
   };
   const getLastMessageId = () => Math.max(0, buildChatEntries().out.length - 1);
@@ -5508,10 +5837,10 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
         return win.extension_prompts || {};
       },
       get chatMetadata() {
-        return {};
+        return getContext().chatMetadata;
       },
       get chat_metadata() {
-        return {};
+        return getContext().chat_metadata;
       },
       saveSettingsDebounced,
       setExtensionPrompt,
@@ -5671,6 +6000,68 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
       use: () => cp32V5Stub,
     };
     winRecord.CP32V5 = cp32V5Stub;
+  }
+
+  if (!winRecord.Mvu) {
+    winRecord.Mvu = createSafeStCompatProxy(
+      {
+        events: {
+          VARIABLE_INITIALIZED: 'mvu_variable_initialized',
+          VARIABLE_UPDATE_STARTED: 'mvu_variable_update_started',
+          VARIABLE_UPDATE_ENDED: 'mvu_variable_update_ended',
+          SINGLE_VARIABLE_UPDATED: 'mvu_single_variable_updated',
+        },
+        getMvuData: (_options?: unknown) => buildCardMvuEnvelope(),
+        replaceMvuData: async (data: unknown) => {
+          if (data && typeof data === 'object') {
+            const rec = data as Record<string, unknown>;
+            const nextStat = isPlainVarRecord(rec.stat_data)
+              ? rec.stat_data
+              : rec;
+            const cur = readStoredTavernVars();
+            writeStoredTavernVars({
+              ...cur,
+              stat_data: deepCloneCardVars(nextStat),
+            });
+          }
+        },
+        getMvuVariable: (
+          data: unknown,
+          path: string,
+          opts?: { default_value?: unknown },
+        ) => {
+          const rec = isPlainVarRecord(data) ? data : undefined;
+          const root =
+            rec && isPlainVarRecord(rec.stat_data)
+              ? rec.stat_data
+              : rec || buildCardMvuStatData();
+          const val = lookupCardVarByPath(root, path);
+          return val !== undefined ? val : opts?.default_value;
+        },
+        setMvuVariable: async (
+          data: unknown,
+          path: string,
+          value: unknown,
+        ) => {
+          const cur = readStoredTavernVars();
+          const nextStat = buildCardMvuStatData(cur);
+          setCardVarAtPath(nextStat, path, value);
+          setCardVarAtPath(cur, path, value, { preferFlatIfPresent: true });
+          writeStoredTavernVars({
+            ...cur,
+            stat_data: nextStat,
+          });
+          if (isPlainVarRecord(data)) {
+            const targetRoot = isPlainVarRecord(data.stat_data)
+              ? data.stat_data
+              : data;
+            setCardVarAtPath(targetRoot, path, value);
+          }
+          return true;
+        },
+      },
+      'Mvu',
+    );
   }
 
   win.__arkMainPolyfillsInstalled = true;

@@ -326,7 +326,9 @@ import {
   type MemoryBackfillProgress,
 } from './utils/api';
 import {
+  applyCardCurrencyOverride,
   extractMvuStateFromText,
+  formatCardCurrencyAmount,
   getMvuEligibility,
   mergeMvuSnapshotPreservingHistory,
   resolveLatestDynamicStatusFromMvu,
@@ -9019,10 +9021,30 @@ export default function App() {
         card.firstMes ||
         card.alternateGreetings[0] ||
         `Chào mừng đến với ${card.name}. Hãy nhập thiết lập hoặc hành động mở đầu của bạn.`;
-      const resolvedFirstMes = applyCharacterCardTemplateMacros(fallbackGreeting, {
-        userName: payload.userName,
-        charName: card.name,
-      });
+      const hasCustomStartingFunds =
+        typeof payload.startingFundsAmount === 'number' &&
+        Number.isFinite(payload.startingFundsAmount) &&
+        payload.startingFundsAmount > 0;
+      const startingFundsUnit = (payload.startingFundsUnit || 'NDT').trim() || 'NDT';
+      const formattedStartingFunds = hasCustomStartingFunds
+        ? formatCardCurrencyAmount(payload.startingFundsAmount!, startingFundsUnit)
+        : '';
+
+      const baseResolvedFirstMes = applyCharacterCardTemplateMacros(
+        fallbackGreeting,
+        {
+          userName: payload.userName,
+          charName: card.name,
+        },
+      );
+      const isInteractiveFirstMes = Boolean(
+        card.hasInteractiveHtml ||
+          /<!doctype|<html|<script\b/i.test(baseResolvedFirstMes),
+      );
+      const resolvedFirstMes =
+        formattedStartingFunds && !isInteractiveFirstMes
+          ? `${baseResolvedFirstMes.trimEnd()}\n\n> 💰 **Vốn khởi điểm do người chơi thiết lập:** ${formattedStartingFunds}`
+          : baseResolvedFirstMes;
 
       let parsedGender = '';
       let parsedAge = '';
@@ -9041,6 +9063,10 @@ export default function App() {
         }
       }
 
+      const startingFundsRuleNote = formattedStartingFunds
+        ? `[VỐN KHỞI ĐIỂM DO NGƯỜI CHƠI THIẾT LẬP: Nhân vật chính bắt đầu với ${formattedStartingFunds}. Bắt buộc sử dụng đúng số vốn này trong mọi diễn biến và trạng thái biến số của Card, thay thế cho mọi mức tiền mặc định nhỏ hơn của Card (như 2.000 tệ).]`
+        : '';
+
       const nextPlayer: PlayerInfo = {
         name: payload.userName || '',
         pronoun: '',
@@ -9049,8 +9075,18 @@ export default function App() {
         gender: parsedGender,
         age: parsedAge,
         backstory: payload.userBackground || '',
+        ...(startingFundsRuleNote ? { personalRules: startingFundsRuleNote } : {}),
         absentAtStart: false,
       };
+
+      const scenarioWithFunds = formattedStartingFunds
+        ? [
+            card.scenario?.trim() || '',
+            `[Vốn khởi điểm của {{user}}: ${formattedStartingFunds} — dùng con số này thay cho mức mặc định ban đầu của Card.]`,
+          ]
+            .filter(Boolean)
+            .join('\n\n')
+        : card.scenario || '';
 
       const nextWorld: WorldInfo = {
         name: card.name,
@@ -9060,7 +9096,7 @@ export default function App() {
             : 'SillyTavern Character Card',
         setting: card.description || '',
         rules: card.personality || '',
-        openingScenario: card.scenario || '',
+        openingScenario: scenarioWithFunds,
         ...(card.lorebookEntries.length > 0
           ? { lorebook: deepCloneSafe(card.lorebookEntries) }
           : {}),
@@ -9069,7 +9105,7 @@ export default function App() {
           roleMode: payload.roleMode,
           ...(card.description ? { description: card.description } : {}),
           ...(card.personality ? { personality: card.personality } : {}),
-          ...(card.scenario ? { scenario: card.scenario } : {}),
+          ...(scenarioWithFunds ? { scenario: scenarioWithFunds } : {}),
           ...(card.systemPrompt ? { systemPrompt: card.systemPrompt } : {}),
           ...(card.postHistoryInstructions
             ? { postHistoryInstructions: card.postHistoryInstructions }
@@ -9087,12 +9123,19 @@ export default function App() {
 
       const mergedRegexCount = card.regexRules.length;
       const embeddedScriptCount = card.embeddedScripts?.length || 0;
-      const initialCardVars = parseAndApplyCardVariableUpdates(
-        [card.systemPrompt, card.postHistoryInstructions, resolvedFirstMes]
+      const parsedRawCardVars = parseAndApplyCardVariableUpdates(
+        [card.systemPrompt, card.postHistoryInstructions, baseResolvedFirstMes]
           .filter(Boolean)
           .join('\n'),
         card.initialVariables ? deepCloneSafe(card.initialVariables) : {},
       ).nextVars;
+      let initialCardVars = hasCustomStartingFunds
+        ? applyCardCurrencyOverride(
+            parsedRawCardVars,
+            payload.startingFundsAmount!,
+            startingFundsUnit,
+          )
+        : parsedRawCardVars;
 
       const nextMemory = createDefaultMemoryConfig({
         enabled: cur.memory?.enabled,
@@ -9118,7 +9161,9 @@ export default function App() {
       });
       const freshPhone = createDefaultShowbizPhoneState();
 
-      const initialTurnMvuState = (() => {
+      const buildInitialCardMvuSnapshot = (
+        vars: Record<string, unknown>,
+      ): MvuSnapshot | undefined => {
         const seedSource = [
           card.systemPrompt,
           card.postHistoryInstructions,
@@ -9129,12 +9174,25 @@ export default function App() {
         const extracted = extractMvuStateFromText(seedSource, {
           flavor: 'sillytavern_card',
           mcName: nextPlayer.name || card.name,
-          cardVars: initialCardVars,
+          cardVars: vars,
         });
         if (extracted) {
+          if (formattedStartingFunds) {
+            return {
+              ...extracted,
+              vitals: {
+                ...(extracted.vitals || {
+                  hp: { current: 100, max: 100 },
+                  qi: { current: 100, max: 100 },
+                }),
+                currency: formattedStartingFunds,
+              },
+              statData: deepCloneSafe(vars),
+            };
+          }
           return extracted;
         }
-        if (Object.keys(initialCardVars).length > 0) {
+        if (Object.keys(vars).length > 0 || formattedStartingFunds) {
           return {
             destiny: {
               name: nextPlayer.name || card.name,
@@ -9144,14 +9202,25 @@ export default function App() {
               fortune: '',
               location: nextWorld.region || '',
             },
+            ...(formattedStartingFunds
+              ? {
+                  vitals: {
+                    hp: { current: 100, max: 100 },
+                    qi: { current: 100, max: 100 },
+                    currency: formattedStartingFunds,
+                  },
+                }
+              : {}),
             techniques: [],
             inventory: [],
             relations: [],
-            statData: deepCloneSafe(initialCardVars),
+            statData: deepCloneSafe(vars),
           } satisfies MvuSnapshot;
         }
         return undefined;
-      })();
+      };
+
+      let initialTurnMvuState = buildInitialCardMvuSnapshot(initialCardVars);
 
       const initialTurn: Turn = {
         id: `turn_stcard_${Date.now()}`,
@@ -9248,6 +9317,24 @@ export default function App() {
               scriptErr,
             );
           }
+        }
+        if (hasCustomStartingFunds) {
+          const postScriptVars = readStoredTavernHelperVars();
+          initialCardVars = applyCardCurrencyOverride(
+            Object.keys(postScriptVars).length > 0 ? postScriptVars : initialCardVars,
+            payload.startingFundsAmount!,
+            startingFundsUnit,
+          );
+          initialTurnMvuState = buildInitialCardMvuSnapshot(initialCardVars);
+          if (initialTurnMvuState) {
+            initialTurn.mvuState = initialTurnMvuState;
+          }
+          newSlot.turns = deepCloneSafe([initialTurn]);
+          newSlot.cardVars = deepCloneSafe(initialCardVars);
+          nextState.turns = [initialTurn];
+          nextState.cardVars = initialCardVars;
+          nextState.slots = [newSlot, ...(cur.slots || [])];
+          syncCardSessionStores(nextWorld, initialCardVars);
         }
       }
 
