@@ -260,6 +260,7 @@ import {
 } from './utils/sillyTavernCard';
 import {
   ensureSillyTavernMainWindowPolyfills,
+  hydrateTavernHelperStorage,
   installFloatingScriptWidgetsDraggableObserver,
   parseAndApplyCardVariableUpdates,
   readStoredTavernHelperVars,
@@ -1777,8 +1778,12 @@ export default function App() {
   }, [showBanner]);
 
   // Register live Ark Lite context provider, SillyTavern/TavernHelper polyfills,
-  // draggable floating widget observer, and auto-run enabled Tavern Helper Scripts on startup.
+  // draggable floating widget observer, then restore Tavern Helper Scripts from IndexedDB
+  // before safely auto-running enabled scripts.
   useEffect(() => {
+    let cancelled = false;
+    let runTimer: number | null = null;
+
     registerArkTavernContextProvider(() => {
       const cur = stateRef.current;
       return {
@@ -1791,11 +1796,48 @@ export default function App() {
     });
     ensureSillyTavernMainWindowPolyfills();
     installFloatingScriptWidgetsDraggableObserver();
-    const runTimer = window.setTimeout(() => {
-      runEnabledTavernHelperScripts();
-    }, 60);
+
+    void (async () => {
+      // Phase 1: Restore saved scripts list & floating widget positions from IndexedDB only
+      const restored = await hydrateTavernHelperStorage();
+      if (cancelled) return;
+      if (!restored.ok && restored.error) {
+        showBanner(restored.error, 'err');
+      }
+
+      // Phase 2: Auto-run each enabled script independently inside try/catch
+      const enabledScripts = restored.scripts.filter((s) => s.enabled);
+      if (enabledScripts.length === 0) return;
+
+      runTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        try {
+          const runResult = runEnabledTavernHelperScripts(restored.scripts);
+          if (runResult.failed.length > 0) {
+            const failedNames = runResult.failed
+              .map((f) => `${f.name} (${f.error})`)
+              .join('; ');
+            showBanner(
+              `Một số Tavern Helper Script gặp lỗi khi tự chạy lại (danh sách script đã lưu vẫn được giữ nguyên): ${failedNames}`,
+              'err',
+            );
+          }
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          console.error('[TavernHelper Startup Auto-Run]', err);
+          showBanner(
+            `Lỗi khi tự chạy Tavern Helper Scripts sau khi tải lại trang (danh sách script đã lưu vẫn được giữ nguyên): ${errMsg}`,
+            'err',
+          );
+        }
+      }, 60);
+    })();
+
     return () => {
-      window.clearTimeout(runTimer);
+      cancelled = true;
+      if (runTimer !== null) {
+        window.clearTimeout(runTimer);
+      }
       registerArkTavernContextProvider(null);
     };
   }, [showBanner]);

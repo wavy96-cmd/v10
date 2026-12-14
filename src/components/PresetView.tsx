@@ -58,6 +58,7 @@ import {
   extractTavernHelperScriptsFromParsed,
   getActiveSillyTavernPreset,
   hasLkPrismMeta,
+  hydrateTavernHelperStorage,
   isKinhGioiPresetPack,
   mergeSillyTavernRegexRules,
   mergeTavernHelperScripts,
@@ -68,10 +69,10 @@ import {
   readStoredTavernHelperScripts,
   restoreArkModulesFromBackup,
   saveArkPnpBackupBeforeSt,
+  saveTavernHelperScripts,
   subscribeSillyTavernRegexRules,
   subscribeTavernHelperScripts,
   writeStoredSillyTavernRegexRules,
-  writeStoredTavernHelperScripts,
   type SillyTavernRegexRule,
   type SillyTavernRegexScope,
   type TavernHelperScriptItem,
@@ -671,10 +672,25 @@ export function PresetView({
     });
   }, []);
 
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+
   useEffect(() => {
-    return subscribeTavernHelperScripts(() => {
+    let cancelled = false;
+    const unsubscribe = subscribeTavernHelperScripts(() => {
       setTavernScripts(readStoredTavernHelperScripts());
     });
+    void hydrateTavernHelperStorage().then((res) => {
+      if (cancelled) return;
+      setTavernScripts(res.scripts);
+      if (!res.ok && res.error) {
+        onNotifyRef.current?.(res.error, 'err');
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, []);
 
   useEffect(
@@ -1498,10 +1514,18 @@ export function PresetView({
     const errorNames: string[] = [];
 
     if (foundScripts.length > 0) {
+      const currentScripts = readStoredTavernHelperScripts();
       const mergedScripts = mergeTavernHelperScripts(
-        tavernScripts,
+        currentScripts,
         foundScripts,
       );
+      // Persist to IndexedDB BEFORE executing imported JS so large (~4-5 MB)
+      // scripts are safely saved even if execution throws an error.
+      const initialSavePromise = saveTavernHelperScripts(
+        mergedScripts.nextScripts,
+      );
+      setTavernScripts(readStoredTavernHelperScripts());
+
       const runTargets = [
         ...mergedScripts.addedScripts,
         ...mergedScripts.updatedScripts,
@@ -1509,21 +1533,39 @@ export function PresetView({
       const runtimeErrors = new Map<string, string>();
       for (const scriptItem of runTargets) {
         if (!scriptItem.enabled) continue;
-        const execRes = executeTavernHelperScriptNow(scriptItem, {
-          force: true,
-        });
-        if (!execRes.ok && execRes.error) {
-          runtimeErrors.set(scriptItem.id, execRes.error);
-          errorNames.push(`${scriptItem.name} (${execRes.error})`);
+        try {
+          const execRes = executeTavernHelperScriptNow(scriptItem, {
+            force: true,
+          });
+          if (!execRes.ok && execRes.error) {
+            runtimeErrors.set(scriptItem.id, execRes.error);
+            errorNames.push(`${scriptItem.name} (${execRes.error})`);
+          }
+        } catch (err) {
+          const errMsg = err instanceof Error ? err.message : String(err);
+          runtimeErrors.set(scriptItem.id, errMsg);
+          errorNames.push(`${scriptItem.name} (${errMsg})`);
         }
       }
-      const scriptsToSave = mergedScripts.nextScripts.map((s) =>
-        runtimeErrors.has(s.id)
-          ? { ...s, lastError: runtimeErrors.get(s.id) }
-          : s,
-      );
-      const savedScripts = writeStoredTavernHelperScripts(scriptsToSave);
-      setTavernScripts(savedScripts);
+
+      const finalSavePromise =
+        runtimeErrors.size > 0
+          ? saveTavernHelperScripts(
+              mergedScripts.nextScripts.map((s) =>
+                runtimeErrors.has(s.id)
+                  ? { ...s, lastError: runtimeErrors.get(s.id) }
+                  : s,
+              ),
+            )
+          : initialSavePromise;
+
+      setTavernScripts(readStoredTavernHelperScripts());
+      void finalSavePromise.then((saveRes) => {
+        if (!saveRes.ok && saveRes.error) {
+          onNotifyRef.current?.(saveRes.error, 'err');
+        }
+      });
+
       summaryParts.push(
         `${foundScripts.length} Tavern Helper Script (+${mergedScripts.addedScripts.length} mới${mergedScripts.updatedScripts.length > 0 ? `, cập nhật ${mergedScripts.updatedScripts.length}` : ''})`,
       );
@@ -1594,17 +1636,27 @@ export function PresetView({
     reader.readAsText(file, 'utf-8');
   };
 
-  const handleToggleTavernScriptEnabled = (scriptId: string) => {
-    const target = tavernScripts.find((s) => s.id === scriptId);
+  const handleToggleTavernScriptEnabled = async (scriptId: string) => {
+    const currentScripts = readStoredTavernHelperScripts();
+    const target = currentScripts.find((s) => s.id === scriptId);
     if (!target) return;
     const willEnable = !target.enabled;
 
     if (!willEnable) {
       clearExecutedTavernHelperScriptFlag(scriptId);
-      const next = tavernScripts.map((s) =>
+      const next = currentScripts.map((s) =>
         s.id === scriptId ? { ...s, enabled: false } : s,
       );
-      setTavernScripts(writeStoredTavernHelperScripts(next));
+      const saveRes = await saveTavernHelperScripts(next);
+      setTavernScripts(saveRes.scripts);
+      if (!saveRes.ok) {
+        onNotify?.(
+          saveRes.error ||
+            'Không thể lưu trạng thái tắt script vào IndexedDB.',
+          'err',
+        );
+        return;
+      }
       onNotify?.(
         `Đã tắt script "${target.name}". Tải lại trang để gỡ hoàn toàn hook hoặc icon đang chạy.`,
       );
@@ -1616,10 +1668,18 @@ export function PresetView({
       enabled: true,
       lastError: undefined,
     };
-    const execRes = executeTavernHelperScriptNow(updatedTarget, {
-      force: true,
-    });
-    const next = tavernScripts.map((s) =>
+    let execRes: { ok: boolean; skipped?: boolean; error?: string };
+    try {
+      execRes = executeTavernHelperScriptNow(updatedTarget, {
+        force: true,
+      });
+    } catch (err) {
+      execRes = {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+    const next = currentScripts.map((s) =>
       s.id === scriptId
         ? {
             ...updatedTarget,
@@ -1627,7 +1687,16 @@ export function PresetView({
           }
         : s,
     );
-    setTavernScripts(writeStoredTavernHelperScripts(next));
+    const saveRes = await saveTavernHelperScripts(next);
+    setTavernScripts(saveRes.scripts);
+    if (!saveRes.ok) {
+      onNotify?.(
+        saveRes.error ||
+          'Không thể lưu trạng thái bật script vào IndexedDB.',
+        'err',
+      );
+      return;
+    }
     if (execRes.ok) {
       onNotify?.(`Đã bật và chạy script "${target.name}" trên cửa sổ chính.`);
     } else {
@@ -1638,11 +1707,20 @@ export function PresetView({
     }
   };
 
-  const handleRerunTavernScript = (scriptId: string) => {
-    const target = tavernScripts.find((s) => s.id === scriptId);
+  const handleRerunTavernScript = async (scriptId: string) => {
+    const currentScripts = readStoredTavernHelperScripts();
+    const target = currentScripts.find((s) => s.id === scriptId);
     if (!target) return;
-    const execRes = executeTavernHelperScriptNow(target, { force: true });
-    const next = tavernScripts.map((s) =>
+    let execRes: { ok: boolean; skipped?: boolean; error?: string };
+    try {
+      execRes = executeTavernHelperScriptNow(target, { force: true });
+    } catch (err) {
+      execRes = {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+    const next = currentScripts.map((s) =>
       s.id === scriptId
         ? {
             ...s,
@@ -1650,7 +1728,16 @@ export function PresetView({
           }
         : s,
     );
-    setTavernScripts(writeStoredTavernHelperScripts(next));
+    const saveRes = await saveTavernHelperScripts(next);
+    setTavernScripts(saveRes.scripts);
+    if (!saveRes.ok) {
+      onNotify?.(
+        saveRes.error ||
+          'Không thể lưu kết quả chạy lại script vào IndexedDB.',
+        'err',
+      );
+      return;
+    }
     if (execRes.ok) {
       onNotify?.(`Đã chạy lại script "${target.name}".`);
     } else {
@@ -1661,18 +1748,36 @@ export function PresetView({
     }
   };
 
-  const handleDeleteTavernScript = (scriptId: string) => {
-    const target = tavernScripts.find((s) => s.id === scriptId);
+  const handleDeleteTavernScript = async (scriptId: string) => {
+    const currentScripts = readStoredTavernHelperScripts();
+    const target = currentScripts.find((s) => s.id === scriptId);
     clearExecutedTavernHelperScriptFlag(scriptId);
-    const next = tavernScripts.filter((s) => s.id !== scriptId);
-    setTavernScripts(writeStoredTavernHelperScripts(next));
+    const next = currentScripts.filter((s) => s.id !== scriptId);
+    const saveRes = await saveTavernHelperScripts(next);
+    setTavernScripts(saveRes.scripts);
+    if (!saveRes.ok) {
+      onNotify?.(
+        saveRes.error || 'Không thể cập nhật IndexedDB sau khi xóa script.',
+        'err',
+      );
+      return;
+    }
     onNotify?.(`Đã xóa script "${target?.name || 'Script'}".`);
   };
 
-  const handleClearAllTavernScripts = () => {
-    tavernScripts.forEach((s) => clearExecutedTavernHelperScriptFlag(s.id));
+  const handleClearAllTavernScripts = async () => {
+    const currentScripts = readStoredTavernHelperScripts();
+    currentScripts.forEach((s) => clearExecutedTavernHelperScriptFlag(s.id));
     setThScriptConfirmClearAll(false);
-    setTavernScripts(writeStoredTavernHelperScripts([]));
+    const saveRes = await saveTavernHelperScripts([]);
+    setTavernScripts(saveRes.scripts);
+    if (!saveRes.ok) {
+      onNotify?.(
+        saveRes.error || 'Không thể xóa danh sách script trong IndexedDB.',
+        'err',
+      );
+      return;
+    }
     onNotify?.(
       'Đã xóa toàn bộ Tavern Helper Script. Tải lại trang để dọn sạch các widget nổi cũ.',
     );

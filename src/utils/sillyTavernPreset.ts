@@ -2581,6 +2581,12 @@ export const TAVERN_HELPER_VARS_STORAGE_KEY = 'ark_lite_tavern_helper_vars_v1';
 export const TAVERN_HELPER_EXT_SETTINGS_KEY =
   'ark_lite_tavern_ext_settings_v1';
 
+export const TAVERN_HELPER_IDB_NAME = 'ark_lite_tavern_helper_db';
+export const TAVERN_HELPER_IDB_VERSION = 1;
+export const TAVERN_HELPER_IDB_STORE = 'kv';
+const TAVERN_HELPER_IDB_SCRIPTS_KEY = 'scripts';
+const TAVERN_HELPER_IDB_WIDGET_POS_KEY = 'widget_positions';
+
 export interface TavernHelperScriptItem {
   id: string;
   name: string;
@@ -2592,6 +2598,28 @@ export interface TavernHelperScriptItem {
   lastError?: string;
 }
 
+export interface TavernHelperSaveResult {
+  ok: boolean;
+  scripts: TavernHelperScriptItem[];
+  storage: 'indexeddb' | 'memory_only';
+  error?: string;
+}
+
+export interface TavernHelperHydrationResult {
+  ok: boolean;
+  scripts: TavernHelperScriptItem[];
+  widgetPositions: Record<string, SavedWidgetPos>;
+  migratedScriptsFromLocalStorage: boolean;
+  migratedWidgetsFromLocalStorage: boolean;
+  error?: string;
+}
+
+interface StoredTavernHelperScriptsRecord {
+  version: number;
+  updatedAt: string;
+  scripts: TavernHelperScriptItem[];
+}
+
 export interface ArkTavernContextSnapshot {
   turns: Array<{ user?: string; assistant?: string; id?: string }>;
   playerName?: string;
@@ -2601,8 +2629,177 @@ export interface ArkTavernContextSnapshot {
 }
 
 let cachedTavernHelperScripts: TavernHelperScriptItem[] | null = null;
+let cachedWidgetPositions: Record<string, SavedWidgetPos> | null = null;
+let tavernHelperStorageHydrated = false;
+let tavernHelperHydrationPromise: Promise<TavernHelperHydrationResult> | null =
+  null;
+let tavernHelperScriptsMutationVersion = 0;
+let tavernHelperDbPromise: Promise<IDBDatabase> | null = null;
+let tavernHelperScriptsWriteQueue: Promise<unknown> = Promise.resolve();
+let tavernHelperWidgetPosWriteQueue: Promise<unknown> = Promise.resolve();
+
 const tavernHelperScriptListeners = new Set<() => void>();
 let liveArkContextProvider: (() => ArkTavernContextSnapshot) | null = null;
+
+function formatTavernHelperStorageError(
+  err: unknown,
+  actionLabel: string,
+  payloadBytes?: number,
+): string {
+  const errName =
+    err && typeof err === 'object' && 'name' in err
+      ? String((err as { name?: unknown }).name || '')
+      : '';
+  const errMsg = err instanceof Error ? err.message : String(err || '');
+  const sizeHint =
+    typeof payloadBytes === 'number' && payloadBytes > 0
+      ? ` (~${(payloadBytes / (1024 * 1024)).toFixed(2)} MB)`
+      : '';
+
+  if (
+    /QuotaExceededError|NS_ERROR_DOM_QUOTA_REACHED|quota/i.test(
+      `${errName} ${errMsg}`,
+    )
+  ) {
+    return `Không thể ${actionLabel}${sizeHint} vào IndexedDB vì bộ nhớ trình duyệt đã đầy (QuotaExceededError). Hãy giải phóng dung lượng trình duyệt hoặc xóa bớt script cũ.`;
+  }
+  if (
+    /SecurityError|InvalidStateError|indexedDB_unavailable/i.test(
+      `${errName} ${errMsg}`,
+    )
+  ) {
+    return `Không thể ${actionLabel}${sizeHint} vì trình duyệt đang chặn IndexedDB (ví dụ chế độ ẩn danh hoặc hạn chế lưu trữ). Chi tiết: ${errMsg || errName}`;
+  }
+  return `Lỗi IndexedDB khi ${actionLabel}${sizeHint}: ${errMsg || errName || 'Không rõ nguyên nhân'}`;
+}
+
+function estimateScriptsPayloadBytes(scripts: TavernHelperScriptItem[]): number {
+  let chars = 0;
+  for (const s of scripts) {
+    chars += (s.content?.length || 0) + (s.name?.length || 0) + (s.info?.length || 0) + 128;
+  }
+  // UTF-16 in JS / IndexedDB structured clone approximates ~1-2 bytes per char
+  return chars;
+}
+
+function openTavernHelperDb(): Promise<IDBDatabase> {
+  if (typeof indexedDB === 'undefined') {
+    return Promise.reject(
+      new Error('indexedDB_unavailable: Trình duyệt không hỗ trợ IndexedDB.'),
+    );
+  }
+  if (tavernHelperDbPromise) {
+    return tavernHelperDbPromise;
+  }
+
+  tavernHelperDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+    let request: IDBOpenDBRequest;
+    try {
+      request = indexedDB.open(
+        TAVERN_HELPER_IDB_NAME,
+        TAVERN_HELPER_IDB_VERSION,
+      );
+    } catch (err) {
+      tavernHelperDbPromise = null;
+      reject(err);
+      return;
+    }
+
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(TAVERN_HELPER_IDB_STORE)) {
+        db.createObjectStore(TAVERN_HELPER_IDB_STORE);
+      }
+    };
+
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => {
+        db.close();
+        tavernHelperDbPromise = null;
+      };
+      db.onclose = () => {
+        tavernHelperDbPromise = null;
+      };
+      resolve(db);
+    };
+
+    request.onerror = () => {
+      tavernHelperDbPromise = null;
+      reject(
+        request.error ||
+          new Error('Không thể mở cơ sở dữ liệu IndexedDB của Tavern Helper.'),
+      );
+    };
+
+    request.onblocked = () => {
+      tavernHelperDbPromise = null;
+      reject(
+        new Error(
+          'Kết nối IndexedDB bị chặn bởi tab khác đang mở cùng trang.',
+        ),
+      );
+    };
+  });
+
+  return tavernHelperDbPromise;
+}
+
+async function idbGetTavernHelperValue<T>(key: string): Promise<T | undefined> {
+  const db = await openTavernHelperDb();
+  return new Promise<T | undefined>((resolve, reject) => {
+    let tx: IDBTransaction;
+    try {
+      tx = db.transaction(TAVERN_HELPER_IDB_STORE, 'readonly');
+    } catch (err) {
+      tavernHelperDbPromise = null;
+      reject(err);
+      return;
+    }
+    const store = tx.objectStore(TAVERN_HELPER_IDB_STORE);
+    const req = store.get(key);
+    let value: T | undefined;
+    req.onsuccess = () => {
+      value = req.result as T | undefined;
+    };
+    req.onerror = () => {
+      reject(req.error || new Error(`Không thể đọc khóa "${key}" từ IndexedDB.`));
+    };
+    tx.oncomplete = () => resolve(value);
+    tx.onerror = () => {
+      reject(tx.error || new Error(`Giao dịch đọc "${key}" trong IndexedDB thất bại.`));
+    };
+    tx.onabort = () => {
+      reject(tx.error || new Error(`Giao dịch đọc "${key}" trong IndexedDB bị hủy.`));
+    };
+  });
+}
+
+async function idbSetTavernHelperValue<T>(key: string, value: T): Promise<void> {
+  const db = await openTavernHelperDb();
+  return new Promise<void>((resolve, reject) => {
+    let tx: IDBTransaction;
+    try {
+      tx = db.transaction(TAVERN_HELPER_IDB_STORE, 'readwrite');
+    } catch (err) {
+      tavernHelperDbPromise = null;
+      reject(err);
+      return;
+    }
+    const store = tx.objectStore(TAVERN_HELPER_IDB_STORE);
+    const req = store.put(value, key);
+    req.onerror = () => {
+      reject(req.error || new Error(`Không thể ghi khóa "${key}" vào IndexedDB.`));
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => {
+      reject(tx.error || new Error(`Giao dịch ghi "${key}" vào IndexedDB thất bại.`));
+    };
+    tx.onabort = () => {
+      reject(tx.error || new Error(`Giao dịch ghi "${key}" vào IndexedDB bị hủy.`));
+    };
+  });
+}
 
 export function registerArkTavernContextProvider(
   provider: (() => ArkTavernContextSnapshot) | null,
@@ -2809,66 +3006,348 @@ export function extractTavernHelperScriptsFromParsed(
   return out;
 }
 
+function normalizeStoredTavernHelperScripts(
+  scripts: unknown,
+): TavernHelperScriptItem[] {
+  if (!Array.isArray(scripts)) return [];
+  const normalized: TavernHelperScriptItem[] = [];
+  const seenIds = new Set<string>();
+  scripts.forEach((rawItem, idx) => {
+    if (!rawItem || typeof rawItem !== 'object') return;
+    const item = rawItem as Partial<TavernHelperScriptItem>;
+    if (typeof item.content !== 'string' || !item.content.trim()) {
+      return;
+    }
+    let id =
+      (typeof item.id === 'string' ? item.id.trim() : '') ||
+      `th_script_${Date.now()}_${idx}`;
+    if (seenIds.has(id)) id = `${id}_${idx}`;
+    seenIds.add(id);
+    normalized.push({
+      id,
+      name:
+        (typeof item.name === 'string' && item.name.trim()
+          ? item.name.trim()
+          : `Script #${idx + 1}`
+        ).slice(0, 120),
+      content: item.content,
+      enabled: Boolean(item.enabled),
+      type:
+        (typeof item.type === 'string' && item.type.trim()
+          ? item.type.trim()
+          : 'script'),
+      ...(typeof item.info === 'string' && item.info.trim()
+        ? { info: item.info }
+        : {}),
+      importedAt:
+        typeof item.importedAt === 'string' && item.importedAt.trim()
+          ? item.importedAt
+          : new Date().toISOString(),
+      ...(typeof item.lastError === 'string' && item.lastError.trim()
+        ? { lastError: item.lastError }
+        : {}),
+    });
+  });
+  return normalized;
+}
+
+function readLegacyLocalStorageTavernScripts(): {
+  present: boolean;
+  scripts: TavernHelperScriptItem[];
+} {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return { present: false, scripts: [] };
+    }
+    const raw = localStorage.getItem(TAVERN_HELPER_SCRIPTS_STORAGE_KEY);
+    if (!raw) return { present: false, scripts: [] };
+    const parsed = JSON.parse(raw);
+    const extracted = Array.isArray(parsed)
+      ? normalizeStoredTavernHelperScripts(parsed)
+      : extractTavernHelperScriptsFromParsed(parsed);
+    return { present: true, scripts: extracted };
+  } catch (err) {
+    console.error(
+      '[TavernHelper Storage] Failed to read legacy localStorage scripts:',
+      err,
+    );
+    return { present: false, scripts: [] };
+  }
+}
+
+function readLegacyLocalStorageWidgetPositions(): {
+  present: boolean;
+  positions: Record<string, SavedWidgetPos>;
+} {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return { present: false, positions: {} };
+    }
+    const raw = localStorage.getItem(TAVERN_HELPER_WIDGET_POS_STORAGE_KEY);
+    if (!raw) return { present: false, positions: {} };
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return {
+        present: true,
+        positions: parsed as Record<string, SavedWidgetPos>,
+      };
+    }
+    return { present: true, positions: {} };
+  } catch (err) {
+    console.error(
+      '[TavernHelper Storage] Failed to read legacy localStorage widget positions:',
+      err,
+    );
+    return { present: false, positions: {} };
+  }
+}
+
+function removeLegacyLocalStorageKeySafe(key: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Best-effort cleanup of legacy localStorage copy after IndexedDB commit
+  }
+}
+
 export function readStoredTavernHelperScripts(): TavernHelperScriptItem[] {
   if (cachedTavernHelperScripts !== null) {
     return cachedTavernHelperScripts;
   }
-  try {
-    if (typeof localStorage === 'undefined') {
-      cachedTavernHelperScripts = [];
-      return cachedTavernHelperScripts;
-    }
-    const raw = localStorage.getItem(TAVERN_HELPER_SCRIPTS_STORAGE_KEY);
-    if (!raw) {
-      cachedTavernHelperScripts = [];
-      return cachedTavernHelperScripts;
-    }
-    const parsed = JSON.parse(raw);
-    cachedTavernHelperScripts = extractTavernHelperScriptsFromParsed(parsed);
-    return cachedTavernHelperScripts;
-  } catch {
-    cachedTavernHelperScripts = [];
-    return cachedTavernHelperScripts;
+  // Synchronous fallback only before async IndexedDB hydration finishes
+  const legacy = readLegacyLocalStorageTavernScripts();
+  return legacy.scripts;
+}
+
+export async function hydrateTavernHelperStorage(): Promise<TavernHelperHydrationResult> {
+  if (tavernHelperStorageHydrated) {
+    return {
+      ok: true,
+      scripts: cachedTavernHelperScripts ?? [],
+      widgetPositions: cachedWidgetPositions ?? {},
+      migratedScriptsFromLocalStorage: false,
+      migratedWidgetsFromLocalStorage: false,
+    };
   }
+  if (tavernHelperHydrationPromise) {
+    return tavernHelperHydrationPromise;
+  }
+
+  const startMutationVersion = tavernHelperScriptsMutationVersion;
+
+  tavernHelperHydrationPromise = (async (): Promise<TavernHelperHydrationResult> => {
+    const errors: string[] = [];
+    let restoredScripts: TavernHelperScriptItem[] = [];
+    let restoredPositions: Record<string, SavedWidgetPos> = {};
+    let migratedScriptsFromLocalStorage = false;
+    let migratedWidgetsFromLocalStorage = false;
+
+    try {
+      const [idbScriptsRaw, idbWidgetsRaw] = await Promise.all([
+        idbGetTavernHelperValue<
+          StoredTavernHelperScriptsRecord | TavernHelperScriptItem[]
+        >(TAVERN_HELPER_IDB_SCRIPTS_KEY),
+        idbGetTavernHelperValue<Record<string, SavedWidgetPos>>(
+          TAVERN_HELPER_IDB_WIDGET_POS_KEY,
+        ),
+      ]);
+
+      // 1. Restore scripts from IndexedDB, or migrate legacy localStorage once
+      if (idbScriptsRaw !== undefined) {
+        const list = Array.isArray(idbScriptsRaw)
+          ? idbScriptsRaw
+          : idbScriptsRaw?.scripts;
+        restoredScripts = normalizeStoredTavernHelperScripts(list);
+      } else {
+        const legacy = readLegacyLocalStorageTavernScripts();
+        restoredScripts = legacy.scripts;
+        if (legacy.present && legacy.scripts.length > 0) {
+          try {
+            await idbSetTavernHelperValue<StoredTavernHelperScriptsRecord>(
+              TAVERN_HELPER_IDB_SCRIPTS_KEY,
+              {
+                version: 1,
+                updatedAt: new Date().toISOString(),
+                scripts: legacy.scripts,
+              },
+            );
+            migratedScriptsFromLocalStorage = true;
+            removeLegacyLocalStorageKeySafe(TAVERN_HELPER_SCRIPTS_STORAGE_KEY);
+          } catch (migrateErr) {
+            const msg = formatTavernHelperStorageError(
+              migrateErr,
+              'chuyển dữ liệu Tavern Helper Scripts sang IndexedDB',
+              estimateScriptsPayloadBytes(legacy.scripts),
+            );
+            console.error('[TavernHelper Storage]', msg, migrateErr);
+            errors.push(msg);
+          }
+        }
+      }
+
+      // 2. Restore floating widget positions from IndexedDB, or migrate legacy localStorage once
+      if (
+        idbWidgetsRaw &&
+        typeof idbWidgetsRaw === 'object' &&
+        !Array.isArray(idbWidgetsRaw)
+      ) {
+        restoredPositions = { ...idbWidgetsRaw };
+      } else {
+        const legacyPos = readLegacyLocalStorageWidgetPositions();
+        restoredPositions = { ...legacyPos.positions };
+        if (
+          legacyPos.present &&
+          Object.keys(legacyPos.positions).length > 0
+        ) {
+          try {
+            await idbSetTavernHelperValue(
+              TAVERN_HELPER_IDB_WIDGET_POS_KEY,
+              legacyPos.positions,
+            );
+            migratedWidgetsFromLocalStorage = true;
+            removeLegacyLocalStorageKeySafe(
+              TAVERN_HELPER_WIDGET_POS_STORAGE_KEY,
+            );
+          } catch (migratePosErr) {
+            const msg = formatTavernHelperStorageError(
+              migratePosErr,
+              'chuyển vị trí nút nổi sang IndexedDB',
+            );
+            console.error('[TavernHelper Storage]', msg, migratePosErr);
+            errors.push(msg);
+          }
+        }
+      }
+
+      // Preserve any user mutation that occurred while IDB was hydrating
+      if (tavernHelperScriptsMutationVersion === startMutationVersion) {
+        cachedTavernHelperScripts = restoredScripts;
+      } else if (cachedTavernHelperScripts !== null) {
+        restoredScripts = cachedTavernHelperScripts;
+      }
+
+      cachedWidgetPositions = {
+        ...restoredPositions,
+        ...(cachedWidgetPositions ?? {}),
+      };
+      restoredPositions = cachedWidgetPositions;
+
+      tavernHelperStorageHydrated = true;
+      notifyTavernHelperScriptListeners();
+      reapplyAllSavedFloatingWidgetPositions();
+
+      return {
+        ok: errors.length === 0,
+        scripts: restoredScripts,
+        widgetPositions: restoredPositions,
+        migratedScriptsFromLocalStorage,
+        migratedWidgetsFromLocalStorage,
+        ...(errors.length > 0 ? { error: errors.join(' ') } : {}),
+      };
+    } catch (err) {
+      const errMsg = formatTavernHelperStorageError(
+        err,
+        'khôi phục danh sách Tavern Helper Scripts từ IndexedDB',
+      );
+      console.error('[TavernHelper Storage]', errMsg, err);
+
+      // Fallback to legacy localStorage read so UI does not lose small legacy items,
+      // while explicitly surfacing the IndexedDB error instead of swallowing it.
+      const legacyScripts = readLegacyLocalStorageTavernScripts().scripts;
+      const legacyPositions = readLegacyLocalStorageWidgetPositions().positions;
+
+      if (tavernHelperScriptsMutationVersion === startMutationVersion) {
+        cachedTavernHelperScripts = legacyScripts;
+      }
+      cachedWidgetPositions = {
+        ...legacyPositions,
+        ...(cachedWidgetPositions ?? {}),
+      };
+
+      notifyTavernHelperScriptListeners();
+      reapplyAllSavedFloatingWidgetPositions();
+
+      return {
+        ok: false,
+        scripts: cachedTavernHelperScripts ?? legacyScripts,
+        widgetPositions: cachedWidgetPositions,
+        migratedScriptsFromLocalStorage: false,
+        migratedWidgetsFromLocalStorage: false,
+        error: errMsg,
+      };
+    } finally {
+      tavernHelperHydrationPromise = null;
+    }
+  })();
+
+  return tavernHelperHydrationPromise;
+}
+
+export function saveTavernHelperScripts(
+  scripts: TavernHelperScriptItem[],
+): Promise<TavernHelperSaveResult> {
+  const normalized = normalizeStoredTavernHelperScripts(scripts);
+  tavernHelperScriptsMutationVersion += 1;
+  cachedTavernHelperScripts = normalized;
+  notifyTavernHelperScriptListeners();
+
+  const payloadBytes = estimateScriptsPayloadBytes(normalized);
+  const record: StoredTavernHelperScriptsRecord = {
+    version: 1,
+    updatedAt: new Date().toISOString(),
+    scripts: normalized,
+  };
+
+  const writeOp = tavernHelperScriptsWriteQueue.then(
+    async (): Promise<TavernHelperSaveResult> => {
+      try {
+        await idbSetTavernHelperValue(TAVERN_HELPER_IDB_SCRIPTS_KEY, record);
+        tavernHelperStorageHydrated = true;
+        // Free legacy localStorage quota once safely persisted in IndexedDB
+        removeLegacyLocalStorageKeySafe(TAVERN_HELPER_SCRIPTS_STORAGE_KEY);
+        return {
+          ok: true,
+          scripts: normalized,
+          storage: 'indexeddb',
+        };
+      } catch (err) {
+        const errorMessage = formatTavernHelperStorageError(
+          err,
+          'lưu danh sách Tavern Helper Scripts',
+          payloadBytes,
+        );
+        console.error('[TavernHelper Storage]', errorMessage, err);
+        return {
+          ok: false,
+          scripts: normalized,
+          storage: 'memory_only',
+          error: errorMessage,
+        };
+      }
+    },
+  );
+
+  tavernHelperScriptsWriteQueue = writeOp.then(
+    () => undefined,
+    () => undefined,
+  );
+
+  return writeOp;
 }
 
 export function writeStoredTavernHelperScripts(
   scripts: TavernHelperScriptItem[],
 ): TavernHelperScriptItem[] {
-  const normalized: TavernHelperScriptItem[] = [];
-  const seenIds = new Set<string>();
-  scripts.forEach((item, idx) => {
-    if (!item || typeof item.content !== 'string' || !item.content.trim()) {
-      return;
+  const savePromise = saveTavernHelperScripts(scripts);
+  void savePromise.then((res) => {
+    if (!res.ok && res.error) {
+      console.error('[TavernHelper Storage] Write failed:', res.error);
+      showMainWindowToast('error', res.error, 'Tavern Helper Storage');
     }
-    let id = (item.id || '').trim() || `th_script_${Date.now()}_${idx}`;
-    if (seenIds.has(id)) id = `${id}_${idx}`;
-    seenIds.add(id);
-    normalized.push({
-      id,
-      name: (item.name || `Script #${idx + 1}`).trim().slice(0, 120),
-      content: item.content,
-      enabled: Boolean(item.enabled),
-      type: (item.type || 'script').trim() || 'script',
-      ...(item.info ? { info: item.info } : {}),
-      importedAt: item.importedAt || new Date().toISOString(),
-      ...(item.lastError ? { lastError: item.lastError } : {}),
-    });
   });
-
-  cachedTavernHelperScripts = normalized;
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(
-        TAVERN_HELPER_SCRIPTS_STORAGE_KEY,
-        JSON.stringify(normalized),
-      );
-    }
-  } catch {
-    // Ignore storage quota / private mode errors
-  }
-  notifyTavernHelperScriptListeners();
-  return normalized;
+  return cachedTavernHelperScripts ?? [];
 }
 
 export function mergeTavernHelperScripts(
@@ -4289,7 +4768,9 @@ export function clearExecutedTavernHelperScriptFlag(scriptId: string): void {
   win.__arkExecutedTavernScriptIds?.delete(scriptId);
 }
 
-export function runEnabledTavernHelperScripts(): {
+export function runEnabledTavernHelperScripts(
+  scriptsOverride?: TavernHelperScriptItem[],
+): {
   executedCount: number;
   failed: Array<{ id: string; name: string; error: string }>;
 } {
@@ -4297,33 +4778,57 @@ export function runEnabledTavernHelperScripts(): {
     return { executedCount: 0, failed: [] };
   }
 
-  ensureSillyTavernMainWindowPolyfills();
-  installFloatingScriptWidgetsDraggableObserver();
+  try {
+    ensureSillyTavernMainWindowPolyfills();
+    installFloatingScriptWidgetsDraggableObserver();
+  } catch (setupErr) {
+    console.error(
+      '[TavernHelper Auto-Run] Failed to initialize polyfills/observer:',
+      setupErr,
+    );
+  }
 
-  const scripts = readStoredTavernHelperScripts();
+  const scripts = scriptsOverride ?? readStoredTavernHelperScripts();
   const enabledScripts = scripts.filter((s) => s.enabled);
   let executedCount = 0;
   const failed: Array<{ id: string; name: string; error: string }> = [];
 
   for (const script of enabledScripts) {
-    const res = executeTavernHelperScriptNow(script);
-    if (!res.skipped) {
-      if (res.ok) {
-        executedCount += 1;
-      } else {
-        failed.push({
-          id: script.id,
-          name: script.name,
-          error: res.error || 'Lỗi thực thi JavaScript',
-        });
+    try {
+      const res = executeTavernHelperScriptNow(script);
+      if (!res.skipped) {
+        if (res.ok) {
+          executedCount += 1;
+        } else {
+          failed.push({
+            id: script.id,
+            name: script.name,
+            error: res.error || 'Lỗi thực thi JavaScript',
+          });
+        }
       }
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.error(
+        `[TavernHelper Auto-Run] Unexpected error in script "${script.name}":`,
+        err,
+      );
+      failed.push({
+        id: script.id,
+        name: script.name,
+        error: errMsg || 'Lỗi thực thi JavaScript',
+      });
     }
   }
 
   if (executedCount > 0) {
     const win = window as ArkWindowExtensions;
     window.setTimeout(() => {
-      void win.eventEmit?.(STANDARD_TAVERN_EVENTS.APP_READY);
+      try {
+        void win.eventEmit?.(STANDARD_TAVERN_EVENTS.APP_READY);
+      } catch (err) {
+        console.error('[TavernHelper Auto-Run] APP_READY eventEmit error:', err);
+      }
     }, 30);
   }
 
@@ -4348,31 +4853,49 @@ const KNOWN_FLOATING_WIDGET_SELECTORS = [
 ];
 
 function readSavedWidgetPositions(): Record<string, SavedWidgetPos> {
-  try {
-    if (typeof localStorage === 'undefined') return {};
-    const raw = localStorage.getItem(TAVERN_HELPER_WIDGET_POS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? (parsed as Record<string, SavedWidgetPos>)
-      : {};
-  } catch {
-    return {};
+  if (cachedWidgetPositions !== null) {
+    return cachedWidgetPositions;
   }
+  return readLegacyLocalStorageWidgetPositions().positions;
 }
 
 function writeSavedWidgetPosition(key: string, pos: SavedWidgetPos): void {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    const all = readSavedWidgetPositions();
-    all[key] = pos;
-    localStorage.setItem(
-      TAVERN_HELPER_WIDGET_POS_STORAGE_KEY,
-      JSON.stringify(all),
-    );
-  } catch {
-    // Ignore quota errors
-  }
+  const nextAll: Record<string, SavedWidgetPos> = {
+    ...readSavedWidgetPositions(),
+    [key]: pos,
+  };
+  cachedWidgetPositions = nextAll;
+
+  const writeOp = tavernHelperWidgetPosWriteQueue.then(async () => {
+    try {
+      await idbSetTavernHelperValue(TAVERN_HELPER_IDB_WIDGET_POS_KEY, nextAll);
+      removeLegacyLocalStorageKeySafe(TAVERN_HELPER_WIDGET_POS_STORAGE_KEY);
+    } catch (err) {
+      const errorMessage = formatTavernHelperStorageError(
+        err,
+        'lưu vị trí nút/widget nổi',
+      );
+      console.error('[TavernHelper Storage]', errorMessage, err);
+      showMainWindowToast('error', errorMessage, 'Tavern Helper Storage');
+    }
+  });
+
+  tavernHelperWidgetPosWriteQueue = writeOp.then(
+    () => undefined,
+    () => undefined,
+  );
+}
+
+export function reapplyAllSavedFloatingWidgetPositions(): void {
+  if (typeof document === 'undefined') return;
+  document
+    .querySelectorAll<HTMLElement>('[data-ark-draggable="1"]')
+    .forEach((el) => {
+      const key = el.dataset.arkWidgetKey;
+      if (key && el.isConnected) {
+        applySavedPositionToWidget(el, key);
+      }
+    });
 }
 
 function getWidgetStorageKey(el: HTMLElement): string | null {
