@@ -635,17 +635,18 @@ export function parseStoryTurnStream(
       let out = stripHiddenMvuTags(String(input || ''), { isStreaming });
       if (!out) return '';
 
-      // 1. Always strip cleanly paired variable update blocks first
+      // 1. Always strip cleanly paired variable/event update blocks first
       out = out
         .replace(/<UpdateVariable\b[^>]*>[\s\S]*?<\/UpdateVariable\s*>/gi, '')
         .replace(/<JSONPatch\b[^>]*>[\s\S]*?<\/JSONPatch\s*>/gi, '')
-        // Strip orphan closing variable tags without touching surrounding prose
-        .replace(/<\/(?:UpdateVariable|JSONPatch)\s*>/gi, '');
+        .replace(/<CP32_EVENT\b[^>]*>[\s\S]*?<\/CP32_EVENT\s*>/gi, '')
+        // Strip orphan closing variable/event tags without touching surrounding prose
+        .replace(/<\/(?:UpdateVariable|JSONPatch|CP32_EVENT)\s*>/gi, '');
 
-      // 2. For any remaining UNCLOSED <UpdateVariable> / <JSONPatch> tag:
+      // 2. For any remaining UNCLOSED <UpdateVariable> / <JSONPatch> / <CP32_EVENT> tag:
       // hide the unclosed tail ONLY when visible prose already exists before it, OR when
       // the remaining content after the tag is purely JSON/analysis markup (never wipe prose).
-      const unclosedMatch = /<(UpdateVariable|JSONPatch)\b[^>]*>/i.exec(out);
+      const unclosedMatch = /<(UpdateVariable|JSONPatch|CP32_EVENT)\b[^>]*>/i.exec(out);
       if (unclosedMatch && typeof unclosedMatch.index === 'number') {
         const before = out.slice(0, unclosedMatch.index);
         const beforeVisible = normalizeText(
@@ -660,7 +661,8 @@ export function parseStoryTurnStream(
             .slice(unclosedMatch.index + unclosedMatch[0].length)
             .replace(/<Analysis\b[^>]*>[\s\S]*?(?:<\/Analysis\s*>|$)/gi, '')
             .replace(/<JSONPatch\b[^>]*>[\s\S]*?(?:<\/JSONPatch\s*>|$)/gi, '')
-            .replace(/<\/?(?:UpdateVariable|JSONPatch|Analysis)\b[^>]*>/gi, '')
+            .replace(/<CP32_EVENT\b[^>]*>[\s\S]*?(?:<\/CP32_EVENT\s*>|$)/gi, '')
+            .replace(/<\/?(?:UpdateVariable|JSONPatch|Analysis|CP32_EVENT)\b[^>]*>/gi, '')
             .replace(/```(?:json|xml)?[\s\S]*?(?:```|$)/gi, '')
             .trim();
           const looksLikeRawJson = /^[[{]/.test(afterBody);
@@ -720,7 +722,7 @@ export function parseStoryTurnStream(
     .replace(STORY_WRAPPER_TAG_STRIP_RE, '')
     .replace(/<visual_memory\b[^>]*>[\s\S]*?(?:<\/visual_memory\s*>|$)/gi, '')
     .replace(/<initvar\b[^>]*>[\s\S]*?(?:<\/initvar\s*>|$)/gi, '')
-    .replace(/<StatusPlaceHolderImpl\s*\/?>/gi, '')
+    .replace(/<StatusPlaceHolder[A-Za-z0-9_-]*\s*\/?>/gi, '')
     .replace(/<lk_choices\b[^>]*>[\s\S]*?(?:<\/lk_choices\s*>|$)/gi, '')
     .replace(/<story_image_prompts\b[^>]*>[\s\S]*?(?:<\/story_image_prompts>|$)/gi, '')
     .replace(/<image_prompts\b[^>]*>[\s\S]*?(?:<\/image_prompts>|$)/gi, '')

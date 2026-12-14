@@ -40,6 +40,7 @@ import {
 } from '../utils/saveParser';
 import {
   applySillyTavernRegexRules,
+  getActiveCardRegexRules,
   getSillyTavernRegexVersion,
   getTavernHelperVarsVersion,
   hasActiveLkpDisplayRegexRules,
@@ -671,7 +672,7 @@ function hasRichCardHtmlMarkup(text: string): boolean {
   const scrubbed = text
     .replace(/```[\s\S]*?```/g, '')
     .replace(
-      /<(mvu_state|UpdateVariable|lk_choices|lk_cot|lk_review|wave_mind|wave_parallel|inner_thought|fate_ui|lk_ruby)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+      /<(mvu_state|UpdateVariable|JSONPatch|CP32_EVENT|lk_choices|lk_cot|lk_review|wave_mind|wave_parallel|inner_thought|fate_ui|lk_ruby)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
       '',
     );
   if (/<style\b[^>]*>[\s\S]*?<\/style\s*>/i.test(scrubbed)) {
@@ -688,7 +689,7 @@ function hasRichCardHtmlMarkup(text: string): boolean {
 }
 
 const CARD_FENCE_HTML_RE =
-  /<!DOCTYPE\b|<html\b|<style\b|<script\b|<button\b|<div\b|<section\b|<form\b|\bonclick\s*=|\bdata-(?:command|slash|send|step)\s*=/i;
+  /<!DOCTYPE\b|<html\b|<style\b|<script\b|<button\b|<div\b|<section\b|<form\b|<iframe\b[^>]*\bsrcdoc\s*=|\bonclick\s*=|\bdata-(?:command|slash|send|step|fv)\s*=/i;
 
 function unwrapFencedCardHtml(text: string): string {
   if (!text || !text.includes('```')) return text;
@@ -709,14 +710,15 @@ function hasInteractiveCardMarkup(text: string): boolean {
   const scrubbed = unwrapped
     .replace(/```[\s\S]*?```/g, '')
     .replace(
-      /<(mvu_state|UpdateVariable|JSONPatch|lk_choices|lk_cot|lk_review|wave_mind|wave_parallel|inner_thought|fate_ui|lk_ruby)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+      /<(mvu_state|UpdateVariable|JSONPatch|CP32_EVENT|lk_choices|lk_cot|lk_review|wave_mind|wave_parallel|inner_thought|fate_ui|lk_ruby)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
       '',
     );
   if (
     /<script\b/i.test(scrubbed) ||
+    /<iframe\b[^>]*\bsrcdoc\s*=/i.test(scrubbed) ||
     /\bonclick\s*=|\bonchange\s*=|\bonsubmit\s*=/i.test(scrubbed) ||
     /<(?:input|select|textarea|form)\b/i.test(scrubbed) ||
-    /\bdata-(?:command|slash|send|step)\s*=/i.test(scrubbed) ||
+    /\bdata-(?:command|slash|send|step|fv)\s*=/i.test(scrubbed) ||
     /\brole\s*=\s*["']?button["']?/i.test(scrubbed) ||
     /<!DOCTYPE\b|<html\b/i.test(scrubbed)
   ) {
@@ -978,6 +980,56 @@ function restoreRawHtmlAndScriptBlocks(
     );
   }
   return out;
+}
+
+const TURN_SUMMARY_TAG_RE =
+  /<(?:Tổng\s*kết|Tổng_kết|tong_ket|TongKet)\b[^>]*>([\s\S]*?)<\/(?:Tổng\s*kết|Tổng_kết|tong_ket|TongKet)\s*>/giu;
+
+function renderTurnSummaryBlockHtml(
+  rawInner: string,
+  variant: 'iframe' | 'prose',
+): string {
+  const lines = String(rawInner || '')
+    .split(/\r?\n/)
+    .map((ln) =>
+      ln
+        .trim()
+        .replace(/^[-*•·▪▸–—]\s+/, '')
+        .trim(),
+    )
+    .filter((ln) => ln.length > 0 && !/^[-_=─━═*]{3,}$/.test(ln));
+
+  if (lines.length === 0) return '';
+
+  const formatSummaryInline = (val: string): string =>
+    escapeHtml(val)
+      .replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`\n]+?)`/g, '<code>$1</code>');
+
+  const rowsHtml = lines
+    .map((line) => {
+      const cleanLine = line.replace(/^\*\*([^*:：]{1,42})\*\*\s*[:：]\s*/, '$1: ');
+      const kvMatch = /^([^:：]{1,42})[:：]\s*(.+)$/.exec(cleanLine);
+      if (kvMatch) {
+        const keyTxt = kvMatch[1].replace(/^\*\*|\*\*$/g, '').trim();
+        const valTxt = kvMatch[2].trim();
+        if (variant === 'iframe') {
+          return `<div class="ark-turn-summary-row"><span class="ark-turn-summary-key">${escapeHtml(keyTxt)}</span><span class="ark-turn-summary-val">${formatSummaryInline(valTxt)}</span></div>`;
+        }
+        return `<div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 py-1 border-b border-white/[0.06] last:border-b-0 text-[13.5px] leading-snug"><span class="shrink-0 font-semibold text-amber-200/95">${escapeHtml(keyTxt)}:</span><span class="min-w-0 text-slate-200/95">${formatSummaryInline(valTxt)}</span></div>`;
+      }
+      if (variant === 'iframe') {
+        return `<div class="ark-turn-summary-row ark-turn-summary-plain"><span class="ark-turn-summary-val">${formatSummaryInline(cleanLine)}</span></div>`;
+      }
+      return `<div class="py-1 border-b border-white/[0.06] last:border-b-0 text-[13.5px] leading-snug text-slate-200/95">${formatSummaryInline(cleanLine)}</div>`;
+    })
+    .join('');
+
+  if (variant === 'iframe') {
+    return `<section class="ark-turn-summary"><div class="ark-turn-summary-head">Tổng kết lượt</div><div class="ark-turn-summary-list">${rowsHtml}</div></section>`;
+  }
+
+  return `<section class="my-3.5 overflow-hidden rounded-xl border border-amber-400/25 bg-[#121628]/90"><div class="flex items-center justify-between border-b border-white/[0.07] bg-amber-500/[0.07] px-3.5 py-1.5 text-[11.5px] font-semibold uppercase tracking-wider text-amber-200/95"><span>Tổng kết lượt</span></div><div class="px-3.5 py-2">${rowsHtml}</div></section>`;
 }
 
 function formatProseAroundCardBlocksToHtml(proseChunk: string): string {
@@ -1331,6 +1383,54 @@ function isNonExecutableDataScriptAttrs(attrs: string): boolean {
   return true;
 }
 
+function decodeHtmlEntitiesForSrcdoc(encoded: string): string {
+  if (!encoded || !encoded.includes('&')) return encoded;
+  if (typeof document !== 'undefined') {
+    try {
+      const ta = document.createElement('textarea');
+      ta.innerHTML = encoded;
+      return ta.value;
+    } catch {
+      // Fallback below
+    }
+  }
+  return encoded
+    .replace(/&quot;/gi, '"')
+    .replace(/&#34;/g, '"')
+    .replace(/&apos;|&#39;|&#x27;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&');
+}
+
+function unwrapInlineSrcdocIframes(html: string): string {
+  if (!html || !/<iframe\b/i.test(html)) return html;
+  return html.replace(
+    /<iframe\b([^>]*)>[\s\S]*?<\/iframe\s*>/gi,
+    (full, attrs: string) => {
+      const srcdocMatch =
+        /\bsrcdoc\s*=\s*(?:"([\s\S]*?)"|'([\s\S]*?)')/i.exec(String(attrs || ''));
+      if (!srcdocMatch) {
+        return full;
+      }
+      const rawDoc = srcdocMatch[1] ?? srcdocMatch[2] ?? '';
+      return rawDoc ? `\n${decodeHtmlEntitiesForSrcdoc(rawDoc)}\n` : '';
+    },
+  );
+}
+
+function scriptRequiresAsyncWrapper(code: string): boolean {
+  if (!/\bawait\b/.test(code)) return false;
+  try {
+    // eslint-disable-next-line no-new-func
+    new Function(code);
+    return false;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return /\bawait\b/i.test(msg);
+  }
+}
+
 function transformSingleInteractiveCardScript(
   rawAttrs: string,
   rawBody: string,
@@ -1340,17 +1440,27 @@ function transformSingleInteractiveCardScript(
 
   const isModule = /\btype\s*=\s*(['"]?)module\1/i.test(attrs);
   const hasSrc = /\bsrc\s*=\s*(['"]?)[^'"\s>]+/i.test(attrs);
+  const hasEsImportStmt =
+    isModule &&
+    /^\s*import\s+(?:[\s\S]*?\bfrom\s+)?['"][^'"]+['"]/m.test(body);
 
-  // Clean type="module" so functions & variables execute in classic global scope
-  const cleanedAttrs = attrs
-    .replace(/\s*\btype\s*=\s*(['"]?)module\1/gi, '')
-    .replace(/\s*\bnomodule\b/gi, '');
+  // Preserve type="module" if script genuinely uses ES static import statements;
+  // otherwise run in classic global scope so inline onclick handlers can reach functions.
+  const cleanedAttrs = hasEsImportStmt
+    ? attrs
+    : attrs
+        .replace(/\s*\btype\s*=\s*(['"]?)module\1/gi, '')
+        .replace(/\s*\bnomodule\b/gi, '');
 
   if (hasSrc && !body.trim()) {
     return `<script${cleanedAttrs}></script>`;
   }
   if (!body.trim()) {
     return `<script${cleanedAttrs}></script>`;
+  }
+
+  if (hasEsImportStmt) {
+    return `<script${cleanedAttrs}>\n${body}\n</script>`;
   }
 
   let normalizedBody = body;
@@ -1383,6 +1493,13 @@ function transformSingleInteractiveCardScript(
     )
     .join('\n');
 
+  const needsAsync = scriptRequiresAsyncWrapper(normalizedBody);
+  if (needsAsync) {
+    return `<script${cleanedAttrs}>\n(async function(){\ntry {\n${normalizedBody}\n${inTryExports}\n} catch (e) {\n  console.warn('[Card Script]', e);\n  if (typeof window.__arkReportCardError === 'function') { window.__arkReportCardError(e, 'Card Script'); }\n}${
+      inFinallyFnExports ? ` finally {\n${inFinallyFnExports}\n}` : ''
+    }\n})();\n</script>`;
+  }
+
   return `<script${cleanedAttrs}>\ntry {\n${normalizedBody}\n${inTryExports}\n} catch (e) {\n  console.warn('[Card Script]', e);\n  if (typeof window.__arkReportCardError === 'function') { window.__arkReportCardError(e, 'Card Script'); }\n}${
     inFinallyFnExports ? ` finally {\n${inFinallyFnExports}\n}` : ''
   }\n</script>`;
@@ -1396,8 +1513,16 @@ function extractAndTransformCardScripts(cardHtml: string): {
     return { htmlWithoutScripts: cardHtml, deferredScriptsHtml: '' };
   }
 
+  // Mask HTML comments so commented-out <script> blocks are never extracted or executed
+  const maskedComments: string[] = [];
+  const withoutComments = cardHtml.replace(/<!--[\s\S]*?-->/g, (full) => {
+    const idx = maskedComments.length;
+    maskedComments.push(full);
+    return `\uE007ARKCMT_${idx}\uE008`;
+  });
+
   const deferredScripts: string[] = [];
-  const htmlWithoutScripts = cardHtml.replace(
+  let htmlWithoutScripts = withoutComments.replace(
     /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi,
     (full, rawAttrs: string, rawBody: string) => {
       if (isNonExecutableDataScriptAttrs(String(rawAttrs || ''))) {
@@ -1410,6 +1535,13 @@ function extractAndTransformCardScripts(cardHtml: string): {
     },
   );
 
+  if (maskedComments.length > 0) {
+    htmlWithoutScripts = htmlWithoutScripts.replace(
+      /\uE007ARKCMT_(\d+)\uE008/g,
+      (_m, idxStr: string) => maskedComments[Number(idxStr)] ?? '',
+    );
+  }
+
   return {
     htmlWithoutScripts,
     deferredScriptsHtml: deferredScripts.join('\n'),
@@ -1418,9 +1550,10 @@ function extractAndTransformCardScripts(cardHtml: string): {
 
 function prepareInteractiveCardHtmlForIframe(rawText: string): string {
   if (!rawText) return '';
-  const unwrappedText = unwrapFencedCardHtml(rawText);
+  const unwrappedText = unwrapInlineSrcdocIframes(unwrapFencedCardHtml(rawText));
 
-  // Mask raw <script> and <style> first so internal tag stripping never touches JS strings
+  // Mask raw <script> and <style> first so internal tag stripping / unsafe tag cleanup
+  // NEVER touches JS code strings or CSS rules inside the card.
   const scriptStyleProtected: string[] = [];
   let working = unwrappedText.replace(
     /<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
@@ -1434,22 +1567,31 @@ function prepareInteractiveCardHtmlForIframe(rawText: string): string {
   working = stripArkInternalTagsForLkp(working)
     .replace(/<!--\s*lk_[\s\S]*?-->/gi, '')
     .replace(/<(lk_cot|lk_review|lk_choices)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
-    .replace(/<(lk_cot|lk_review|lk_choices)\b[^>]*>[\s\S]*$/gi, '');
-
-  if (scriptStyleProtected.length > 0) {
-    working = working.replace(
-      /\uE005ARKRAWSS_(\d+)\uE006/g,
-      (_m, idxStr: string) => scriptStyleProtected[Number(idxStr)] ?? '',
-    );
-  }
-
-  // Strip unsafe meta refresh / base / nested iframes while keeping card <style>, HTML, and <script> intact
-  const cleaned = working
+    .replace(/<(lk_cot|lk_review|lk_choices)\b[^>]*>[\s\S]*$/gi, '')
+    // Convert any remaining <Tổng kết>...</Tổng kết> (not already transformed by card regex) into a clean summary card
+    .replace(TURN_SUMMARY_TAG_RE, (_full, inner: string) =>
+      renderTurnSummaryBlockHtml(inner, 'iframe'),
+    )
+    // Preserve unconsumed <StatusPlaceHolderV300/> (or any StatusPlaceHolder*) as a silent DOM mount marker so it never escapes into literal text
+    .replace(
+      /<StatusPlaceHolder([A-Za-z0-9_-]*)\s*\/?>/gi,
+      (_full, suffix: string) =>
+        `<span data-ark-status-placeholder="${escapeHtml(suffix || 'Impl')}" style="display:none"></span>`,
+    )
+    // Strip unsafe meta refresh / base / remaining external iframes ONLY outside <script>/<style>
     .replace(/<meta\b[^>]*http-equiv\s*=\s*(['"]?)refresh\1[^>]*>/gi, '')
     .replace(/<base\b[^>]*>/gi, '')
     .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe\s*>/gi, '');
 
-  // If this is already a full HTML document (<!DOCTYPE>, <html>, <body>), preserve verbatim without Markdown <p> wrapping
+  const cleaned =
+    scriptStyleProtected.length > 0
+      ? working.replace(
+          /\uE005ARKRAWSS_(\d+)\uE006/g,
+          (_m, idxStr: string) => scriptStyleProtected[Number(idxStr)] ?? '',
+        )
+      : working;
+
+  // If this contains a full HTML document (<!DOCTYPE>, <html>, <body>), preserve verbatim without Markdown <p> wrapping
   if (
     /^\s*(?:<!DOCTYPE\b|<html\b)/i.test(cleaned) ||
     /<html[\s>]/i.test(cleaned) ||
@@ -2257,11 +2399,21 @@ function buildInteractiveCardSrcDoc(
   };
   window.getButtonEvent = function(name) { return 'button_' + String(name || '').trim(); };
   window.waitGlobalInitialized = function() { return Promise.resolve(); };
+  window.getTavernHelperVersion = function() { return '4.0.0'; };
+  window.getCurrentMessageId = function() { return 0; };
   window.TavernHelper = {
+    version: '4.0.0',
+    getTavernHelperVersion: window.getTavernHelperVersion,
+    getCurrentMessageId: window.getCurrentMessageId,
     getVar: window.getVar,
     setVar: window.setVar,
+    getVariable: window.getVar,
+    setVariable: window.setVar,
     getVariables: window.getVariables,
     getAllVariables: window.getAllVariables,
+    getGlobalVariables: window.getVariables,
+    getCharVariables: window.getVariables,
+    getMessageVariables: window.getVariables,
     replaceVariables: window.replaceVariables,
     insertOrAssignVariables: window.insertOrAssignVariables,
     insertVariables: window.insertVariables,
@@ -2279,6 +2431,24 @@ function buildInteractiveCardSrcDoc(
     createChatMessages: window.createChatMessages,
     getChatMessages: window.getChatMessages,
     getLastMessageId: window.getLastMessageId,
+    getWorldbookNames: function() { return []; },
+    getWorldbook: function() { return Promise.resolve([]); },
+    getCharLorebooks: function() { return { primary: null, additional: [] }; },
+    getLorebookEntries: function() { return Promise.resolve([]); },
+    getScriptButtons: function() { return []; },
+    replaceScriptButtons: function() {},
+    formatAsTavernRegexedString: function(s) { return String(s == null ? '' : s); },
+    errorCatched: function(fn) { return fn; },
+    generate: function(opts) {
+      var promptText = typeof opts === 'string' ? opts : (opts && (opts.user_input || opts.prompt || opts.injects && opts.injects[0] && opts.injects[0].content) || '');
+      if (promptText) {
+        emitSendToParent(String(promptText), 'send');
+      } else {
+        postToParent({ type: 'ark-card-trigger', text: '', varsChanged: false });
+      }
+      return Promise.resolve('');
+    },
+    generateRaw: function(opts) { return window.TavernHelper.generate(opts); },
     substitudeMacros: substituteStMacros,
     substituteMacros: substituteStMacros,
     substituteParams: substituteStMacros,
@@ -2289,6 +2459,255 @@ function buildInteractiveCardSrcDoc(
     eventClearEvent: window.eventClearEvent,
     getButtonEvent: window.getButtonEvent
   };
+
+  // Lightweight Mvu shim for cards checking window.Mvu
+  if (typeof window.Mvu === 'undefined') {
+    window.Mvu = {
+      events: {
+        VARIABLE_INITIALIZED: 'mvu_variable_initialized',
+        VARIABLE_UPDATE_STARTED: 'mvu_variable_update_started',
+        VARIABLE_UPDATE_ENDED: 'mvu_variable_update_ended',
+        SINGLE_VARIABLE_UPDATED: 'mvu_single_variable_updated'
+      },
+      getMvuData: function() {
+        return { stat_data: Object.assign({}, window.__cardVars) };
+      },
+      replaceMvuData: function(data) {
+        if (data && typeof data === 'object') {
+          var next = data.stat_data && typeof data.stat_data === 'object' ? data.stat_data : data;
+          window.replaceVariables(next);
+        }
+        return Promise.resolve();
+      },
+      getMvuVariable: function(data, path, opts) {
+        var root = data && data.stat_data ? data.stat_data : (data || window.__cardVars);
+        var parts = String(path || '').split('.').filter(Boolean);
+        var cur = root;
+        for (var i = 0; i < parts.length; i++) {
+          if (cur && typeof cur === 'object' && parts[i] in cur) cur = cur[parts[i]];
+          else return opts && 'default_value' in opts ? opts.default_value : undefined;
+        }
+        return cur;
+      },
+      setMvuVariable: function(data, path, value) {
+        window.setVar(path, value);
+        if (data && typeof data === 'object') {
+          var root = data.stat_data && typeof data.stat_data === 'object' ? data.stat_data : data;
+          root[path] = value;
+        }
+        return Promise.resolve(true);
+      }
+    };
+  }
+
+  // Lightweight lodash (_) shim for cards expecting SillyTavern's global lodash
+  if (typeof window._ === 'undefined') {
+    window._ = {
+      get: function(obj, path, def) {
+        if (obj == null) return def;
+        var parts = Array.isArray(path) ? path : String(path || '').replace(/\\[(\\d+)\\]/g, '.$1').split('.').filter(Boolean);
+        var cur = obj;
+        for (var i = 0; i < parts.length; i++) {
+          if (cur != null && typeof cur === 'object' && parts[i] in cur) cur = cur[parts[i]];
+          else return def;
+        }
+        return cur === undefined ? def : cur;
+      },
+      set: function(obj, path, val) {
+        if (!obj || typeof obj !== 'object') return obj;
+        var parts = Array.isArray(path) ? path : String(path || '').replace(/\\[(\\d+)\\]/g, '.$1').split('.').filter(Boolean);
+        var cur = obj;
+        for (var i = 0; i < parts.length - 1; i++) {
+          if (!cur[parts[i]] || typeof cur[parts[i]] !== 'object') cur[parts[i]] = {};
+          cur = cur[parts[i]];
+        }
+        if (parts.length > 0) cur[parts[parts.length - 1]] = val;
+        return obj;
+      },
+      has: function(obj, path) {
+        return window._.get(obj, path, '__ARK_MISSING__') !== '__ARK_MISSING__';
+      },
+      cloneDeep: function(val) {
+        try { return JSON.parse(JSON.stringify(val)); } catch (e) { return val; }
+      },
+      merge: function(target) {
+        var out = target && typeof target === 'object' ? target : {};
+        for (var i = 1; i < arguments.length; i++) {
+          var src = arguments[i];
+          if (!src || typeof src !== 'object') continue;
+          Object.keys(src).forEach(function(k) {
+            if (src[k] && typeof src[k] === 'object' && !Array.isArray(src[k]) && out[k] && typeof out[k] === 'object' && !Array.isArray(out[k])) {
+              window._.merge(out[k], src[k]);
+            } else {
+              out[k] = src[k];
+            }
+          });
+        }
+        return out;
+      },
+      isEqual: function(a, b) {
+        if (a === b) return true;
+        try { return JSON.stringify(a) === JSON.stringify(b); } catch (e) { return false; }
+      },
+      isEmpty: function(v) {
+        if (v == null) return true;
+        if (Array.isArray(v) || typeof v === 'string') return v.length === 0;
+        if (typeof v === 'object') return Object.keys(v).length === 0;
+        return false;
+      },
+      isPlainObject: function(v) {
+        return Boolean(v && typeof v === 'object' && !Array.isArray(v));
+      },
+      debounce: function(fn, wait) {
+        var t = null;
+        return function() {
+          var ctx = this, args = arguments;
+          window.clearTimeout(t);
+          t = window.setTimeout(function() { fn.apply(ctx, args); }, wait || 0);
+        };
+      },
+      throttle: function(fn, wait) {
+        var last = 0;
+        return function() {
+          var now = Date.now();
+          if (now - last >= (wait || 0)) {
+            last = now;
+            return fn.apply(this, arguments);
+          }
+        };
+      }
+    };
+  }
+
+  // CP32Runtime v4.0 compatibility bridge:
+  // If a real user-imported CP32Runtime exists on parent window, expose it directly;
+  // otherwise provide a compatible v4.0 bridge wired to TavernHelper, vars, slash commands & [data-fv="hud"].
+  (function installCp32RuntimeBridge() {
+    var parentRealCp32 = null;
+    try {
+      if (window.parent && window.parent !== window && window.parent.CP32Runtime && !window.parent.CP32Runtime.isArkCompatStub) {
+        parentRealCp32 = window.parent.CP32Runtime;
+      }
+    } catch (e) {}
+
+    if (parentRealCp32) {
+      window.CP32Runtime = parentRealCp32;
+      return;
+    }
+
+    var registeredViews = Object.create(null);
+    var cp32 = {
+      version: '4.0.0',
+      VERSION: '4.0.0',
+      ver: '4.0',
+      major: 4,
+      minor: 0,
+      apiVersion: 4,
+      ready: true,
+      isReady: true,
+      initialized: true,
+      isArkCompatStub: true,
+      init: function() { return Promise.resolve(cp32); },
+      whenReady: function(cb) {
+        if (typeof cb === 'function') {
+          try { cb(cp32); } catch (err) { window.__arkReportCardError(err, 'CP32Runtime'); }
+        }
+        return Promise.resolve(cp32);
+      },
+      onReady: function(cb) { return cp32.whenReady(cb); },
+      checkVersion: function(minVer) {
+        var parts = String(minVer || '4.0').split('.').map(function(n) { return parseInt(n, 10) || 0; });
+        return (parts[0] || 0) <= 4;
+      },
+      hasTavernHelper: function() { return Boolean(window.TavernHelper); },
+      getVars: window.getVariables,
+      getVariables: window.getVariables,
+      getState: window.getVariables,
+      getData: window.getVariables,
+      setVars: window.insertOrAssignVariables,
+      setVariables: window.insertOrAssignVariables,
+      setState: window.insertOrAssignVariables,
+      replaceVars: window.replaceVariables,
+      updateState: function(patchOrFn) {
+        if (typeof patchOrFn === 'function') return window.updateVariablesWith(patchOrFn);
+        return window.insertOrAssignVariables(patchOrFn);
+      },
+      getVar: function(path, fallback) {
+        var val = window.getVar(path);
+        return val !== undefined ? val : fallback;
+      },
+      get: function(path, fallback) { return cp32.getVar(path, fallback); },
+      setVar: window.setVar,
+      set: window.setVar,
+      send: window.send,
+      sendMessage: window.send,
+      triggerSlash: window.triggerSlash,
+      slash: window.triggerSlash,
+      runSlash: window.triggerSlash,
+      exec: window.triggerSlash,
+      setMessage: window.setChatMessage,
+      updateMessage: window.setChatMessage,
+      getMessages: window.getChatMessages,
+      getLastMessage: function() {
+        var list = window.getChatMessages();
+        return list.length > 0 ? list[list.length - 1] : null;
+      },
+      generate: function(opts) { return window.TavernHelper.generate(opts); },
+      trigger: function() { return window.TavernHelper.generate(); },
+      on: window.eventOn,
+      once: window.eventOnce,
+      off: window.eventRemoveListener,
+      emit: window.eventEmit,
+      getHudContainer: function() {
+        return document.querySelector('[data-fv="hud"]') || document.querySelector('[data-fv]');
+      },
+      registerView: function(name, renderer) {
+        if (name && typeof renderer === 'function') {
+          registeredViews[String(name)] = renderer;
+        }
+        return cp32;
+      },
+      mount: function(target, data) {
+        var el = typeof target === 'string' ? document.querySelector(target) : (target || cp32.getHudContainer());
+        if (el && typeof registeredViews.hud === 'function') {
+          try { registeredViews.hud(el, data || window.getVariables()); } catch (err) { window.__arkReportCardError(err, 'CP32Runtime.mount'); }
+        }
+        reportHeight();
+        return el;
+      },
+      mountHud: function(target, data) { return cp32.mount(target || '[data-fv="hud"]', data); },
+      render: function(target, data) { return cp32.mount(target, data); },
+      renderHud: function(target, data) { return cp32.mountHud(target, data); },
+      refresh: function() { reportHeight(); return cp32; },
+      update: function() { reportHeight(); return cp32; },
+      unmount: function() {},
+      storage: {
+        get: function(k, def) {
+          try {
+            var raw = window.localStorage.getItem('cp32_' + String(k));
+            return raw == null ? def : JSON.parse(raw);
+          } catch (e) { return def; }
+        },
+        set: function(k, v) {
+          try { window.localStorage.setItem('cp32_' + String(k), JSON.stringify(v)); } catch (e) {}
+        },
+        remove: function(k) {
+          try { window.localStorage.removeItem('cp32_' + String(k)); } catch (e) {}
+        }
+      },
+      toast: function(msg, level) { showCardToast(msg, level || 'info'); },
+      notify: function(msg, level) { showCardToast(msg, level || 'info'); }
+    };
+
+    window.CP32Runtime = cp32;
+    document.addEventListener('DOMContentLoaded', function() {
+      try {
+        window.dispatchEvent(new CustomEvent('CP32Runtime:ready', { detail: cp32 }));
+        window.eventEmit('CP32Runtime:ready', cp32);
+      } catch (e) {}
+    }, { once: true });
+  })();
+
   window.SillyTavern = {
     getContext: function() {
       return {
@@ -3234,7 +3653,7 @@ function buildInteractiveCardSrcDoc(
         document.documentElement ? document.documentElement.scrollHeight : 0,
         document.body ? document.body.scrollHeight : 0
       );
-      var fixedEls = document.querySelectorAll('[role="dialog"], .modal, .overlay, [class*="modal"], [class*="overlay"]');
+      var fixedEls = document.querySelectorAll('[role="dialog"], .modal, .overlay, [class*="modal"], [class*="overlay"], [data-fv]');
       for (var i = 0; i < fixedEls.length; i++) {
         var el = fixedEls[i];
         if (el.id === '__ark_card_error_bar' || el.id === '__ark_card_toast' || el.id === '__ark_card_debug_toast') continue;
@@ -3315,33 +3734,75 @@ input, textarea {
 }
 .ark-card-prose { margin: 0 0 0.75rem 0; }
 .ark-card-heading { margin: 0.9rem 0 0.45rem 0; font-weight: 700; color: #bae6fd; }
+.ark-turn-summary { margin: 0.85rem 0; border-radius: 12px; border: 1px solid rgba(251, 191, 36, 0.28); background: rgba(18, 22, 40, 0.9); overflow: hidden; }
+.ark-turn-summary-head { padding: 6px 12px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #fde68a; background: rgba(245, 158, 11, 0.09); border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+.ark-turn-summary-list { padding: 6px 12px; }
+.ark-turn-summary-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 4px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06); font-size: 13.5px; line-height: 1.45; }
+.ark-turn-summary-row:last-child { border-bottom: none; }
+.ark-turn-summary-key { flex-shrink: 0; font-weight: 600; color: #fde68a; }
+.ark-turn-summary-key::after { content: ':'; }
+.ark-turn-summary-val { min-width: 0; color: #e2e8f0; }
 </style>`;
 
-  if (/<!DOCTYPE\b|<html[\s>]/i.test(htmlWithoutScripts)) {
-    let docHtml = htmlWithoutScripts;
-    if (/<head\b[^>]*>/i.test(docHtml)) {
-      docHtml = docHtml.replace(/<head\b[^>]*>/i, (m) => `${m}\n${baseCss}\n${bridgeScript}`);
-    } else if (/<html\b[^>]*>/i.test(docHtml)) {
-      docHtml = docHtml.replace(/<html\b[^>]*>/i, (m) => `${m}\n<head>\n${baseCss}\n${bridgeScript}\n</head>`);
-    } else if (/<!DOCTYPE\b[^>]*>/i.test(docHtml)) {
-      docHtml = docHtml.replace(/<!DOCTYPE\b[^>]*>/i, (m) => `${m}\n<html lang="vi">\n<head>\n${baseCss}\n${bridgeScript}\n</head>\n<body>`);
-      if (!/<\/body\s*>/i.test(docHtml)) docHtml += '\n</body>';
-      if (!/<\/html\s*>/i.test(docHtml)) docHtml += '\n</html>';
-    }
-    if (deferredScriptsHtml) {
-      const lastBodyClose = docHtml.search(/<\/body\s*>(?![\s\S]*<\/body\s*>)/i);
-      if (lastBodyClose !== -1) {
-        docHtml = `${docHtml.slice(0, lastBodyClose)}${deferredScriptsHtml}\n${docHtml.slice(lastBodyClose)}`;
-      } else {
-        const lastHtmlClose = docHtml.search(/<\/html\s*>(?![\s\S]*<\/html\s*>)/i);
-        if (lastHtmlClose !== -1) {
-          docHtml = `${docHtml.slice(0, lastHtmlClose)}${deferredScriptsHtml}\n${docHtml.slice(lastHtmlClose)}`;
+  if (/<!DOCTYPE\b|<html[\s>]|<head[\s>]|<body[\s>]/i.test(htmlWithoutScripts)) {
+    const htmlOpenCount = (htmlWithoutScripts.match(/<html[\s>]/gi) || []).length;
+    const isSingleCleanDoc =
+      htmlOpenCount <= 1 &&
+      /^\s*(?:<!DOCTYPE\b[^>]*>\s*)?<html[\s>]/i.test(htmlWithoutScripts) &&
+      /<\/html\s*>\s*$/i.test(htmlWithoutScripts);
+
+    if (isSingleCleanDoc) {
+      let docHtml = htmlWithoutScripts;
+      if (/<head\b[^>]*>/i.test(docHtml)) {
+        docHtml = docHtml.replace(/<head\b[^>]*>/i, (m) => `${m}\n${baseCss}\n${bridgeScript}`);
+      } else if (/<html\b[^>]*>/i.test(docHtml)) {
+        docHtml = docHtml.replace(/<html\b[^>]*>/i, (m) => `${m}\n<head>\n${baseCss}\n${bridgeScript}\n</head>`);
+      }
+      if (deferredScriptsHtml) {
+        const lastBodyClose = docHtml.search(/<\/body\s*>(?![\s\S]*<\/body\s*>)/i);
+        if (lastBodyClose !== -1) {
+          docHtml = `${docHtml.slice(0, lastBodyClose)}${deferredScriptsHtml}\n${docHtml.slice(lastBodyClose)}`;
         } else {
-          docHtml = `${docHtml}\n${deferredScriptsHtml}`;
+          const lastHtmlClose = docHtml.search(/<\/html\s*>(?![\s\S]*<\/html\s*>)/i);
+          if (lastHtmlClose !== -1) {
+            docHtml = `${docHtml.slice(0, lastHtmlClose)}${deferredScriptsHtml}\n${docHtml.slice(lastHtmlClose)}`;
+          } else {
+            docHtml = `${docHtml}\n${deferredScriptsHtml}`;
+          }
         }
       }
+      return docHtml;
     }
-    return docHtml;
+
+    // Mixed HTML fragments (e.g. `<div data-fv="hud"></div>` + regex-generated `<!DOCTYPE html><html>...</html>`
+    // or multiple embedded HTML documents): unify into one clean standards-mode document
+    // so Quirks Mode never triggers and all styles/nodes remain intact in order.
+    const extractedHeadChunks: string[] = [];
+    const unifiedBodyHtml = htmlWithoutScripts
+      .replace(/<head\b[^>]*>([\s\S]*?)<\/head\s*>/gi, (_m, headInner: string) => {
+        if (headInner && headInner.trim()) {
+          extractedHeadChunks.push(headInner.trim());
+        }
+        return '';
+      })
+      .replace(/<!DOCTYPE\b[^>]*>/gi, '')
+      .replace(/<\/?html\b[^>]*>/gi, '')
+      .replace(/<\/?body\b[^>]*>/gi, '');
+
+    return `<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+${baseCss}
+${bridgeScript}
+${extractedHeadChunks.join('\n')}
+</head>
+<body>
+${unifiedBodyHtml}
+${deferredScriptsHtml}
+</body>
+</html>`;
   }
 
   return `<!DOCTYPE html>
@@ -3475,7 +3936,7 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
       <iframe
         ref={iframeRef}
         title="Trình khởi tạo tương tác Character Card"
-        sandbox="allow-scripts"
+        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
         srcDoc={srcDoc}
         style={{ height: `${frameHeight}px` }}
         className="relative z-20 block w-full border-0 bg-transparent pointer-events-auto transition-[height] duration-150 ease-out"
@@ -3666,11 +4127,11 @@ function stripArkInternalTagsForLkp(rawAssistant: string): string {
   if (!rawAssistant) return '';
   return stripHiddenSceneAuditTags(rawAssistant)
     .replace(
-      /<(mvu_state|UpdateVariable|JSONPatch|story_image_prompts|visual_memory|world_event)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+      /<(mvu_state|UpdateVariable|JSONPatch|CP32_EVENT|story_image_prompts|visual_memory|world_event)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
       '',
     )
     .replace(
-      /<(mvu_state|UpdateVariable|JSONPatch|story_image_prompts|visual_memory|world_event)\b[^>]*>[\s\S]*$/gi,
+      /<(mvu_state|UpdateVariable|JSONPatch|CP32_EVENT|story_image_prompts|visual_memory|world_event)\b[^>]*>[\s\S]*$/gi,
       '',
     )
     .trim();
@@ -5271,12 +5732,25 @@ export function compileStoryTextToHtml(
             .replace(/<lk_review\b[^>]*>[\s\S]*$/gi, '')
         : text;
 
+    // Beautify any <Tổng kết>...</Tổng kết> block into a compact structured card token before Markdown formatting
+    const turnSummaryCardBlocks: string[] = [];
+    const summaryTokenizedText = cleanedKinhGioiText.replace(
+      TURN_SUMMARY_TAG_RE,
+      (_full, inner: string) => {
+        const rendered = renderTurnSummaryBlockHtml(inner, 'prose');
+        if (!rendered) return '';
+        const idx = turnSummaryCardBlocks.length;
+        turnSummaryCardBlocks.push(rendered);
+        return `\n\uE007ARKSUMMARY_${idx}\uE008\n`;
+      },
+    );
+
     // Extract raw <style>, <script>, and balanced HTML container blocks BEFORE Markdown formatting
     const protectedCardBlocks =
-      hasRichCardHtmlMarkup(cleanedKinhGioiText) ||
-      /<(?:style|script)\b/i.test(cleanedKinhGioiText)
-        ? protectRawHtmlAndScriptBlocks(cleanedKinhGioiText)
-        : { textWithTokens: cleanedKinhGioiText, blocks: [] as string[] };
+      hasRichCardHtmlMarkup(summaryTokenizedText) ||
+      /<(?:style|script)\b/i.test(summaryTokenizedText)
+        ? protectRawHtmlAndScriptBlocks(summaryTokenizedText)
+        : { textWithTokens: summaryTokenizedText, blocks: [] as string[] };
 
     const proseOnlyText = protectedCardBlocks.textWithTokens;
     const normalizedForBlocks = normalizeFateUiLineBoundaries(
@@ -5891,6 +6365,17 @@ export function compileStoryTextToHtml(
           (_m, idxStr: string) => sanitizedProtectedBlocks[Number(idxStr)] ?? '',
         );
     }
+    if (turnSummaryCardBlocks.length > 0) {
+      compiledHtml = compiledHtml
+        .replace(
+          /<p\b[^>]*>\s*\uE007ARKSUMMARY_(\d+)\uE008\s*<\/p>/g,
+          (_m, idxStr: string) => turnSummaryCardBlocks[Number(idxStr)] ?? '',
+        )
+        .replace(
+          /\uE007ARKSUMMARY_(\d+)\uE008/g,
+          (_m, idxStr: string) => turnSummaryCardBlocks[Number(idxStr)] ?? '',
+        );
+    }
     compiled = compiledHtml;
   }
 
@@ -6412,6 +6897,23 @@ export const ChatMessage = memo(function ChatMessage({
 
   const interactiveCardIframeHtml = useMemo<string | null>(() => {
     if (showRawTags || isEditingAi || isStreamingCurrentPage) return null;
+
+    // When an active Character Card has scoped regexRules, run display regexes on the full raw
+    // turn.assistant FIRST (before parseStoryTurnStream strips/moves card-owned XML/tag blocks)
+    // so markers alongside `<div data-fv="hud"></div>` always get transformed into startup HTML.
+    if (turn.assistant && getActiveCardRegexRules().length > 0) {
+      const rawVarSub = hasVarDependentCardContent
+        ? substituteDisplayCardMacros(turn.assistant, readStoredTavernHelperVars())
+        : turn.assistant;
+      const rawRegexApplied = applySillyTavernRegexRules(rawVarSub, 'display');
+      const rawFinal = hasVarDependentCardContent
+        ? substituteDisplayCardMacros(rawRegexApplied, readStoredTavernHelperVars())
+        : rawRegexApplied;
+      if (hasInteractiveCardMarkup(rawFinal)) {
+        return prepareInteractiveCardHtmlForIframe(rawFinal);
+      }
+    }
+
     if (hasInteractiveCardMarkup(regexFilteredMainText)) {
       return prepareInteractiveCardHtmlForIframe(regexFilteredMainText);
     }

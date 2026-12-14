@@ -5483,6 +5483,7 @@ export interface SillyTavernRegexRule {
   markdownOnly: boolean;
   promptOnly: boolean;
   scope: SillyTavernRegexScope;
+  substituteRegex?: number;
   importedAt?: string;
 }
 

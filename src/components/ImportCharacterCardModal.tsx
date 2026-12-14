@@ -62,7 +62,7 @@ export const ImportCharacterCardModal: React.FC<ImportCharacterCardModalProps> =
       {
         index: 0,
         label: 'Lời mở đầu gốc (#0)',
-        preview: buildGreetingPreviewText(card.firstMes),
+        preview: buildGreetingPreviewText(card.firstMes, 150, card.regexRules),
         raw: card.firstMes,
       },
     ];
@@ -70,7 +70,7 @@ export const ImportCharacterCardModal: React.FC<ImportCharacterCardModalProps> =
       items.push({
         index: idx + 1,
         label: `Greeting #${idx + 1}`,
-        preview: buildGreetingPreviewText(greeting),
+        preview: buildGreetingPreviewText(greeting, 150, card.regexRules),
         raw: greeting,
       });
     });
@@ -186,6 +186,12 @@ export const ImportCharacterCardModal: React.FC<ImportCharacterCardModalProps> =
                   <Code2 className="h-3 w-3" />
                   {card.regexRules.length} Regex
                 </span>
+                {card.embeddedScripts.length > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-amber-300">
+                    <Code2 className="h-3 w-3" />
+                    {card.embeddedScripts.length} Script
+                  </span>
+                )}
                 {card.alternateGreetings.length > 0 && (
                   <span className="inline-flex items-center rounded-md border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-violet-300">
                     +{card.alternateGreetings.length} Greeting phụ

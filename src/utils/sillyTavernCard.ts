@@ -1,8 +1,11 @@
 import type { WorldLorebookEntry } from '../types/ark';
 import { parseSillyTavernLorebookJson } from './lorebook';
 import {
+  applySillyTavernRegexRules,
   extractEmbeddedSillyTavernRegexRules,
+  extractTavernHelperScriptsFromParsed,
   type SillyTavernRegexRule,
+  type TavernHelperScriptItem,
 } from './sillyTavernPreset';
 
 export interface ParsedSillyTavernCharacterCard {
@@ -16,6 +19,8 @@ export interface ParsedSillyTavernCharacterCard {
   postHistoryInstructions: string;
   lorebookEntries: WorldLorebookEntry[];
   regexRules: SillyTavernRegexRule[];
+  embeddedScripts: TavernHelperScriptItem[];
+  initialVariables?: Record<string, unknown>;
   avatarDataUrl?: string;
   specVersion: string;
   sourceFileName: string;
@@ -38,7 +43,9 @@ export function detectInteractiveCardHtmlMarkup(text: string): boolean {
   if (
     /<(?:style|script|button|form|input|select|textarea|fieldset)\b[^>]*>/i.test(
       withoutCodeFences,
-    )
+    ) ||
+    /<iframe\b[^>]*\bsrcdoc\s*=/i.test(withoutCodeFences) ||
+    /<!DOCTYPE\b|<html[\s>]/i.test(withoutCodeFences)
   ) {
     return true;
   }
@@ -312,7 +319,7 @@ function normalizeParsedCardObject(
       ).entries
     : [];
 
-  // Extract extensions.regex_scripts -> SillyTavernRegexRule[]
+  // Extract extensions.regex_scripts & TavernHelper embedded scripts/variables from BOTH data.extensions and raw.extensions
   const dataExt =
     data.extensions && typeof data.extensions === 'object'
       ? (data.extensions as Record<string, unknown>)
@@ -321,19 +328,77 @@ function normalizeParsedCardObject(
     raw.extensions && typeof raw.extensions === 'object'
       ? (raw.extensions as Record<string, unknown>)
       : undefined;
-  const regexSource = {
-    extensions: dataExt || rawExt,
-    regex_scripts:
-      dataExt?.regex_scripts ??
-      rawExt?.regex_scripts ??
-      data.regex_scripts ??
-      raw.regex_scripts,
+
+  const extractExtensionSources = [
+    dataExt,
+    rawExt,
+    data.regex_scripts ? { regex_scripts: data.regex_scripts } : undefined,
+    raw.regex_scripts ? { regex_scripts: raw.regex_scripts } : undefined,
+    data.regexRules ? { regexRules: data.regexRules } : undefined,
+    raw.regexRules ? { regexRules: raw.regexRules } : undefined,
+    data.scripts ? { scripts: data.scripts } : undefined,
+    raw.scripts ? { scripts: raw.scripts } : undefined,
+  ].filter(Boolean);
+
+  const regexRules = extractEmbeddedSillyTavernRegexRules(extractExtensionSources);
+  const embeddedScripts = extractTavernHelperScriptsFromParsed(
+    extractExtensionSources,
+    sourceFileName,
+  );
+
+  // Extract optional initial variables bundled in extensions.TavernHelper / extensions.tavern_helper
+  const initialVariables: Record<string, unknown> = {};
+  const extractHelperVars = (node: unknown, depth = 0) => {
+    if (!node || typeof node !== 'object' || depth > 5) return;
+    if (Array.isArray(node)) {
+      if (
+        node.length === 2 &&
+        typeof node[0] === 'string' &&
+        node[0].trim().toLowerCase() === 'variables' &&
+        node[1] &&
+        typeof node[1] === 'object' &&
+        !Array.isArray(node[1])
+      ) {
+        Object.assign(initialVariables, node[1] as Record<string, unknown>);
+        return;
+      }
+      for (const item of node) {
+        extractHelperVars(item, depth + 1);
+      }
+      return;
+    }
+    const rec = node as Record<string, unknown>;
+    if (
+      rec.variables &&
+      typeof rec.variables === 'object' &&
+      !Array.isArray(rec.variables)
+    ) {
+      Object.assign(initialVariables, rec.variables as Record<string, unknown>);
+    }
+    for (const k of ['TavernHelper', 'tavern_helper', 'tavernHelper']) {
+      if (rec[k] && typeof rec[k] === 'object') {
+        extractHelperVars(rec[k], depth + 1);
+      }
+    }
   };
-  const regexRules = extractEmbeddedSillyTavernRegexRules(regexSource);
+  extractHelperVars(dataExt);
+  extractHelperVars(rawExt);
+
+  const checkGreetingInteractive = (greeting: string): boolean => {
+    if (!greeting) return false;
+    if (detectInteractiveCardHtmlMarkup(greeting)) return true;
+    if (regexRules.length > 0) {
+      const rendered = applySillyTavernRegexRules(greeting, 'display', regexRules);
+      if (rendered !== greeting && detectInteractiveCardHtmlMarkup(rendered)) {
+        return true;
+      }
+    }
+    return false;
+  };
 
   const hasInteractiveHtml =
-    detectInteractiveCardHtmlMarkup(firstMes) ||
-    alternateGreetings.some((g) => detectInteractiveCardHtmlMarkup(g));
+    checkGreetingInteractive(firstMes) ||
+    alternateGreetings.some((g) => checkGreetingInteractive(g));
 
   return {
     name,
@@ -346,6 +411,8 @@ function normalizeParsedCardObject(
     postHistoryInstructions,
     lorebookEntries,
     regexRules,
+    embeddedScripts,
+    ...(Object.keys(initialVariables).length > 0 ? { initialVariables } : {}),
     ...(avatarDataUrl ? { avatarDataUrl } : {}),
     specVersion,
     sourceFileName,
@@ -526,9 +593,17 @@ export function applyCharacterCardTemplateMacros(
   return out;
 }
 
-export function buildGreetingPreviewText(rawText: string, maxLength = 150): string {
+export function buildGreetingPreviewText(
+  rawText: string,
+  maxLength = 150,
+  regexRules?: SillyTavernRegexRule[],
+): string {
   if (!rawText) return '(Lời mở đầu trống)';
-  const stripped = rawText
+  const effectiveText =
+    Array.isArray(regexRules) && regexRules.length > 0
+      ? applySillyTavernRegexRules(rawText, 'display', regexRules)
+      : rawText;
+  const stripped = effectiveText
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')

@@ -260,12 +260,16 @@ import {
 } from './utils/sillyTavernCard';
 import {
   ensureSillyTavernMainWindowPolyfills,
+  executeTavernHelperScriptNow,
   hydrateTavernHelperStorage,
   installFloatingScriptWidgetsDraggableObserver,
+  mergeTavernHelperScripts,
   parseAndApplyCardVariableUpdates,
+  readStoredTavernHelperScripts,
   readStoredTavernHelperVars,
   registerArkTavernContextProvider,
   runEnabledTavernHelperScripts,
+  saveTavernHelperScripts,
   setActiveCardRegexRules,
   subscribeTavernHelperVars,
   writeStoredTavernHelperVars,
@@ -9070,11 +9074,12 @@ export default function App() {
       };
 
       const mergedRegexCount = card.regexRules.length;
+      const embeddedScriptCount = card.embeddedScripts?.length || 0;
       const initialCardVars = parseAndApplyCardVariableUpdates(
         [card.systemPrompt, card.postHistoryInstructions, resolvedFirstMes]
           .filter(Boolean)
           .join('\n'),
-        {},
+        card.initialVariables ? deepCloneSafe(card.initialVariables) : {},
       ).nextVars;
 
       const nextMemory = createDefaultMemoryConfig({
@@ -9169,6 +9174,35 @@ export default function App() {
       void replaceSessionLongTermMemories(cardSessionKey, []);
 
       syncCardSessionStores(nextWorld, initialCardVars);
+
+      // If the imported Character Card bundles TavernHelper scripts (e.g. CP32Runtime / HUD controllers),
+      // persist them to IndexedDB and safely run enabled ones before the opening greeting renders.
+      if (card.embeddedScripts && card.embeddedScripts.length > 0) {
+        const mergedEmbedded = mergeTavernHelperScripts(
+          readStoredTavernHelperScripts(),
+          card.embeddedScripts,
+        );
+        void saveTavernHelperScripts(mergedEmbedded.nextScripts).then((res) => {
+          if (!res.ok && res.error) {
+            showBanner(res.error, 'err');
+          }
+        });
+        for (const embeddedScript of [
+          ...mergedEmbedded.addedScripts,
+          ...mergedEmbedded.updatedScripts,
+        ]) {
+          if (!embeddedScript.enabled) continue;
+          try {
+            executeTavernHelperScriptNow(embeddedScript, { force: true });
+          } catch (scriptErr) {
+            console.warn(
+              `[Card Embedded Script: ${embeddedScript.name}]`,
+              scriptErr,
+            );
+          }
+        }
+      }
+
       stateRef.current = nextState;
       setHasOpenedStory(true);
       setState(nextState);
@@ -9179,6 +9213,7 @@ export default function App() {
           ? `${card.lorebookEntries.length} mục Lorebook`
           : '',
         mergedRegexCount > 0 ? `${mergedRegexCount} Regex` : '',
+        embeddedScriptCount > 0 ? `${embeddedScriptCount} Script` : '',
       ]
         .filter(Boolean)
         .join(' · ');

@@ -1374,12 +1374,17 @@ export function compileSillyTavernRegex(
     flagChars = literalMatch[2] || '';
   }
 
-  // Convert common PCRE leading inline flags (?i), (?s), (?m), (?is), (?ims) into JS flags
+  // Convert common PCRE inline flags (?i), (?s), (?m), (?is), (?ims) into JS RegExp flags
   const inlineFlagsMatch = /^\(\?([ims]+)\)/.exec(pattern);
   if (inlineFlagsMatch) {
     flagChars += inlineFlagsMatch[1];
     pattern = pattern.slice(inlineFlagsMatch[0].length);
   }
+  // Also lift inline PCRE flag modifiers that appear after anchors or inside patterns (e.g. ^(?s)...)
+  pattern = pattern.replace(/(^|[^\\])\(\?([ims]+)\)/g, (_m, prefix: string, flags: string) => {
+    flagChars += flags;
+    return prefix;
+  });
 
   // Deduplicate and keep only JS-supported RegExp flags
   const flagSet = new Set<string>();
@@ -1406,13 +1411,25 @@ export function compileSillyTavernRegex(
         : {}),
     };
   } catch (err) {
-    result = {
-      regex: null,
-      error:
-        err instanceof Error
-          ? err.message
-          : 'Biểu thức Regex không tương thích với JavaScript.',
-    };
+    // Retry once after translating PCRE \A / \Z / \z anchors if initial compile failed
+    try {
+      const pcreFallback = pattern
+        .replace(/(^|[^\\])\\A/g, '$1^')
+        .replace(/(^|[^\\])\\[Zz]/g, '$1$');
+      const fallbackRegex = new RegExp(pcreFallback, normalizedFlags);
+      result = {
+        regex: fallbackRegex,
+        normalizedFlags,
+      };
+    } catch {
+      result = {
+        regex: null,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Biểu thức Regex không tương thích với JavaScript.',
+      };
+    }
   }
 
   if (compiledRegexCache.size >= MAX_COMPILED_REGEX_CACHE) {
@@ -1494,6 +1511,15 @@ function normalizeSingleRegexRule(
       ? rec.id.trim().slice(0, 96)
       : `st_regex_${Date.now()}_${fallbackIndex}_${Math.random().toString(36).slice(2, 6)}`;
 
+  const rawSubRegex =
+    typeof rec.substituteRegex === 'number' && Number.isFinite(rec.substituteRegex)
+      ? rec.substituteRegex
+      : typeof rec.substituteRegex === 'string' && rec.substituteRegex.trim() !== ''
+        ? Number(rec.substituteRegex)
+        : 0;
+  const substituteRegex =
+    rawSubRegex === 1 || rawSubRegex === 2 ? rawSubRegex : 0;
+
   return {
     id,
     scriptName: (rawName || `Regex Rule #${fallbackIndex + 1}`).slice(0, 120),
@@ -1505,6 +1531,7 @@ function normalizeSingleRegexRule(
     markdownOnly,
     promptOnly,
     scope,
+    ...(substituteRegex ? { substituteRegex } : {}),
     importedAt:
       typeof rec.importedAt === 'string' && rec.importedAt.trim()
         ? rec.importedAt.trim()
@@ -1654,12 +1681,25 @@ export function extractEmbeddedSillyTavernRegexRules(
   const visited = new Set<unknown>();
 
   const collectCandidates = (node: unknown, depth: number) => {
-    if (!node || typeof node !== 'object' || depth > 5 || visited.has(node)) {
+    if (!node || typeof node !== 'object' || depth > 8 || visited.has(node)) {
       return;
     }
     visited.add(node);
 
     if (Array.isArray(node)) {
+      // Handle TavernHelper tuple entries like ["regexes", [...]] / ["regex_scripts", [...]] / ["regex", {...}]
+      if (
+        node.length === 2 &&
+        typeof node[0] === 'string' &&
+        /^(?:regex|regexes|regex_scripts|regexScripts|regexRules)$/i.test(
+          node[0].trim(),
+        ) &&
+        node[1] &&
+        typeof node[1] === 'object'
+      ) {
+        collectCandidates(node[1], depth + 1);
+        return;
+      }
       for (const item of node) {
         if (isLikelyRawRegexRuleObject(item)) {
           candidates.push(item);
@@ -1678,6 +1718,8 @@ export function extractEmbeddedSillyTavernRegexRules(
     const arrayKeys = [
       'regex_scripts',
       'regexScripts',
+      'regexRules',
+      'regexes',
       'regex',
       'rules',
       'scripts',
@@ -1691,7 +1733,15 @@ export function extractEmbeddedSillyTavernRegexRules(
       }
     }
 
-    const nestedObjKeys = ['extensions', 'data', 'tavern_helper', 'tavernHelper'];
+    const nestedObjKeys = [
+      'extensions',
+      'data',
+      'tavern_helper',
+      'tavernHelper',
+      'TavernHelper',
+      'JS-Slash-Runner',
+      'js_slash_runner',
+    ];
     for (const key of nestedObjKeys) {
       const val = rec[key];
       if (val && typeof val === 'object') {
@@ -1940,13 +1990,42 @@ export function mergeSillyTavernRegexRules(
   return { nextRules: next, addedCount, updatedCount };
 }
 
+function escapeRegExpLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function resolveFindRegexWithMacros(rule: SillyTavernRegexRule): string {
+  const rawPattern = rule.findRegex || '';
+  if (!rule.substituteRegex || !rawPattern.includes('{{')) {
+    return rawPattern;
+  }
+  const snap = liveArkContextProvider?.();
+  const userName = snap?.playerName?.trim() || 'User';
+  const charName = snap?.charName?.trim() || 'Character';
+  const storedVars = readStoredTavernVars();
+  const encodeVal = (v: string) =>
+    rule.substituteRegex === 2 ? escapeRegExpLiteral(v) : v;
+
+  return rawPattern
+    .replace(/\{\{\s*user\s*\}\}/gi, () => encodeVal(userName))
+    .replace(/\{\{\s*char\s*\}\}/gi, () => encodeVal(charName))
+    .replace(
+      /\{\{\s*(?:getvar|getglobalvar)\s*::\s*([^}]+?)\s*\}\}/gi,
+      (_m, rawKey: string) => {
+        const val = lookupCardVarByPath(storedVars, rawKey);
+        return encodeVal(val !== undefined && val !== null ? String(val) : '');
+      },
+    );
+}
+
 export function applySingleSillyTavernRegexRule(
   text: string,
   rule: SillyTavernRegexRule,
 ): string {
   if (!text || !rule.enabled || !rule.findRegex.trim()) return text;
 
-  const compiled = compileSillyTavernRegex(rule.findRegex);
+  const effectivePattern = resolveFindRegexWithMacros(rule);
+  const compiled = compileSillyTavernRegex(effectivePattern);
   if (!compiled.regex) return text;
 
   try {
@@ -1982,26 +2061,33 @@ export function applySingleSillyTavernRegexRule(
       const template = rule.replaceString ?? '';
       if (!template) return '';
 
-      const replaced = template.replace(
-        /\{\{\s*match\s*\}\}|\$\$|\$&|\$<([^>]+)>|\$(\d{1,2})/gi,
+      // Match SillyTavern's real engine.js semantics:
+      // Replace {{match}}, $0, $1..$N, and $<name>, while NEVER corrupting JavaScript's `$$`
+      // (e.g. `const $$ = s => document.querySelectorAll(s)`) or `$&` (e.g. `escapeRegExp`).
+      let replaced = template.replace(
+        /\{\{\s*match\s*\}\}|\$<([^>]+)>|\$(\d{1,2})/gi,
         (
           token: string,
           namedKey: string | undefined,
           digitStr: string | undefined,
         ) => {
-          if (token === '$$') return '$';
-          if (token === '$&') return trimmedMatch;
           if (/^\{\{\s*match\s*\}\}$/i.test(token)) return trimmedMatch;
           if (namedKey !== undefined) {
             return applyTrimList(namedGroups?.[namedKey] ?? '');
           }
           if (digitStr !== undefined) {
             const idx = Number(digitStr);
+            if (idx === 0) {
+              return trimmedMatch;
+            }
             if (idx >= 1 && idx <= captures.length) {
               return applyTrimList(captures[idx - 1] ?? '');
             }
             if (digitStr.length === 2) {
               const firstIdx = Number(digitStr[0]);
+              if (firstIdx === 0) {
+                return `${trimmedMatch}${digitStr[1]}`;
+              }
               if (firstIdx >= 1 && firstIdx <= captures.length) {
                 return `${applyTrimList(captures[firstIdx - 1] ?? '')}${digitStr[1]}`;
               }
@@ -2011,6 +2097,11 @@ export function applySingleSillyTavernRegexRule(
           return token;
         },
       );
+
+      if (/\{\{\s*trim\s*\}\}/i.test(replaced)) {
+        replaced = replaced.replace(/[ \t\r\n]*\{\{\s*trim\s*\}\}[ \t\r\n]*/gi, '');
+      }
+
       if (/\{\{\s*(?:getvar|getglobalvar)\s*::/i.test(replaced)) {
         const storedVars = readStoredTavernVars();
         return replaced.replace(
@@ -2029,26 +2120,19 @@ export function applySingleSillyTavernRegexRule(
   }
 }
 
-export function applySillyTavernRegexRules(
-  text: string,
+function isLkpProseDisplayRule(rule: SillyTavernRegexRule): boolean {
+  return (
+    LKP_HTML_CLASS_RE.test(rule.replaceString || '') ||
+    /^st_regex_kg_/i.test(rule.id) ||
+    /kính\s*giới/i.test(rule.scriptName || '')
+  );
+}
+
+function applyRuleListInOrder(
+  input: string,
   target: 'display' | 'prompt',
-  customRules?: SillyTavernRegexRule[],
+  orderedRules: SillyTavernRegexRule[],
 ): string {
-  const input = String(text || '');
-  if (!input) return input;
-
-  const rules = getEffectiveSillyTavernRegexRules(customRules);
-  if (rules.length === 0) return input;
-
-  // Run fallback display cleanup rule AFTER user-imported Kính Giới V2.1 rules so it never strips tags needed by V2.1
-  const orderedRules =
-    target === 'display'
-      ? [
-          ...rules.filter((r) => r.id !== 'st_regex_kg_display_clean_hidden'),
-          ...rules.filter((r) => r.id === 'st_regex_kg_display_clean_hidden'),
-        ]
-      : rules;
-
   let out = input;
   for (const rule of orderedRules) {
     if (!rule.enabled) continue;
@@ -2056,11 +2140,7 @@ export function applySillyTavernRegexRules(
 
     // Prevent Kính Giới (lkp-*) display rules from mutating inside <script>/<style>,
     // while letting Card-specific Display Regex rules run on the full card text/HTML.
-    const isLkpProseRule =
-      target === 'display' &&
-      (LKP_HTML_CLASS_RE.test(rule.replaceString || '') ||
-        /^st_regex_kg_/i.test(rule.id) ||
-        /kính\s*giới/i.test(rule.scriptName || ''));
+    const isLkpProseRule = target === 'display' && isLkpProseDisplayRule(rule);
 
     if (isLkpProseRule && /<(?:script|style)\b/i.test(out)) {
       const protectedBlocks: string[] = [];
@@ -2086,6 +2166,63 @@ export function applySillyTavernRegexRules(
     out = applySingleSillyTavernRegexRule(out, rule);
   }
   return out;
+}
+
+export function applySillyTavernRegexRules(
+  text: string,
+  target: 'display' | 'prompt',
+  customRules?: SillyTavernRegexRule[],
+): string {
+  const input = String(text || '');
+  if (!input) return input;
+
+  // When displaying an active SillyTavern Character Card that brings its own regexRules,
+  // run the card's scoped regexRules FIRST so global preset rules (e.g. Kính Giới prose wrappers)
+  // never clobber card markup before the card's own rules match.
+  if (!customRules && target === 'display' && activeCardRegexRules.length > 0) {
+    const afterCardRules = applyRuleListInOrder(
+      input,
+      'display',
+      activeCardRegexRules,
+    );
+    const cardProducedRichHtml =
+      afterCardRules !== input &&
+      /<(?:script|style|div|section|button|form|iframe|html|!DOCTYPE)\b/i.test(
+        afterCardRules,
+      );
+
+    const globalRules = readStoredSillyTavernRegexRules();
+    if (globalRules.length === 0) return afterCardRules;
+
+    const cardIds = new Set(activeCardRegexRules.map((r) => r.id));
+    const remainingGlobals = globalRules.filter((r) => {
+      if (cardIds.has(r.id)) return false;
+      // Do not let Kính Giới prose wrappers corrupt HTML/script already rendered by the Card's regexRules
+      if (cardProducedRichHtml && isLkpProseDisplayRule(r)) return false;
+      return true;
+    });
+    if (remainingGlobals.length === 0) return afterCardRules;
+
+    const orderedGlobals = [
+      ...remainingGlobals.filter((r) => r.id !== 'st_regex_kg_display_clean_hidden'),
+      ...remainingGlobals.filter((r) => r.id === 'st_regex_kg_display_clean_hidden'),
+    ];
+    return applyRuleListInOrder(afterCardRules, 'display', orderedGlobals);
+  }
+
+  const rules = getEffectiveSillyTavernRegexRules(customRules);
+  if (rules.length === 0) return input;
+
+  // Run fallback display cleanup rule AFTER user-imported Kính Giới V2.1 rules so it never strips tags needed by V2.1
+  const orderedRules =
+    target === 'display'
+      ? [
+          ...rules.filter((r) => r.id !== 'st_regex_kg_display_clean_hidden'),
+          ...rules.filter((r) => r.id === 'st_regex_kg_display_clean_hidden'),
+        ]
+      : rules;
+
+  return applyRuleListInOrder(input, target, orderedRules);
 }
 
 export function exportSillyTavernRegexRulesToJson(
@@ -2931,20 +3068,23 @@ export function extractTavernHelperScriptsFromParsed(
   const visited = new Set<unknown>();
 
   const walk = (node: unknown, depth: number, inScriptsContainer: boolean) => {
-    if (!node || typeof node !== 'object' || depth > 6 || visited.has(node)) {
+    if (!node || typeof node !== 'object' || depth > 8 || visited.has(node)) {
       return;
     }
     visited.add(node);
 
     if (Array.isArray(node)) {
-      // Handle TavernHelper v2 tuple format ["script", { ... }] or array of objects
-      if (
-        node.length === 2 &&
-        node[0] === 'script' &&
-        isExecutableScriptRecord(node[1], true)
-      ) {
-        collected.push(node[1]);
-        return;
+      // Handle TavernHelper v2/v3 tuple formats: ["script", {...}] or ["scripts", [...]]
+      if (node.length === 2 && typeof node[0] === 'string') {
+        const tupleTag = node[0].trim().toLowerCase();
+        if (tupleTag === 'script' && isExecutableScriptRecord(node[1], true)) {
+          collected.push(node[1]);
+          return;
+        }
+        if (tupleTag === 'scripts' && node[1] && typeof node[1] === 'object') {
+          walk(node[1], depth + 1, true);
+          return;
+        }
       }
       for (const item of node) {
         if (isExecutableScriptRecord(item, inScriptsContainer)) {
@@ -2964,11 +3104,17 @@ export function extractTavernHelperScriptsFromParsed(
     if (Array.isArray(rec.scripts)) {
       walk(rec.scripts, depth + 1, true);
     }
-    if (rec.tavern_helper && typeof rec.tavern_helper === 'object') {
-      walk(rec.tavern_helper, depth + 1, true);
-    }
-    if (rec.tavernHelper && typeof rec.tavernHelper === 'object') {
-      walk(rec.tavernHelper, depth + 1, true);
+    const helperKeys = [
+      'tavern_helper',
+      'tavernHelper',
+      'TavernHelper',
+      'JS-Slash-Runner',
+      'js_slash_runner',
+    ];
+    for (const hKey of helperKeys) {
+      if (rec[hKey] && typeof rec[hKey] === 'object') {
+        walk(rec[hKey], depth + 1, true);
+      }
     }
     if (rec.extensions && typeof rec.extensions === 'object') {
       walk(rec.extensions, depth + 1, inScriptsContainer);
@@ -4652,6 +4798,8 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
     showMainWindowToast(norm, String(text || ''));
   };
 
+  const getTavernHelperVersion = () => '4.0.0';
+
   if (!win.getVariables) win.getVariables = getVariables;
   if (!win.replaceVariables) win.replaceVariables = replaceVariables;
   if (!win.insertOrAssignVariables) {
@@ -4663,11 +4811,31 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
   if (!win.getLastMessageId) win.getLastMessageId = getLastMessageId;
   if (!win.triggerSlash) win.triggerSlash = triggerSlash;
   if (!win.st_echo) win.st_echo = stEcho;
+  const winRecord = win as unknown as Record<string, unknown>;
+  if (!winRecord.getTavernHelperVersion) {
+    winRecord.getTavernHelperVersion = getTavernHelperVersion;
+  }
+  if (!winRecord.waitGlobalInitialized) {
+    winRecord.waitGlobalInitialized = () => Promise.resolve();
+  }
 
   win.TavernHelper = {
     ...(win.TavernHelper || {}),
+    version: '4.0.0',
+    getTavernHelperVersion,
+    getCurrentMessageId: () => 0,
     getVariables,
     getAllVariables: getVariables,
+    getGlobalVariables: getVariables,
+    getCharVariables: getVariables,
+    getMessageVariables: getVariables,
+    getVariable: (key: string) => lookupCardVarByPath(readStoredTavernVars(), key),
+    setVariable: (key: string, val: unknown) => {
+      const cur = readStoredTavernVars();
+      setCardVarAtPath(cur, key, val, { preferFlatIfPresent: true });
+      writeStoredTavernVars(cur);
+      return val;
+    },
     replaceVariables,
     insertOrAssignVariables,
     insertVariables: insertOrAssignVariables,
@@ -4682,6 +4850,7 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
     createChatMessages: async () => {},
     getLastMessageId,
     triggerSlash,
+    triggerSlashWithResult: triggerSlash,
     st_echo: stEcho,
     eventOn,
     eventOnce,
@@ -4691,9 +4860,77 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
     getButtonEvent,
     getScriptButtons: () => [],
     replaceScriptButtons: () => {},
+    getWorldbookNames: () => [],
+    getWorldbook: async () => [],
+    getCharLorebooks: () => ({ primary: null, additional: [] }),
+    getLorebookEntries: async () => [],
+    formatAsTavernRegexedString: (text: string) =>
+      applySillyTavernRegexRules(String(text || ''), 'display'),
+    errorCatched: <T extends (...args: unknown[]) => unknown>(fn: T): T => fn,
     substitudeMacros: (text: string) => getContext().substituteParams(text),
+    substituteMacros: (text: string) => getContext().substituteParams(text),
     substituteParams: (text: string) => getContext().substituteParams(text),
   };
+
+  // Provide a non-invasive CP32Runtime v4.0 compatibility bridge on main window
+  // only if no real user-imported CP32Runtime script has already registered itself.
+  if (!winRecord.CP32Runtime) {
+    const cp32Stub = {
+      version: '4.0.0',
+      VERSION: '4.0.0',
+      ver: '4.0',
+      major: 4,
+      minor: 0,
+      apiVersion: 4,
+      ready: true,
+      isReady: true,
+      initialized: true,
+      isArkCompatStub: true,
+      init: async () => cp32Stub,
+      whenReady: (cb?: (rt: unknown) => void) => {
+        if (typeof cb === 'function') {
+          try {
+            cb(cp32Stub);
+          } catch (err) {
+            console.warn('[CP32Runtime compat]', err);
+          }
+        }
+        return Promise.resolve(cp32Stub);
+      },
+      onReady: (cb?: (rt: unknown) => void) => cp32Stub.whenReady(cb),
+      checkVersion: (minVer?: string) => {
+        const parts = String(minVer || '4.0').split('.').map((n) => parseInt(n, 10) || 0);
+        return (parts[0] || 0) <= 4;
+      },
+      hasTavernHelper: () => Boolean(win.TavernHelper),
+      getVars: getVariables,
+      getVariables,
+      getState: getVariables,
+      setVars: insertOrAssignVariables,
+      setVariables: insertOrAssignVariables,
+      setState: insertOrAssignVariables,
+      getVar: (key: string, fallback?: unknown) => {
+        const v = lookupCardVarByPath(readStoredTavernVars(), key);
+        return v !== undefined ? v : fallback;
+      },
+      setVar: (key: string, val: unknown) => {
+        const cur = readStoredTavernVars();
+        setCardVarAtPath(cur, key, val, { preferFlatIfPresent: true });
+        writeStoredTavernVars(cur);
+        return val;
+      },
+      triggerSlash,
+      slash: triggerSlash,
+      exec: triggerSlash,
+      on: eventOn,
+      once: eventOnce,
+      off: eventRemoveListener,
+      emit: eventEmit,
+      toast: (msg: string, level?: string) => stEcho(level || 'info', msg),
+      notify: (msg: string, level?: string) => stEcho(level || 'info', msg),
+    };
+    winRecord.CP32Runtime = cp32Stub;
+  }
 
   win.__arkMainPolyfillsInstalled = true;
 }

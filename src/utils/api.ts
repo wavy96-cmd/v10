@@ -488,6 +488,16 @@ export const CARD_DISPLAY_PRESERVATION_MARKER = '[QUY TẮC HIỂN THỊ CARD:';
 export const CARD_DISPLAY_PRESERVATION_DIRECTIVE =
   '[QUY TẮC HIỂN THỊ CARD: Nếu thẻ nhân vật hoặc hướng dẫn cuối lịch sử yêu cầu xuất bảng trạng thái, thanh chỉ số, thẻ biến số hoặc danh sách lựa chọn ở cuối lượt, BẮT BUỘC xuất đầy đủ và chính xác 100% cú pháp thẻ đó sau phần chính văn, tuyệt đối không lược bỏ hay đổi tên thẻ.]';
 
+export const CARD_MVU_BEAUTIFY_MARKER =
+  '[Quy tắc làm đẹp MVU & hiển thị trạng thái]';
+export const CARD_MVU_BEAUTIFY_DIRECTIVE = [
+  '[Quy tắc làm đẹp MVU & hiển thị trạng thái]',
+  '1. Tuyệt đối giữ nguyên định dạng chuẩn của `<UpdateVariable>`, `<JSONPatch>` và `<CP32_EVENT>` (JSON hợp lệ, đúng đường dẫn, đúng `op: "add"`, không thêm chữ trang trí hay khối mã bọc làm hỏng parser).',
+  '2. Ở phần `<Tổng kết>`, trình bày ngắn gọn, sạch sẽ theo từng dòng rõ ràng, chỉ liệt kê thay đổi thực tế của lượt này (Thời gian / Địa điểm / Nhân vật & Quan hệ / Cấp phép & Rủi ro / Vốn & Dự án). Bỏ qua mục không có biến động, không viết câu văn dài dòng kiểu báo cáo.',
+  '3. Không lặp lại nguyên văn các con số/bảng trạng thái vốn đã có ở thanh trạng thái/HUD của giao diện nếu lượt đó không thay đổi.',
+  '4. Giữ thẻ `<StatusPlaceHolderV300/>` đúng vị trí quy định ở cuối chính văn để các regex/script hiển thị HUD hoạt động bình thường.',
+].join('\n');
+
 export const ABSOLUTE_VIETNAMESE_LANGUAGE_LOCK_MARKER =
   '[LUẬT NGÔN NGỮ TUYỆT ĐỐI:';
 export const ABSOLUTE_VIETNAMESE_LANGUAGE_LOCK_DIRECTIVE =
@@ -4998,11 +5008,11 @@ export function buildMessagesPayload(
     content: LINEAR_TIMELINE_LOCK_DIRECTIVE,
   });
 
-  // Card Display Format Preservation Directive (appended at end of System Prompt whenever Character Card is active)
+  // Card Display Format Preservation & MVU Beautification Directives (appended at end of System Prompt whenever Character Card is active)
   if (cardMeta) {
     msgs.push({
       role: 'system',
-      content: CARD_DISPLAY_PRESERVATION_DIRECTIVE,
+      content: `${CARD_DISPLAY_PRESERVATION_DIRECTIVE}\n\n${CARD_MVU_BEAUTIFY_DIRECTIVE}`,
     });
   }
 
@@ -5354,6 +5364,7 @@ export function normalizeMessagesForRequest(
         const markerPositions = [
           prevMsg.content.lastIndexOf(FOUR_BAR_LYRIC_MARKER),
           prevMsg.content.lastIndexOf(CARD_DISPLAY_PRESERVATION_MARKER),
+          prevMsg.content.lastIndexOf(CARD_MVU_BEAUTIFY_MARKER),
           prevMsg.content.lastIndexOf(ABSOLUTE_VIETNAMESE_LANGUAGE_LOCK_MARKER),
           prevMsg.content.lastIndexOf(CARD_POST_HISTORY_MARKER),
         ].filter((pos) => pos >= 0);
@@ -17761,8 +17772,9 @@ export function stripStoryPlanningAndMeta(raw: string): string {
     .replace(/<mvu_state\b[^>]*>[\s\S]*?(?:<\/mvu_state\s*>|$)/gi, '\n')
     .replace(/<UpdateVariable\b[^>]*>[\s\S]*?(?:<\/UpdateVariable\s*>|$)/gi, '\n')
     .replace(/<JSONPatch\b[^>]*>[\s\S]*?(?:<\/JSONPatch\s*>|$)/gi, '\n')
+    .replace(/<CP32_EVENT\b[^>]*>[\s\S]*?(?:<\/CP32_EVENT\s*>|$)/gi, '\n')
     .replace(/<initvar\b[^>]*>[\s\S]*?(?:<\/initvar\s*>|$)/gi, '\n')
-    .replace(/<StatusPlaceHolderImpl\s*\/?>/gi, '')
+    .replace(/<StatusPlaceHolder[A-Za-z0-9_-]*\s*\/?>/gi, '')
     .replace(/<lk_choices\b[^>]*>[\s\S]*?(?:<\/lk_choices\s*>|$)/gi, '\n')
     .replace(/<story_image_prompts\b[^>]*>[\s\S]*?(?:<\/story_image_prompts>|$)/gi, '\n')
     .replace(/<image_prompts\b[^>]*>[\s\S]*?(?:<\/image_prompts>|$)/gi, '\n')
@@ -28897,8 +28909,9 @@ export async function generateTurnSuggestionsWithAi(options: {
       .replace(/<mvu_state\b[^>]*>[\s\S]*?(?:<\/mvu_state\s*>|$)/gi, '')
       .replace(/<UpdateVariable\b[^>]*>[\s\S]*?(?:<\/UpdateVariable\s*>|$)/gi, '')
       .replace(/<JSONPatch\b[^>]*>[\s\S]*?(?:<\/JSONPatch\s*>|$)/gi, '')
+      .replace(/<CP32_EVENT\b[^>]*>[\s\S]*?(?:<\/CP32_EVENT\s*>|$)/gi, '')
       .replace(/<initvar\b[^>]*>[\s\S]*?(?:<\/initvar\s*>|$)/gi, '')
-      .replace(/<StatusPlaceHolderImpl\s*\/?>/gi, '')
+      .replace(/<StatusPlaceHolder[A-Za-z0-9_-]*\s*\/?>/gi, '')
       .replace(/<lk_choices\b[^>]*>[\s\S]*?(?:<\/lk_choices\s*>|$)/gi, '')
       .replace(/<story_image_prompts\b[^>]*>[\s\S]*?(?:<\/story_image_prompts>|$)/gi, '')
       .replace(/<image_prompts\b[^>]*>[\s\S]*?(?:<\/image_prompts>|$)/gi, '')
