@@ -1261,24 +1261,53 @@ function normalizeParsedCardObject(
   const lorebookEntries = extractCharacterCardLorebookEntries(raw, data);
 
   // Extract extensions.regex_scripts & TavernHelper embedded scripts/variables from BOTH data.extensions and raw.extensions
-  const dataExt =
-    data.extensions && typeof data.extensions === 'object'
-      ? (data.extensions as Record<string, unknown>)
-      : undefined;
-  const rawExt =
-    raw.extensions && typeof raw.extensions === 'object'
-      ? (raw.extensions as Record<string, unknown>)
-      : undefined;
+  // (including stringified JSON extensions, TavernHelper, character_book, and world_info locations)
+  const parseExtRecord = (val: unknown): Record<string, unknown> | undefined => {
+    if (val && typeof val === 'object' && !Array.isArray(val)) {
+      return val as Record<string, unknown>;
+    }
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            return parsed as Record<string, unknown>;
+          }
+        } catch {
+          // Ignore malformed stringified extensions
+        }
+      }
+    }
+    return undefined;
+  };
+
+  const dataExt = parseExtRecord(data.extensions);
+  const rawExt = parseExtRecord(raw.extensions);
 
   const extractExtensionSources = [
     dataExt,
     rawExt,
     data.regex_scripts ? { regex_scripts: data.regex_scripts } : undefined,
     raw.regex_scripts ? { regex_scripts: raw.regex_scripts } : undefined,
+    data.regexScripts ? { regexScripts: data.regexScripts } : undefined,
+    raw.regexScripts ? { regexScripts: raw.regexScripts } : undefined,
     data.regexRules ? { regexRules: data.regexRules } : undefined,
     raw.regexRules ? { regexRules: raw.regexRules } : undefined,
     data.scripts ? { scripts: data.scripts } : undefined,
     raw.scripts ? { scripts: raw.scripts } : undefined,
+    data.TavernHelper ? { TavernHelper: data.TavernHelper } : undefined,
+    raw.TavernHelper ? { TavernHelper: raw.TavernHelper } : undefined,
+    data.tavern_helper ? { tavern_helper: data.tavern_helper } : undefined,
+    raw.tavern_helper ? { tavern_helper: raw.tavern_helper } : undefined,
+    data.tavernHelper ? { tavernHelper: data.tavernHelper } : undefined,
+    raw.tavernHelper ? { tavernHelper: raw.tavernHelper } : undefined,
+    data.character_book ? { character_book: data.character_book } : undefined,
+    raw.character_book ? { character_book: raw.character_book } : undefined,
+    data.world_info ? { world_info: data.world_info } : undefined,
+    raw.world_info ? { world_info: raw.world_info } : undefined,
+    data.worldInfo ? { worldInfo: data.worldInfo } : undefined,
+    raw.worldInfo ? { worldInfo: raw.worldInfo } : undefined,
   ].filter(Boolean);
 
   const regexRules = activateCardDisplayRegexRules(

@@ -1457,14 +1457,41 @@ export function compileSillyTavernRegex(
   return result;
 }
 
+function toLooseBoolean(val: unknown): boolean | undefined {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'number') return val !== 0;
+  if (typeof val === 'string') {
+    const trimmed = val.trim().toLowerCase();
+    if (trimmed === 'true' || trimmed === '1' || trimmed === 'yes') return true;
+    if (trimmed === 'false' || trimmed === '0' || trimmed === 'no' || trimmed === '') {
+      return false;
+    }
+  }
+  return undefined;
+}
+
 function isLikelyRawRegexRuleObject(obj: unknown): obj is Record<string, unknown> {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
   const rec = obj as Record<string, unknown>;
-  return (
+  if (
     typeof rec.findRegex === 'string' ||
+    typeof rec.find_regex === 'string' ||
     typeof rec.scriptName === 'string' ||
-    typeof rec.replaceString === 'string'
-  );
+    typeof rec.script_name === 'string' ||
+    typeof rec.replaceString === 'string' ||
+    typeof rec.replace_string === 'string'
+  ) {
+    return true;
+  }
+  // RisuAI customScripts format: { in, out, type: 'editdisplay' | 'editoutput' | ... }
+  if (
+    typeof rec.in === 'string' &&
+    typeof rec.out === 'string' &&
+    (typeof rec.type === 'string' || typeof rec.flag === 'string' || typeof rec.comment === 'string')
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function normalizeSingleRegexRule(
@@ -1474,29 +1501,66 @@ function normalizeSingleRegexRule(
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const rec = raw as Record<string, unknown>;
 
-  const findRegex = typeof rec.findRegex === 'string' ? rec.findRegex : '';
+  const isRisuCustomScript =
+    typeof rec.findRegex !== 'string' &&
+    typeof rec.find_regex !== 'string' &&
+    typeof rec.in === 'string' &&
+    typeof rec.out === 'string';
+
+  let findRegex =
+    typeof rec.findRegex === 'string'
+      ? rec.findRegex
+      : typeof rec.find_regex === 'string'
+        ? rec.find_regex
+        : isRisuCustomScript
+          ? String(rec.in)
+          : '';
+
+  if (isRisuCustomScript && findRegex.trim()) {
+    const risuFlag = typeof rec.flag === 'string' ? rec.flag.trim() : 'g';
+    const trimmedFind = findRegex.trim();
+    if (!/^\/[\s\S]*\/[a-zA-Z]*$/.test(trimmedFind)) {
+      findRegex = `/${findRegex}/${risuFlag || 'g'}`;
+    }
+  }
+
   const replaceString =
-    typeof rec.replaceString === 'string' ? rec.replaceString : '';
+    typeof rec.replaceString === 'string'
+      ? rec.replaceString
+      : typeof rec.replace_string === 'string'
+        ? rec.replace_string
+        : isRisuCustomScript
+          ? String(rec.out)
+          : '';
+
   const rawName =
     typeof rec.scriptName === 'string' && rec.scriptName.trim()
       ? rec.scriptName.trim()
-      : typeof rec.name === 'string' && rec.name.trim()
-        ? rec.name.trim()
-        : '';
+      : typeof rec.script_name === 'string' && rec.script_name.trim()
+        ? rec.script_name.trim()
+        : typeof rec.name === 'string' && rec.name.trim()
+          ? rec.name.trim()
+          : typeof rec.comment === 'string' && rec.comment.trim()
+            ? rec.comment.trim()
+            : '';
 
   if (!findRegex.trim() && !rawName) return null;
 
-  const trimStrings = Array.isArray(rec.trimStrings)
-    ? rec.trimStrings
+  const rawTrimStrings = rec.trimStrings ?? rec.trim_strings;
+  const trimStrings = Array.isArray(rawTrimStrings)
+    ? rawTrimStrings
         .filter((s): s is string => typeof s === 'string')
-        .map((s) => s)
         .filter((s) => s.length > 0)
-    : [];
+    : typeof rawTrimStrings === 'string' && rawTrimStrings.length > 0
+      ? rawTrimStrings
+          .split(/\r?\n/)
+          .filter((s) => s.length > 0)
+      : [];
 
   const normalizePlacementValue = (rawVal: unknown): number => {
     if (typeof rawVal === 'number' && Number.isFinite(rawVal)) return rawVal;
     if (typeof rawVal === 'string') {
-      const trimmed = rawVal.trim().toLowerCase();
+      const trimmed = rawVal.trim().toLowerCase().replace(/[\s-]+/g, '_');
       if (/^\d+$/.test(trimmed)) return Number(trimmed);
       if (
         trimmed === 'ai_output' ||
@@ -1504,7 +1568,9 @@ function normalizeSingleRegexRule(
         trimmed === 'output' ||
         trimmed === 'display' ||
         trimmed === 'markdown' ||
-        trimmed === 'render'
+        trimmed === 'render' ||
+        trimmed === 'editdisplay' ||
+        trimmed === 'editoutput'
       ) {
         return 2;
       }
@@ -1512,7 +1578,9 @@ function normalizeSingleRegexRule(
         trimmed === 'user_input' ||
         trimmed === 'user' ||
         trimmed === 'input' ||
-        trimmed === 'prompt'
+        trimmed === 'prompt' ||
+        trimmed === 'editinput' ||
+        trimmed === 'editprocess'
       ) {
         return 1;
       }
@@ -1523,14 +1591,27 @@ function normalizeSingleRegexRule(
     return Number.NaN;
   };
 
-  const placement = Array.isArray(rec.placement)
-    ? rec.placement
-        .map(normalizePlacementValue)
-        .filter((n) => Number.isFinite(n))
-    : [];
+  let rawPlacementList: unknown[] = [];
+  if (Array.isArray(rec.placement)) {
+    rawPlacementList = rec.placement;
+  } else if (typeof rec.placement === 'number') {
+    rawPlacementList = [rec.placement];
+  } else if (typeof rec.placement === 'string' && rec.placement.trim()) {
+    rawPlacementList = rec.placement.split(/[,\s]+/).filter(Boolean);
+  } else if (isRisuCustomScript && typeof rec.type === 'string') {
+    rawPlacementList = [rec.type];
+  }
 
-  const markdownOnly = Boolean(rec.markdownOnly);
-  const promptOnly = Boolean(rec.promptOnly);
+  const placement = rawPlacementList
+    .map(normalizePlacementValue)
+    .filter((n) => Number.isFinite(n));
+
+  const markdownOnly =
+    toLooseBoolean(rec.markdownOnly ?? rec.markdown_only) ??
+    (isRisuCustomScript &&
+      typeof rec.type === 'string' &&
+      /editdisplay/i.test(rec.type));
+  const promptOnly = toLooseBoolean(rec.promptOnly ?? rec.prompt_only) ?? false;
 
   const explicitScope =
     rec.scope === 'display' || rec.scope === 'prompt' || rec.scope === 'both'
@@ -1544,11 +1625,13 @@ function normalizeSingleRegexRule(
       ? Array.from(new Set(placement))
       : buildPlacementFlagsForScope(scope).placement;
 
+  const parsedEnabled = toLooseBoolean(rec.enabled);
+  const parsedDisabled = toLooseBoolean(rec.disabled);
   const enabled =
-    typeof rec.enabled === 'boolean'
-      ? rec.enabled
-      : typeof rec.disabled === 'boolean'
-        ? !rec.disabled
+    parsedEnabled !== undefined
+      ? parsedEnabled
+      : parsedDisabled !== undefined
+        ? !parsedDisabled
         : true;
 
   const id =
@@ -1556,11 +1639,12 @@ function normalizeSingleRegexRule(
       ? rec.id.trim().slice(0, 96)
       : `st_regex_${Date.now()}_${fallbackIndex}_${Math.random().toString(36).slice(2, 6)}`;
 
+  const rawSubCandidate = rec.substituteRegex ?? rec.substitute_regex;
   const rawSubRegex =
-    typeof rec.substituteRegex === 'number' && Number.isFinite(rec.substituteRegex)
-      ? rec.substituteRegex
-      : typeof rec.substituteRegex === 'string' && rec.substituteRegex.trim() !== ''
-        ? Number(rec.substituteRegex)
+    typeof rawSubCandidate === 'number' && Number.isFinite(rawSubCandidate)
+      ? rawSubCandidate
+      : typeof rawSubCandidate === 'string' && rawSubCandidate.trim() !== ''
+        ? Number(rawSubCandidate)
         : 0;
   const substituteRegex =
     rawSubRegex === 1 || rawSubRegex === 2 ? rawSubRegex : 0;
@@ -1717,30 +1801,54 @@ function hasKinhGioiSignature(obj: unknown): boolean {
   }
 }
 
+function tryParseJsonString(val: unknown): unknown {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  if (
+    trimmed.length < 2 ||
+    !((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+      (trimmed.startsWith('[') && trimmed.endsWith(']')))
+  ) {
+    return null;
+  }
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+}
+
 export function extractEmbeddedSillyTavernRegexRules(
   obj: unknown,
 ): SillyTavernRegexRule[] {
-  if (!obj || typeof obj !== 'object') return [];
+  if (!obj) return [];
 
   const candidates: unknown[] = [];
   const visited = new Set<unknown>();
 
   const collectCandidates = (node: unknown, depth: number) => {
-    if (!node || typeof node !== 'object' || depth > 8 || visited.has(node)) {
+    if (!node || depth > 10) return;
+
+    if (typeof node === 'string') {
+      const parsed = tryParseJsonString(node);
+      if (parsed && typeof parsed === 'object') {
+        collectCandidates(parsed, depth + 1);
+      }
+      return;
+    }
+
+    if (typeof node !== 'object' || visited.has(node)) {
       return;
     }
     visited.add(node);
 
     if (Array.isArray(node)) {
-      // Handle TavernHelper tuple entries like ["regexes", [...]] / ["regex_scripts", [...]] / ["regex", {...}]
+      // Handle TavernHelper tuple entries like ["regexes", [...]] / ["regex_scripts", [...]] / ["scoped_regex", [...]]
       if (
         node.length === 2 &&
         typeof node[0] === 'string' &&
-        /^(?:regex|regexes|regex_scripts|regexScripts|regexRules)$/i.test(
-          node[0].trim(),
-        ) &&
-        node[1] &&
-        typeof node[1] === 'object'
+        (/regex/i.test(node[0]) ||
+          /^(?:customScripts|custom_scripts|scripts)$/i.test(node[0].trim()))
       ) {
         collectCandidates(node[1], depth + 1);
         return;
@@ -1748,7 +1856,7 @@ export function extractEmbeddedSillyTavernRegexRules(
       for (const item of node) {
         if (isLikelyRawRegexRuleObject(item)) {
           candidates.push(item);
-        } else if (item && typeof item === 'object') {
+        } else if (item && (typeof item === 'object' || typeof item === 'string')) {
           collectCandidates(item, depth + 1);
         }
       }
@@ -1766,36 +1874,103 @@ export function extractEmbeddedSillyTavernRegexRules(
       'regexRules',
       'regexes',
       'regex',
+      'regex_data',
+      'regexData',
+      'customScripts',
+      'custom_scripts',
       'rules',
       'scripts',
     ];
     for (const key of arrayKeys) {
       const val = rec[key];
-      if (Array.isArray(val)) {
-        collectCandidates(val, depth + 1);
-      } else if (val && typeof val === 'object') {
-        collectCandidates(val, depth + 1);
+      if (val !== undefined && val !== null) {
+        if (typeof val === 'object' || typeof val === 'string') {
+          collectCandidates(val, depth + 1);
+        }
+      }
+    }
+
+    // Also walk any custom extension/tavern_helper key whose name mentions "regex"
+    for (const key of Object.keys(rec)) {
+      if (key !== 'findRegex' && key !== 'find_regex' && key !== 'substituteRegex' && key !== 'substitute_regex' && /regex/i.test(key)) {
+        const val = rec[key];
+        if (val && (typeof val === 'object' || typeof val === 'string')) {
+          collectCandidates(val, depth + 1);
+        }
       }
     }
 
     const nestedObjKeys = [
       'extensions',
       'data',
+      'value',
       'tavern_helper',
       'tavernHelper',
       'TavernHelper',
       'JS-Slash-Runner',
       'js_slash_runner',
+      'character_book',
+      'characterBook',
+      'world_info',
+      'worldInfo',
+      'worldinfo',
+      'risuai',
+      'sillytavern',
+      'mvu',
+      'MVU',
+      'preset',
+      'card',
     ];
     for (const key of nestedObjKeys) {
       const val = rec[key];
-      if (val && typeof val === 'object') {
+      if (val && (typeof val === 'object' || typeof val === 'string')) {
         collectCandidates(val, depth + 1);
+      }
+    }
+
+    // Also handle ID-keyed object maps of regex rules (e.g. { "uuid-1": { findRegex, replaceString, ... } })
+    const values = Object.values(rec);
+    if (values.length > 0 && values.length <= 200) {
+      for (const val of values) {
+        if (isLikelyRawRegexRuleObject(val)) {
+          candidates.push(val);
+        } else if (
+          val &&
+          typeof val === 'object' &&
+          !Array.isArray(val) &&
+          isLikelyRawRegexRuleObject((val as Record<string, unknown>).value)
+        ) {
+          candidates.push((val as Record<string, unknown>).value);
+        }
       }
     }
   };
 
   collectCandidates(obj, 0);
+
+  // Diagnostic log for raw regex_scripts discovered during card/extension import (skip already-normalized storage arrays)
+  const hasRawUnnormalized = candidates.some((item) => {
+    if (!item || typeof item !== 'object') return false;
+    const rec = item as Record<string, unknown>;
+    return typeof rec.importedAt !== 'string' || !rec.scope;
+  });
+  if (hasRawUnnormalized && candidates.length > 0 && typeof console !== 'undefined') {
+    console.log(
+      '[CardRegexImport] Raw regex_scripts found (' + candidates.length + '):',
+      candidates.map((item, idx) => {
+        const rec = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+        return {
+          idx,
+          name: rec.scriptName ?? rec.script_name ?? rec.name ?? rec.comment ?? `Rule #${idx + 1}`,
+          findRegex: rec.findRegex ?? rec.find_regex ?? rec.in ?? '',
+          disabled: rec.disabled ?? (typeof rec.enabled === 'boolean' ? !rec.enabled : false),
+          placement: rec.placement ?? rec.type ?? [],
+          markdownOnly: rec.markdownOnly ?? rec.markdown_only ?? false,
+          promptOnly: rec.promptOnly ?? rec.prompt_only ?? false,
+        };
+      }),
+    );
+  }
 
   const out: SillyTavernRegexRule[] = [];
   const seenIds = new Set<string>();
@@ -2111,10 +2286,9 @@ export function applySingleSillyTavernRegexRule(
   const compiled = compileSillyTavernRegex(effectivePattern);
   if (!compiled.regex) return text;
 
-  try {
-    const regex = compiled.regex;
-    regex.lastIndex = 0;
-    return text.replace(regex, (...args) => {
+  const runReplace = (sourceText: string, activeRegex: RegExp): string => {
+    activeRegex.lastIndex = 0;
+    return sourceText.replace(activeRegex, (...args) => {
       const fullMatch = typeof args[0] === 'string' ? args[0] : '';
       const lastArg = args[args.length - 1];
       const hasNamedGroups = Boolean(lastArg && typeof lastArg === 'object');
@@ -2197,6 +2371,28 @@ export function applySingleSillyTavernRegexRule(
       }
       return replaced;
     });
+  };
+
+  try {
+    const directResult = runReplace(text, compiled.regex);
+    if (directResult !== text) {
+      return directResult;
+    }
+    // Fallback for Vietnamese/Unicode NFC vs NFD mismatches between first_mes and findRegex
+    if (typeof text.normalize === 'function') {
+      const nfcText = text.normalize('NFC');
+      const nfcPattern = effectivePattern.normalize('NFC');
+      if (nfcText !== text || nfcPattern !== effectivePattern) {
+        const nfcCompiled = compileSillyTavernRegex(nfcPattern);
+        if (nfcCompiled.regex) {
+          const nfcResult = runReplace(nfcText, nfcCompiled.regex);
+          if (nfcResult !== nfcText) {
+            return nfcResult;
+          }
+        }
+      }
+    }
+    return directResult;
   } catch {
     // Gracefully skip any runtime regex evaluation failure
     return text;
@@ -2301,10 +2497,13 @@ const CARD_REGEX_GENERATED_HTML_UI_RE =
 export function applyCardDisplayRegexFirst(
   text: string,
   cardRulesOverride?: SillyTavernRegexRule[] | null,
+  _options?: { depth?: number; ignoreDepth?: boolean },
 ): { text: string; transformedByCardRegex: boolean } {
   const input = String(text || '');
   if (!input) return { text: input, transformedByCardRegex: false };
 
+  // Note: Page 1 (depth = 0) and display rendering intentionally bypass minDepth/maxDepth
+  // so Setup UI / first_mes placeholders always expand cleanly.
   const effectiveCardRules =
     Array.isArray(cardRulesOverride) && cardRulesOverride.length > 0
       ? activateCardDisplayRegexRules(cardRulesOverride)
@@ -3172,7 +3371,12 @@ export function subscribeTavernHelperScripts(listener: () => void): () => void {
   };
 }
 
+export function getTavernHelperScriptsVersion(): number {
+  return tavernHelperScriptsMutationVersion;
+}
+
 function notifyTavernHelperScriptListeners(): void {
+  tavernHelperScriptsMutationVersion += 1;
   for (const fn of tavernHelperScriptListeners) {
     try {
       fn();
@@ -3180,6 +3384,115 @@ function notifyTavernHelperScriptListeners(): void {
       // Ignore subscriber errors
     }
   }
+}
+
+export interface TavernHelperPage1ScriptDiagnostic {
+  id: string;
+  name: string;
+  enabled: boolean;
+  hasHtml: boolean;
+  hasCreatorTag: boolean;
+  matchesPlaceholder: boolean;
+  listensMessageRendered: boolean;
+  touchesDomOrChat: boolean;
+  contentLength: number;
+}
+
+const STANDARD_HTML_TAG_NAME_RE =
+  /^(?:html|head|body|div|span|p|a|br|hr|img|ul|ol|li|table|thead|tbody|tr|td|th|form|input|select|option|textarea|button|label|style|script|link|meta|h[1-6]|strong|em|b|i|u|s|code|pre|blockquote|section|article|main|header|footer|nav|aside|details|summary|dialog|fieldset|legend|iframe|svg|canvas|video|audio|source|small|sup|sub|mark|figure|figcaption)$/i;
+
+const TH_SCRIPT_HTML_RE =
+  /<(?:!DOCTYPE|html|body|style|div|section|article|main|form|fieldset|button|input|select|textarea|table|dialog|iframe)\b|innerHTML\s*=|insertAdjacentHTML|createElement\s*\(\s*['"](?:div|section|form|iframe|style)['"]|\bsrcdoc\s*=|\.html\s*\(/i;
+
+const TH_SCRIPT_CREATOR_TAG_RE =
+  /tạo\s*nhân\s*vật\s*khởi\s*đầu|khởi\s*tạo\s*nhân\s*vật|开局角色创建|角色创建/i;
+
+const TH_SCRIPT_RENDER_EVENT_RE =
+  /CHARACTER_MESSAGE_RENDERED|character_message_rendered|MESSAGE_RENDERED|message_rendered|MESSAGE_IFRAME_RENDER|message_iframe_render|CHAT_CHANGED|chat_id_changed|APP_READY|app_ready/i;
+
+const TH_SCRIPT_DOM_OR_CHAT_RE =
+  /\.mes_text\b|mesid|message_id|getChatMessages|setChatMessages|setChatMessage|updateMessage|updateChatMessage|createChatMessages|#chat\b/i;
+
+function extractCustomPlaceholderTokens(text: string): string[] {
+  if (!text || !text.includes('<')) return [];
+  const normalized = typeof text.normalize === 'function' ? text.normalize('NFC') : text;
+  const tokens: string[] = [];
+  const re = /<\s*([^<>\/]{2,64}?)\s*\/?>/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(normalized)) !== null) {
+    const inner = m[1].trim();
+    const firstWord = inner.split(/\s+/)[0] || '';
+    if (!inner || STANDARD_HTML_TAG_NAME_RE.test(firstWord)) continue;
+    if (!tokens.includes(inner)) tokens.push(inner);
+  }
+  return tokens;
+}
+
+export function findPage1UiTavernHelperScripts(
+  page1Text = '',
+  scriptsOverride?: TavernHelperScriptItem[] | null,
+): {
+  allScripts: TavernHelperScriptItem[];
+  summary: TavernHelperPage1ScriptDiagnostic[];
+  scriptsToRun: TavernHelperScriptItem[];
+  shouldRenderIframe: boolean;
+} {
+  const allScripts = Array.isArray(scriptsOverride)
+    ? scriptsOverride
+    : readStoredTavernHelperScripts();
+  const placeholders = extractCustomPlaceholderTokens(page1Text);
+  const lowerPlaceholders = placeholders.map((p) => p.toLowerCase());
+
+  const summary: TavernHelperPage1ScriptDiagnostic[] = allScripts.map((script) => {
+    const content = script.content || '';
+    const nfcContent =
+      typeof content.normalize === 'function' ? content.normalize('NFC') : content;
+    const lowerContent = nfcContent.toLowerCase();
+    const hasHtml = TH_SCRIPT_HTML_RE.test(nfcContent);
+    const hasCreatorTag = TH_SCRIPT_CREATOR_TAG_RE.test(nfcContent);
+    const matchesPlaceholder =
+      hasCreatorTag ||
+      lowerPlaceholders.some((tok) => tok.length >= 2 && lowerContent.includes(tok));
+    const listensMessageRendered = TH_SCRIPT_RENDER_EVENT_RE.test(nfcContent);
+    const touchesDomOrChat = TH_SCRIPT_DOM_OR_CHAT_RE.test(nfcContent);
+    return {
+      id: script.id,
+      name: script.name,
+      enabled: script.enabled,
+      hasHtml,
+      hasCreatorTag,
+      matchesPlaceholder,
+      listensMessageRendered,
+      touchesDomOrChat,
+      contentLength: content.length,
+    };
+  });
+
+  // Include all enabled scripts in original order (so shared helper/MVU scripts load before UI scripts),
+  // plus any disabled script that explicitly targets the Page 1 placeholder / creator tag.
+  const scriptsToRun = allScripts.filter((script, idx) => {
+    const diag = summary[idx];
+    return script.enabled || diag.matchesPlaceholder || diag.hasCreatorTag;
+  });
+
+  const hasTargetedUiScript = summary.some(
+    (d) =>
+      d.matchesPlaceholder ||
+      d.hasCreatorTag ||
+      (d.enabled && d.hasHtml && (d.listensMessageRendered || d.touchesDomOrChat)) ||
+      (d.enabled && d.listensMessageRendered && d.touchesDomOrChat),
+  );
+
+  const shouldRenderIframe =
+    scriptsToRun.length > 0 &&
+    (hasTargetedUiScript || (placeholders.length > 0 && summary.some((d) => d.enabled && (d.hasHtml || d.touchesDomOrChat))));
+
+  return {
+    allScripts,
+    summary,
+    scriptsToRun,
+    shouldRenderIframe,
+  };
 }
 
 function isExecutableScriptRecord(
@@ -3655,9 +3968,27 @@ export async function hydrateTavernHelperStorage(): Promise<TavernHelperHydratio
 export function saveTavernHelperScripts(
   scripts: TavernHelperScriptItem[],
 ): Promise<TavernHelperSaveResult> {
+  const prevScripts = cachedTavernHelperScripts;
   const normalized = normalizeStoredTavernHelperScripts(scripts);
   tavernHelperScriptsMutationVersion += 1;
   cachedTavernHelperScripts = normalized;
+
+  if (typeof window !== 'undefined' && prevScripts !== null) {
+    const win = window as ArkWindowExtensions;
+    const nextSig = computeTavernScriptSessionSignature(
+      normalized.filter((s) => s.enabled),
+    );
+    if (
+      win.__arkTavernScriptSessionKey !== undefined &&
+      win.__arkTavernScriptSessionKey !== nextSig
+    ) {
+      cleanupFloatingScriptWidgetsOutsideRoot();
+      win.__arkExecutedTavernScriptIds?.clear();
+      win.__arkExecutedTavernScriptNames?.clear();
+      win.__arkTavernScriptSessionKey = undefined;
+    }
+  }
+
   notifyTavernHelperScriptListeners();
 
   const payloadBytes = estimateScriptsPayloadBytes(normalized);
@@ -3869,6 +4200,9 @@ interface ArkWindowExtensions extends Window {
   __arkExtensionSettings?: Record<string, unknown>;
   __arkExtensionPrompts?: Map<string, unknown>;
   __arkExecutedTavernScriptIds?: Set<string>;
+  __arkExecutedTavernScriptNames?: Set<string>;
+  __arkTavernScriptSessionKey?: string;
+  __arkLastFloatingWidgetClickAt?: number;
   __arkFloatingWidgetsObserverInstalled?: boolean;
   __arkMainPolyfillsInstalled?: boolean;
   __arkCardErrorGuardInstalled?: boolean;
@@ -5916,12 +6250,42 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
   const getLastMessageId = () => Math.max(0, buildChatEntries().out.length - 1);
   const triggerSlash = async (cmd: string) => {
     const clean = String(cmd || '').trim();
+    // Never allow floating widgets or accidental slash triggers on main window to send messages or spawn new pages
+    if (
+      /^\/(?:send|sendas|trigger|gen|generate|impersonate|continue)\b/i.test(clean) ||
+      /\[Khởi tạo nhân vật\s*\/\s*Thiết lập mở đầu\]/i.test(clean)
+    ) {
+      const lastFloatAt = win.__arkLastFloatingWidgetClickAt || 0;
+      if (Date.now() - lastFloatAt < 2000) {
+        console.debug('[Ark Main Guard] Blocked send/triggerSlash from floating widget:', clean.slice(0, 80));
+        return '';
+      }
+      console.debug('[Ark Main Guard] Ignored main-window page-creating slash command:', clean.slice(0, 80));
+      return '';
+    }
     const echoMatch = clean.match(/^\/echo\s+([\s\S]+)$/i);
     if (echoMatch) {
       showMainWindowToast('info', echoMatch[1].trim());
     }
     return '';
   };
+  const winAny = win as unknown as Record<string, unknown>;
+  if (typeof winAny.sendMessageAsUser !== 'function') {
+    winAny.sendMessageAsUser = async (text: string) => {
+      const clean = String(text || '').trim();
+      const lastFloatAt = win.__arkLastFloatingWidgetClickAt || 0;
+      if (!clean || Date.now() - lastFloatAt < 2000) {
+        console.debug('[Ark Main Guard] Blocked sendMessageAsUser from floating widget');
+        return '';
+      }
+      if (/\[Khởi tạo nhân vật\s*\/\s*Thiết lập mở đầu\]/i.test(clean)) {
+        if (!window.confirm('Xác nhận hoàn tất tạo nhân vật và bắt đầu?')) {
+          return '';
+        }
+      }
+      return '';
+    };
+  }
   const stEcho = (level: string, text: string) => {
     const msgStr = String(text || '');
     if (isCardScriptInternalNoise(msgStr)) {
@@ -6896,6 +7260,262 @@ function stripOptionalScriptTagWrapper(code: string): string {
   return m ? m[1] : code;
 }
 
+function normalizeTavernScriptLockName(name: string): string {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+function computeTavernScriptSessionSignature(
+  scripts: TavernHelperScriptItem[],
+): string {
+  return scripts
+    .map((s) => `${s.id}:${normalizeTavernScriptLockName(s.name)}:${(s.content || '').length}`)
+    .sort()
+    .join('|');
+}
+
+function isReactManagedDomNode(el: HTMLElement): boolean {
+  try {
+    const keys = Object.getOwnPropertyNames(el);
+    for (let i = 0; i < keys.length; i += 1) {
+      const k = keys[i];
+      if (
+        k.startsWith('__reactFiber$') ||
+        k.startsWith('__reactProps$') ||
+        k.startsWith('__reactContainer$') ||
+        k.startsWith('__reactEvents$')
+      ) {
+        return true;
+      }
+    }
+  } catch {
+    // Ignore reflection errors
+  }
+  return false;
+}
+
+function isProtectedBodyChildOutsideRoot(el: HTMLElement): boolean {
+  if (
+    el.id === 'root' ||
+    el.id === 'ark-st-toastr-root' ||
+    el.dataset.arkKeep === '1'
+  ) {
+    return true;
+  }
+  const tag = el.tagName;
+  if (
+    tag === 'SCRIPT' ||
+    tag === 'STYLE' ||
+    tag === 'LINK' ||
+    tag === 'META' ||
+    tag === 'NOSCRIPT' ||
+    tag === 'TEMPLATE' ||
+    tag === 'VITE-ERROR-OVERLAY'
+  ) {
+    return true;
+  }
+  if (tag === 'A' && el.hasAttribute('download')) {
+    return true;
+  }
+  if (isReactManagedDomNode(el)) {
+    return true;
+  }
+  return false;
+}
+
+function parseRgbChannelTuple(
+  colorStr: string,
+): { r: number; g: number; b: number; a: number } | null {
+  const m = colorStr.match(
+    /rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i,
+  );
+  if (!m) return null;
+  return {
+    r: Number(m[1]),
+    g: Number(m[2]),
+    b: Number(m[3]),
+    a: m[4] !== undefined ? Number(m[4]) : 1,
+  };
+}
+
+function hideCardWidgetNonDestructively(el: HTMLElement): void {
+  try {
+    el.setAttribute('data-ark-hidden-widget', 'true');
+    el.style.setProperty('display', 'none', 'important');
+    el.style.setProperty('visibility', 'hidden', 'important');
+    el.style.setProperty('pointer-events', 'none', 'important');
+  } catch {
+    // Ignore style errors
+  }
+}
+
+function isSmallInjectedFloatingSquareWidget(el: HTMLElement): boolean {
+  if (!(el instanceof HTMLElement) || !el.isConnected) return false;
+  if (
+    el.id === 'root' ||
+    el.id === 'ark-st-toastr-root' ||
+    el.dataset.arkKeep === '1' ||
+    el.getAttribute('data-ark-hidden-widget') === 'true'
+  ) {
+    return false;
+  }
+  const tag = el.tagName;
+  if (
+    tag === 'SCRIPT' ||
+    tag === 'STYLE' ||
+    tag === 'LINK' ||
+    tag === 'META' ||
+    tag === 'NOSCRIPT' ||
+    tag === 'TEMPLATE' ||
+    tag === 'IFRAME' ||
+    tag === 'HEAD' ||
+    tag === 'BODY' ||
+    tag === 'HTML' ||
+    tag === 'TEXTAREA' ||
+    tag === 'INPUT' ||
+    tag === 'SELECT' ||
+    tag === 'OPTION'
+  ) {
+    return false;
+  }
+  // Never touch React-managed app UI controls
+  if (isReactManagedDomNode(el)) return false;
+
+  let cs: CSSStyleDeclaration | null = null;
+  try {
+    cs = window.getComputedStyle(el);
+  } catch {
+    return false;
+  }
+  if (!cs || cs.display === 'none' || cs.visibility === 'hidden') return false;
+  if (cs.position !== 'fixed' && cs.position !== 'absolute') return false;
+
+  const rect = el.getBoundingClientRect();
+  if (rect.width < 12 || rect.height < 12) return false;
+  if (rect.width > 60 || rect.height > 60) return false;
+
+  const bg = parseRgbChannelTuple(cs.backgroundColor || '');
+  const hasWhiteOrLightBg = Boolean(
+    bg && bg.a > 0.45 && bg.r >= 200 && bg.g >= 200 && bg.b >= 200,
+  );
+  const borderColor = parseRgbChannelTuple(cs.borderTopColor || '');
+  const hasDarkBorder = Boolean(
+    parseFloat(cs.borderTopWidth || '0') >= 1 &&
+      borderColor &&
+      borderColor.a > 0.45 &&
+      borderColor.r <= 95 &&
+      borderColor.g <= 95 &&
+      borderColor.b <= 95,
+  );
+  const hasSvgIcon = Boolean(el.querySelector('svg'));
+  const inStFormHost = Boolean(
+    el.closest('#form_sheld, #send_form, #sheld'),
+  );
+  const isInteractiveIcon =
+    tag === 'BUTTON' ||
+    tag === 'A' ||
+    el.getAttribute('role') === 'button' ||
+    cs.cursor === 'pointer' ||
+    el.shadowRoot !== null;
+
+  return (
+    hasWhiteOrLightBg ||
+    hasDarkBorder ||
+    hasSvgIcon ||
+    inStFormHost ||
+    isInteractiveIcon
+  );
+}
+
+export function hideInjectedSmallFloatingWidgets(
+  targetRoots?: HTMLElement[],
+): void {
+  if (typeof document === 'undefined' || !document.body) return;
+
+  const scanContainer = (container: HTMLElement) => {
+    if (!container.isConnected) return;
+    if (isSmallInjectedFloatingSquareWidget(container)) {
+      hideCardWidgetNonDestructively(container);
+      return;
+    }
+    try {
+      const nodes = container.querySelectorAll<HTMLElement>(
+        'button, div, a, span, aside, label, nav',
+      );
+      for (let i = 0; i < nodes.length; i += 1) {
+        const node = nodes[i];
+        if (!node.isConnected) continue;
+        if (node.getAttribute('data-ark-hidden-widget') === 'true') continue;
+        if (isReactManagedDomNode(node)) continue;
+        if (isSmallInjectedFloatingSquareWidget(node)) {
+          hideCardWidgetNonDestructively(node);
+        }
+      }
+    } catch {
+      // Ignore DOM scan errors
+    }
+  };
+
+  if (Array.isArray(targetRoots) && targetRoots.length > 0) {
+    for (let i = 0; i < targetRoots.length; i += 1) {
+      scanContainer(targetRoots[i]);
+    }
+    return;
+  }
+
+  // Scan SillyTavern form shield hosts, #root, and document.body non-destructively (never calls .remove() inside #root)
+  const hosts = document.querySelectorAll<HTMLElement>(
+    '#form_sheld, #send_form, #sheld',
+  );
+  for (let i = 0; i < hosts.length; i += 1) {
+    scanContainer(hosts[i]);
+  }
+  const appRoot = document.getElementById('root');
+  if (appRoot) {
+    scanContainer(appRoot);
+  }
+  scanContainer(document.body);
+}
+
+export function purgeCardScriptDomOutsideRoot(): void {
+  if (typeof document === 'undefined' || !document.body) return;
+  const children = Array.from(document.body.children);
+  for (const child of children) {
+    if (!(child instanceof HTMLElement)) continue;
+    if (isProtectedBodyChildOutsideRoot(child)) continue;
+    try {
+      const mediaNodes =
+        child.tagName === 'AUDIO' || child.tagName === 'VIDEO'
+          ? [child as HTMLMediaElement]
+          : Array.from(child.querySelectorAll<HTMLMediaElement>('audio, video'));
+      for (const media of mediaNodes) {
+        try {
+          media.pause();
+          media.muted = true;
+          media.removeAttribute('autoplay');
+          media.src = '';
+          media.load?.();
+        } catch {
+          // Ignore media cleanup errors
+        }
+      }
+      child.style.setProperty('display', 'none', 'important');
+      child.style.setProperty('pointer-events', 'none', 'important');
+      child.remove();
+    } catch {
+      // Ignore DOM removal errors
+    }
+  }
+  // Non-destructively hide any small fixed/absolute script icon widgets inside #root or document.body
+  hideInjectedSmallFloatingWidgets();
+}
+
+export function cleanupFloatingScriptWidgetsOutsideRoot(): void {
+  purgeCardScriptDomOutsideRoot();
+}
+
 export function executeTavernHelperScriptNow(
   script: TavernHelperScriptItem,
   options?: { force?: boolean },
@@ -6916,9 +7536,19 @@ export function executeTavernHelperScriptNow(
   if (!win.__arkExecutedTavernScriptIds) {
     win.__arkExecutedTavernScriptIds = new Set<string>();
   }
+  if (!win.__arkExecutedTavernScriptNames) {
+    win.__arkExecutedTavernScriptNames = new Set<string>();
+  }
 
-  if (!options?.force && win.__arkExecutedTavernScriptIds.has(script.id)) {
-    return { ok: true, skipped: true };
+  const normalizedNameKey = normalizeTavernScriptLockName(script.name);
+
+  if (!options?.force) {
+    if (
+      win.__arkExecutedTavernScriptIds.has(script.id) ||
+      (normalizedNameKey && win.__arkExecutedTavernScriptNames.has(normalizedNameKey))
+    ) {
+      return { ok: true, skipped: true };
+    }
   }
 
   const rawJs = sanitizeCardScriptStaticCdnImports(
@@ -6929,6 +7559,9 @@ export function executeTavernHelperScriptNow(
   }
 
   win.__arkExecutedTavernScriptIds.add(script.id);
+  if (normalizedNameKey) {
+    win.__arkExecutedTavernScriptNames.add(normalizedNameKey);
+  }
 
   try {
     const safeCardConsole = createSafeCardScriptConsole(win);
@@ -6971,6 +7604,14 @@ export function executeTavernHelperScriptNow(
     } else {
       (0, eval)(rawJs);
     }
+
+    // Main window only runs TavernHelper Script MVU/data logic in memory;
+    // purge card DOM outside #root and non-destructively hide small fixed/absolute widgets inside #root/body
+    purgeCardScriptDomOutsideRoot();
+    window.setTimeout(purgeCardScriptDomOutsideRoot, 50);
+    window.setTimeout(purgeCardScriptDomOutsideRoot, 250);
+    window.setTimeout(purgeCardScriptDomOutsideRoot, 800);
+
     return { ok: true };
   } catch (err) {
     if (isCardScriptInternalNoise(err)) {
@@ -6993,6 +7634,15 @@ export function clearExecutedTavernHelperScriptFlag(scriptId: string): void {
   if (typeof window === 'undefined') return;
   const win = window as ArkWindowExtensions;
   win.__arkExecutedTavernScriptIds?.delete(scriptId);
+  if (cachedTavernHelperScripts && win.__arkExecutedTavernScriptNames) {
+    const found = cachedTavernHelperScripts.find((s) => s.id === scriptId);
+    if (found) {
+      const normName = normalizeTavernScriptLockName(found.name);
+      if (normName) {
+        win.__arkExecutedTavernScriptNames.delete(normName);
+      }
+    }
+  }
 }
 
 export function runEnabledTavernHelperScripts(
@@ -7017,6 +7667,21 @@ export function runEnabledTavernHelperScripts(
 
   const scripts = scriptsOverride ?? readStoredTavernHelperScripts();
   const enabledScripts = scripts.filter((s) => s.enabled);
+
+  // When switching cards or reloading a different script set, clean up stale floating
+  // widgets mounted outside #root and reset per-session execution locks before re-running.
+  const win = window as ArkWindowExtensions;
+  const nextSessionSig = computeTavernScriptSessionSignature(enabledScripts);
+  if (
+    win.__arkTavernScriptSessionKey !== undefined &&
+    win.__arkTavernScriptSessionKey !== nextSessionSig
+  ) {
+    cleanupFloatingScriptWidgetsOutsideRoot();
+    win.__arkExecutedTavernScriptIds?.clear();
+    win.__arkExecutedTavernScriptNames?.clear();
+  }
+  win.__arkTavernScriptSessionKey = nextSessionSig;
+
   let executedCount = 0;
   const failed: Array<{ id: string; name: string; error: string }> = [];
 
@@ -7058,7 +7723,6 @@ export function runEnabledTavernHelperScripts(
   }
 
   if (executedCount > 0) {
-    const win = window as ArkWindowExtensions;
     window.setTimeout(() => {
       try {
         void win.eventEmit?.(STANDARD_TAVERN_EVENTS.APP_READY);
@@ -7286,6 +7950,7 @@ function attachDraggableHandlers(el: HTMLElement): void {
   let lastDragEndAt = 0;
 
   const onPointerDown = (e: PointerEvent) => {
+    e.stopPropagation();
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (
@@ -7313,6 +7978,7 @@ function attachDraggableHandlers(el: HTMLElement): void {
 
   const onPointerMove = (e: PointerEvent) => {
     if (activePointerId === null || e.pointerId !== activePointerId) return;
+    e.stopPropagation();
     const dx = e.clientX - startClientX;
     const dy = e.clientY - startClientY;
 
@@ -7349,6 +8015,7 @@ function attachDraggableHandlers(el: HTMLElement): void {
   };
 
   const finishDrag = (e: PointerEvent) => {
+    e.stopPropagation();
     if (activePointerId === null || e.pointerId !== activePointerId) return;
     activePointerId = null;
 
@@ -7378,6 +8045,7 @@ function attachDraggableHandlers(el: HTMLElement): void {
   };
 
   const onCaptureClick = (e: MouseEvent) => {
+    (window as ArkWindowExtensions).__arkLastFloatingWidgetClickAt = Date.now();
     if (Date.now() - lastDragEndAt < 260) {
       e.preventDefault();
       e.stopPropagation();
@@ -7385,58 +8053,146 @@ function attachDraggableHandlers(el: HTMLElement): void {
     }
   };
 
+  // Prevent taps/clicks on floating widgets from bubbling to page-turn or swipe listeners
+  const stopBubble = (e: Event) => {
+    (window as ArkWindowExtensions).__arkLastFloatingWidgetClickAt = Date.now();
+    e.stopPropagation();
+  };
+
+  stripSendActionsFromFloatingWidget(el);
+
   el.addEventListener('pointerdown', onPointerDown, { passive: true });
   el.addEventListener('pointermove', onPointerMove, { passive: false });
   el.addEventListener('pointerup', finishDrag, { passive: true });
   el.addEventListener('pointercancel', finishDrag, { passive: true });
   el.addEventListener('click', onCaptureClick, { capture: true });
+  el.addEventListener('click', stopBubble);
+  el.addEventListener('touchstart', stopBubble, { passive: true });
+  el.addEventListener('touchend', stopBubble, { passive: true });
+  el.addEventListener('mousedown', stopBubble);
+  el.addEventListener('mouseup', stopBubble);
+}
+
+const FLOATING_SEND_ACTION_RE =
+  /(?:\/(?:send|sendas|trigger|gen|generate|continue)\b|sendMessageAsUser|ark-card-send|ark-card-trigger|createChatMessages|Khởi tạo nhân vật|Thiết lập mở đầu|Bắt đầu câu chuyện|triggerSlash\s*\(\s*['"]\/(?:send|trigger))/i;
+
+function stripSendActionsFromFloatingWidget(rootEl: HTMLElement): void {
+  const targets: HTMLElement[] = [rootEl];
+  try {
+    rootEl
+      .querySelectorAll<HTMLElement>(
+        '[onclick], [data-send], [data-command], [data-slash], [data-choice], [data-submit], [data-confirm], button, a',
+      )
+      .forEach((child) => targets.push(child));
+  } catch {
+    // Ignore selector errors
+  }
+
+  for (const el of targets) {
+    for (const attr of ['data-send', 'data-command', 'data-slash', 'data-choice', 'data-submit', 'data-confirm']) {
+      const val = el.getAttribute(attr);
+      if (val && (attr === 'data-send' || attr === 'data-submit' || attr === 'data-confirm' || FLOATING_SEND_ACTION_RE.test(val))) {
+        el.removeAttribute(attr);
+      }
+    }
+    const inlineOnclick = el.getAttribute('onclick');
+    if (inlineOnclick && FLOATING_SEND_ACTION_RE.test(inlineOnclick)) {
+      el.removeAttribute('onclick');
+      el.onclick = null;
+    }
+  }
+}
+
+function isAudioOrMusicFloatingEl(el: HTMLElement): boolean {
+  if (el.tagName === 'AUDIO') return true;
+  try {
+    if (el.querySelector('audio')) return true;
+  } catch {
+    // Ignore
+  }
+  const ident = `${el.id || ''} ${typeof el.className === 'string' ? el.className : ''} ${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''}`;
+  return /(?:\bbgm\b|\bmusic\b|\baudio\b|\bsound\b|\bost\b|\bradio\b|\bplaylist\b|nhạc|nhac|âm\s*thanh|cục\s*nhạc|音乐|音频|播放器)/i.test(
+    ident,
+  );
+}
+
+function pauseAndRemoveWidgetEl(el: HTMLElement): void {
+  try {
+    const audios =
+      el.tagName === 'AUDIO'
+        ? [el as HTMLAudioElement]
+        : Array.from(el.querySelectorAll<HTMLAudioElement>('audio'));
+    for (const audio of audios) {
+      try {
+        audio.pause();
+        audio.muted = true;
+        audio.removeAttribute('autoplay');
+        audio.src = '';
+      } catch {
+        // Ignore
+      }
+    }
+    el.style.setProperty('display', 'none', 'important');
+    el.style.setProperty('pointer-events', 'none', 'important');
+    el.remove();
+  } catch {
+    // Ignore
+  }
+}
+
+export function removeSmallFloatingSquareIconsOutsideRoot(): void {
+  purgeCardScriptDomOutsideRoot();
+}
+
+export function deduplicateFloatingWidgetsOutsideRoot(): void {
+  purgeCardScriptDomOutsideRoot();
 }
 
 export function installFloatingScriptWidgetsDraggableObserver(): void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   const win = window as ArkWindowExtensions;
-  if (win.__arkFloatingWidgetsObserverInstalled) return;
+  if (win.__arkFloatingWidgetsObserverInstalled) {
+    purgeCardScriptDomOutsideRoot();
+    return;
+  }
   win.__arkFloatingWidgetsObserverInstalled = true;
 
-  const scanNode = (node: Node) => {
-    if (!(node instanceof HTMLElement)) return;
-    if (node.id === 'root' || node.closest('#root')) return;
-
-    if (node.dataset.arkDraggable === '1') {
-      const key = node.dataset.arkWidgetKey;
-      if (key && node.dataset.arkDragging !== '1') {
-        applySavedPositionToWidget(node, key);
-      }
-    } else if (shouldMakeFloatingWidgetDraggable(node)) {
-      attachDraggableHandlers(node);
-    }
-
-    if (node.children && node.children.length > 0) {
-      for (const child of Array.from(node.children)) {
-        scanNode(child);
-      }
-    }
-  };
-
-  const scanBodyOutsideRoot = () => {
-    if (!document.body) return;
-    for (const child of Array.from(document.body.children)) {
-      if (child instanceof HTMLElement && child.id !== 'root') {
-        scanNode(child);
-      }
-    }
-  };
-
-  scanBodyOutsideRoot();
+  // Immediately clear card DOM outside #root and non-destructively hide any injected floating icons inside #root
+  purgeCardScriptDomOutsideRoot();
 
   const observer = new MutationObserver((mutations) => {
-    for (const m of mutations) {
-      if (m.type === 'childList') {
-        m.addedNodes.forEach((added) => scanNode(added));
-      } else if (m.type === 'attributes' && m.target instanceof HTMLElement) {
-        if (m.target.dataset.arkDragging === '1') continue;
-        scanNode(m.target);
+    let sawCardDomOutsideRoot = false;
+    const nonReactNodesInsideBody: HTMLElement[] = [];
+
+    for (let i = 0; i < mutations.length; i += 1) {
+      const m = mutations[i];
+      if (m.type !== 'childList' || m.addedNodes.length === 0) continue;
+      for (let j = 0; j < m.addedNodes.length; j += 1) {
+        const added = m.addedNodes[j];
+        if (!(added instanceof HTMLElement)) continue;
+        // O(1) skip for all React-rendered DOM elements so streaming has zero overhead
+        if (isReactManagedDomNode(added)) continue;
+        if (
+          added.parentElement === document.body &&
+          !isProtectedBodyChildOutsideRoot(added)
+        ) {
+          sawCardDomOutsideRoot = true;
+        } else {
+          nonReactNodesInsideBody.push(added);
+        }
       }
+    }
+
+    if (sawCardDomOutsideRoot) {
+      purgeCardScriptDomOutsideRoot();
+    } else if (nonReactNodesInsideBody.length > 0) {
+      hideInjectedSmallFloatingWidgets(nonReactNodesInsideBody);
+      window.setTimeout(() => {
+        hideInjectedSmallFloatingWidgets(nonReactNodesInsideBody);
+      }, 80);
+      window.setTimeout(() => {
+        hideInjectedSmallFloatingWidgets(nonReactNodesInsideBody);
+      }, 300);
     }
   });
 
@@ -7444,19 +8200,8 @@ export function installFloatingScriptWidgetsDraggableObserver(): void {
     observer.observe(document.body, {
       childList: true,
       subtree: true,
-      attributes: true,
-      attributeFilter: ['style', 'class', 'id'],
     });
   }
-
-  window.addEventListener('resize', () => {
-    document
-      .querySelectorAll<HTMLElement>('[data-ark-draggable="1"]')
-      .forEach((el) => {
-        const key = el.dataset.arkWidgetKey;
-        if (key) applySavedPositionToWidget(el, key);
-      });
-  });
 }
 
 if (typeof window !== 'undefined') {
