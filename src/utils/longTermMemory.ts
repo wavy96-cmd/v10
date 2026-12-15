@@ -269,10 +269,10 @@ export function extractProperNounKeywords(
     .replace(/\s+/g, ' ')
     .trim();
 
-  // 1) Multi-word capitalized proper noun phrases (names, sects, places, techniques, artifacts)
+  // 1) Multi-word capitalized proper noun phrases (names, sects, places, techniques, artifacts — never crossing newlines)
   const multiWordMatches =
     cleanedText.match(
-      /\b\p{Lu}[\p{L}0-9'_-]{1,20}(?:\s+\p{Lu}[\p{L}0-9'_-]{1,20}){1,4}\b/gu,
+      /\b\p{Lu}[\p{L}0-9'_-]{1,20}(?:[ \t]+\p{Lu}[\p{L}0-9'_-]{1,20}){1,4}\b/gu,
     ) || [];
   for (const rawPhrase of multiWordMatches) {
     const words = rawPhrase.trim().split(/\s+/);
@@ -4190,7 +4190,7 @@ const NON_NPC_PLACE_OR_THING_SUFFIX_RE =
   /\s+(?:đảo|quốc|thành|làng|cung|điện|sảnh|cảng|biển|rừng|núi|sông|hồ|tháp|lâu|quán|phòng|đoàn|băng|hội|tông|môn|phái|tộc|quân|phủ|đài|viện|đường|phố|quận|huyện|tỉnh|châu|lục|cảnh|giới|trình|tàu|thuyền|kiếm|đao|thương|súng|trượng|giáp|đan|thạch|thẻ|bài|kinh|quyết|chưởng|quyền|trận|thức|pháp|quỷ|haki)$/iu;
 
 const NPC_HONORIFIC_TITLE_PREFIX_RE =
-  /^(?:đức\s+vua|nhà\s+vua|vua|quốc\s+vương|bệ\s+hạ|nữ\s+hoàng|hoàng\s+đế|hoàng\s+hậu|hoàng\s+tử|công\s+chúa|thuyền\s+trưởng|phó\s+thuyền\s+trưởng|bác\s+sĩ|hoa\s+tiêu|kiếm\s+sĩ|đầu\s+bếp|xạ\s+thủ|thợ\s+đóng\s+tàu|nhạc\s+công|lái\s+tàu|đô\s+đốc|phó\s+đô\s+đốc|thủy\s+sư\s+đô\s+đốc|đại\s+tướng|tướng\s+quân|trưởng\s+lão|tông\s+chủ|bang\s+chủ|sư\s+phụ|sư\s+huynh|sư\s+tỷ|tiền\s+bối|phu\s+quân|bà\s+xã|ngài|tên|kẻ|gã|ả|lão|chàng|nàng|hắn|ông|bà|anh|chị|cô|cậu|chú|bác)\s+/iu;
+  /^(?:đức\s+vua|nhà\s+vua|vua|quốc\s+vương|bệ\s+hạ|nữ\s+hoàng|hoàng\s+đế|hoàng\s+hậu|hoàng\s+tử|công\s+chúa|thuyền\s+trưởng|phó\s+thuyền\s+trưởng|bác\s+sĩ|hoa\s+tiêu|kiếm\s+sĩ|đầu\s+bếp|xạ\s+thủ|thợ\s+đóng\s+tàu|nhạc\s+công|lái\s+tàu|đô\s+đốc|phó\s+đô\s+đốc|thủy\s+sư\s+đô\s+đốc|đại\s+tướng|tướng\s+quân|trưởng\s+lão|tông\s+chủ|bang\s+chủ|sư\s+phụ|sư\s+huynh|sư\s+tỷ|tiền\s+bối|phu\s+quân|bà\s+xã|ngài|tên|kẻ|gã|ả|lão|chàng|nàng|hắn|thằng|đứa|nhóc|ông|bà|anh|chị|cô|cậu|chú|bác)\s+/iu;
 
 const MVU_META_MAP_KEYS = new Set([
   'count', 'total', 'summary', 'updatedat', 'note', 'notes', 'status', 'active',
@@ -4431,8 +4431,10 @@ export function filterScratchpadPresentNpcs(
   const prelim: Array<{ name: string; norm: string; charKey: string; tokens: string[] }> = [];
   const seen = new Set<string>();
   for (const item of rawNpcs) {
+    const rawItemStr = String(item || '');
+    if (/[\r\n,!?]/.test(rawItemStr)) continue;
     let clean = trimClean(
-      String(item || '')
+      rawItemStr
         .replace(/^[-•*]\s*/, '')
         .replace(/\([^)]*\)/g, '')
         .replace(/[*_`]+/g, '')
@@ -4440,6 +4442,7 @@ export function filterScratchpadPresentNpcs(
       72,
     );
     if (clean.length < 2) continue;
+    if (isGarbageOrFakeNpcName(clean)) continue;
     const rawNorm = normalizeMemoryTextKey(clean);
     const rawCharKey = normalizeCharacterKey(clean);
     if (!rawNorm || !rawCharKey) continue;
@@ -4451,6 +4454,7 @@ export function filterScratchpadPresentNpcs(
     if (strippedTitle.length >= 2 && /^\p{Lu}/u.test(strippedTitle)) {
       clean = strippedTitle;
     }
+    if (isGarbageOrFakeNpcName(clean)) continue;
     const norm = normalizeMemoryTextKey(clean);
     const charKey = normalizeCharacterKey(clean);
     if (!norm || !charKey) continue;
@@ -4553,6 +4557,7 @@ export function sanitizeScratchpadItemList(
 
 export function sanitizeWorkingScratchpad(
   raw?: Partial<WorkingScratchpadState> | null,
+  options?: { mcName?: string },
 ): WorkingScratchpadState {
   if (!raw || typeof raw !== 'object') {
     return createEmptyWorkingScratchpad(0);
@@ -4574,6 +4579,7 @@ export function sanitizeWorkingScratchpad(
     240,
   );
   const presentNpcs = filterScratchpadPresentNpcs(raw.presentNpcs, {
+    mcName: options?.mcName,
     maxItems: WORKING_SCRATCHPAD_MAX_NPCS,
   });
   const activeItems = sanitizeScratchpadItemList(raw.activeItems, {
@@ -4622,6 +4628,7 @@ export function hasWorkingScratchpadContent(
 
 export function sanitizeWorkingScratchpadByPage(
   raw: unknown,
+  options?: { mcName?: string },
 ): Record<number, WorkingScratchpadState> {
   if (!raw || typeof raw !== 'object') return {};
   const entries = Object.entries(raw as Record<string, unknown>)
@@ -4629,10 +4636,13 @@ export function sanitizeWorkingScratchpadByPage(
       const pageNum = Math.floor(Number(k));
       if (!Number.isFinite(pageNum) || pageNum < 1) return null;
       if (!v || typeof v !== 'object') return null;
-      const cleanPad = sanitizeWorkingScratchpad({
-        ...(v as Partial<WorkingScratchpadState>),
-        lastTurnNumber: pageNum,
-      });
+      const cleanPad = sanitizeWorkingScratchpad(
+        {
+          ...(v as Partial<WorkingScratchpadState>),
+          lastTurnNumber: pageNum,
+        },
+        options,
+      );
       return [pageNum, cleanPad] as const;
     })
     .filter((pair): pair is readonly [number, WorkingScratchpadState] =>
@@ -5158,37 +5168,38 @@ function matchCandidatesWordBoundary(
 }
 
 const PROPER_NAME_TOKEN_PATTERN = "[\\p{Lu}][\\p{L}'-]{1,18}";
-const PROPER_NAME_PHRASE_PATTERN = `${PROPER_NAME_TOKEN_PATTERN}(?:\\s+(?:[\\p{Lu}]\\.|${PROPER_NAME_TOKEN_PATTERN})){0,2}`;
+// Strictly horizontal spaces ONLY — NEVER bridge across '.', ',', '!', '?', single-letter initials, or newlines
+const PROPER_NAME_PHRASE_PATTERN = `${PROPER_NAME_TOKEN_PATTERN}(?:[ \\t]+${PROPER_NAME_TOKEN_PATTERN}){0,2}`;
 
 const SPEAKER_ACTION_VERB_PATTERN =
   '(?:nói|đáp|hỏi|reo(?:\\s*lên)?|cười|mỉm\\s*cười|khẽ\\s*cười|bật\\s*cười|phì\\s*cười|nhe\\s*răng|nhếch\\s*môi|cười\\s*(?:nhạt|khẽ|lớn|lạnh|tươi|phá|vang|ha\\s*hả|khà\\s*khà|khúc\\s*khích|rộ)|gọi|quát|bảo|thì\\s*thầm|gầm|hét(?:\\s*lên)?|gào\\s*lên|la\\s*lên|kêu\\s*lên|thốt\\s*(?:lên|ra)|buột\\s*miệng|tiếp\\s*lời|chen\\s*vào|phụ\\s*họa|trả\\s*lời|lên\\s*tiếng|cất\\s*tiếng|gật\\s*đầu|lắc\\s*đầu|nhíu\\s*mày|cau\\s*mày|nhìn|liếc|trừng|mở\\s*to|trợn\\s*mắt|chớp\\s*mắt|đỏ\\s*mặt|tái\\s*mặt|run\\s*rẩy|hoảng\\s*hốt|ngạc\\s*nhiên|sững\\s*sờ|bước\\s*(?:tới|vào|ra|lại|lên)|chạy\\s*(?:tới|đến|lại)|nhảy\\s*(?:lên|cẫng|tới)|lao\\s*(?:tới|vào)|quay\\s*(?:lại|đầu|sang|người)|xoay\\s*người|đứng\\s*(?:dậy|phắt|cạnh|trước|lên)|ngồi\\s*(?:xuống|cạnh|tựa)|bật\\s*dậy|giơ\\s*(?:tay|cao)|vẫy\\s*tay|xua\\s*tay|khoanh\\s*tay|chống\\s*nạnh|vỗ\\s*(?:vai|ngực|tay|đùi)|đập\\s*(?:tay|bàn|hai)|vuốt\\s*(?:râu|tóc|cằm)|xoa\\s*cằm|gãi\\s*đầu|nhún\\s*vai|bĩu\\s*môi|phồng\\s*má|cắn\\s*môi|nghiến\\s*răng|ôm|kéo|gảy|cầm|nắm|rút|vung|rót|nâng\\s*(?:ly|cốc|chén)|bưng|đặt|đưa|trao|chìa|mở\\s*(?:miệng|lời|cửa|sách)|khép|đóng|thở\\s*dài|lạnh\\s*giọng|trầm\\s*giọng|cắt\\s*ngang|lẩm\\s*bẩm|ngẩng\\s*đầu|cúi\\s*(?:đầu|chào)|lên\\s*giọng|nheo\\s*mắt|gằn\\s*giọng|hừ\\s*(?:lạnh|nhẹ)?|nhả\\s*khói|rít|châm|nhấp|uống|ăn|gắp|chỉ\\s*(?:tay|vào|về)|trêu|nhắc|giải\\s*thích|đề\\s*nghị|đồng\\s*ý|phản\\s*đối|cảnh\\s*báo|tuyên\\s*bố|kể|khuyên|ngăn|cản|chặn|đỡ|dìu|vác|bế|cõng|kiểm\\s*tra|quan\\s*sát|đọc|viết|vẽ|đang|vẫn|cũng|liền|vội|vừa|đã|lập\\s*tức)';
 
 const OPTIONAL_VI_ADVERB_BRIDGE =
-  '(?:\\s+[\\p{Ll}\'-]{1,12}){0,3}';
+  '(?:[ \\t]+[\\p{Ll}\'-]{1,12}){0,3}';
 
 const SPEAKER_AFTER_QUOTE_RE = new RegExp(
-  `["”」』»]\\s*(?:—\\s*|-\\s*)?(${PROPER_NAME_PHRASE_PATTERN})${OPTIONAL_VI_ADVERB_BRIDGE}\\s+${SPEAKER_ACTION_VERB_PATTERN}\\b`,
+  `["”」』»][ \\t]*(?:—[ \\t]*|-[ \\t]*)?(${PROPER_NAME_PHRASE_PATTERN})${OPTIONAL_VI_ADVERB_BRIDGE}[ \\t]+${SPEAKER_ACTION_VERB_PATTERN}\\b`,
   'gu',
 );
 
 const SPEAKER_BEFORE_VERB_RE = new RegExp(
-  `(?:^|[\\n.!?:;…,–—]\\s+|\\b(?:còn|trong\\s+khi|bên\\s+cạnh|phía\\s+sau|ngay\\s+cạnh|cùng|thấy|nghe)\\s+)(${PROPER_NAME_PHRASE_PATTERN})${OPTIONAL_VI_ADVERB_BRIDGE}\\s+${SPEAKER_ACTION_VERB_PATTERN}\\b`,
+  `(?:^|[.!?:;…,–—][ \\t]+|\\b(?:còn|trong[ \\t]+khi|bên[ \\t]+cạnh|phía[ \\t]+sau|ngay[ \\t]+cạnh|cùng|thấy|nghe)[ \\t]+)(${PROPER_NAME_PHRASE_PATTERN})${OPTIONAL_VI_ADVERB_BRIDGE}[ \\t]+${SPEAKER_ACTION_VERB_PATTERN}\\b`,
   'gu',
 );
 
 const SPEAKER_COLON_DIALOGUE_RE = new RegExp(
-  `(?:^|[\\n.!?;…]\\s+)(${PROPER_NAME_PHRASE_PATTERN})${OPTIONAL_VI_ADVERB_BRIDGE}\\s*[:：]\\s*["“「『]`,
+  `(?:^|[.!?;…][ \\t]+)(${PROPER_NAME_PHRASE_PATTERN})${OPTIONAL_VI_ADVERB_BRIDGE}[ \\t]*[:：][ \\t]*["“「『]`,
   'gu',
 );
 
-// Lookbehind-free mid-sentence proper-name matcher (full Safari/iOS WebView compatibility)
+// Lookbehind-free mid-sentence proper-name matcher (full Safari/iOS WebView compatibility, never crosses punctuation/newlines)
 const MID_SENTENCE_PROPER_NAME_RE = new RegExp(
-  `(?:[\\p{Ll}0-9]\\s+|[,;]\\s+)(${PROPER_NAME_PHRASE_PATTERN})(?=$|[\\s,.;:!?…—–\\-"”’')\\]»])`,
+  `(?:[\\p{Ll}0-9][ \\t]+)(${PROPER_NAME_PHRASE_PATTERN})(?=$|[ \\t,.;:!?…—–\\-"”’')\\]»])`,
   'gu',
 );
 
 const LEADING_NAME_LIST_ITEM_RE = new RegExp(
-  `(?:^|[\\n.!?:;…—–“"「『«]\\s*)(${PROPER_NAME_PHRASE_PATTERN})(?=,\\s+${PROPER_NAME_TOKEN_PATTERN})`,
+  `(?:^|[.!?:;…—–“"「『«][ \\t]*)(${PROPER_NAME_PHRASE_PATTERN})(?=,[ \\t]+${PROPER_NAME_TOKEN_PATTERN})`,
   'gu',
 );
 
@@ -5240,18 +5251,21 @@ function detectSpeakerNamesInText(
 
   const acceptCandidate = (raw: string, matchIndex: number, weight: number) => {
     const rawTrimmed = raw.trim();
-    if (!rawTrimmed) return;
+    if (!rawTrimmed || /[.,!?;:\r\n]/.test(rawTrimmed)) return;
     const rawNorm = normalizeMemoryTextKey(rawTrimmed);
     const rawCharKey = normalizeCharacterKey(rawTrimmed);
     if (!rawNorm || !rawCharKey) return;
     if (mcKeys.has(rawNorm) || mcKeys.has(rawCharKey)) return;
 
     const stripped = rawTrimmed.replace(NPC_HONORIFIC_TITLE_PREFIX_RE, '').trim();
-    const words = (stripped || rawTrimmed).split(/\s+/).filter(Boolean);
+    const words = (stripped || rawTrimmed).split(/[ \t]+/).filter(Boolean);
     // Strip leading common Vietnamese sentence-starting filler words / pronouns (e.g. "Bỗng Luffy" -> "Luffy")
     while (words.length > 1) {
+      const firstLower = words[0].toLowerCase();
       const firstNorm = normalizeMemoryTextKey(words[0]);
       if (
+        HARD_NON_NPC_ANY_TOKEN_VI.has(firstLower) ||
+        HARD_NON_NPC_LEADING_OR_SINGLE_VI.has(firstLower) ||
         COMMON_CAPITALIZED_STARTERS.has(firstNorm) ||
         STOP_WORDS.has(firstNorm) ||
         NON_NPC_SINGLE_WORDS.has(firstNorm) ||
@@ -5264,7 +5278,7 @@ function detectSpeakerNamesInText(
     }
     if (!words.length) return;
     let cand = words.join(' ');
-    if (NON_NPC_GROUP_OR_PLACE_RE.test(cand)) return;
+    if (NON_NPC_GROUP_OR_PLACE_RE.test(cand) || isGarbageOrFakeNpcName(cand)) return;
     let norm = normalizeMemoryTextKey(cand);
     let charKey = normalizeCharacterKey(cand);
     if (!norm || !charKey) return;
@@ -5321,12 +5335,20 @@ function detectSpeakerNamesInText(
     { re: SPEAKER_BEFORE_VERB_RE, weight: 2 },
   ];
 
-  for (const { re, weight } of patterns) {
-    re.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(cleanText)) !== null) {
-      if (m[1]) acceptCandidate(m[1], m.index, weight);
+  // Scan strictly line-by-line so speaker phrases NEVER bridge across newlines
+  const lines = cleanText.split(/\r?\n+/);
+  let lineOffset = 0;
+  for (const line of lines) {
+    if (line.trim()) {
+      for (const { re, weight } of patterns) {
+        re.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = re.exec(line)) !== null) {
+          if (m[1]) acceptCandidate(m[1], lineOffset + m.index, weight);
+        }
+      }
     }
+    lineOffset += line.length + 1;
   }
 
   return Array.from(counts.values())
@@ -5371,7 +5393,7 @@ function detectMidSentenceProperNamesInText(
 
   const acceptCandidate = (raw: string, matchIndex: number, weight: number) => {
     const rawTrimmed = raw.trim();
-    if (!rawTrimmed) return;
+    if (!rawTrimmed || /[.,!?;:\r\n]/.test(rawTrimmed)) return;
     const rawNorm = normalizeMemoryTextKey(rawTrimmed);
     const rawCharKey = normalizeCharacterKey(rawTrimmed);
     if (!rawNorm || !rawCharKey) return;
@@ -5380,10 +5402,13 @@ function detectMidSentenceProperNamesInText(
     if (NON_NPC_GROUP_OR_PLACE_RE.test(rawTrimmed)) return;
 
     const stripped = rawTrimmed.replace(NPC_HONORIFIC_TITLE_PREFIX_RE, '').trim();
-    const words = (stripped || rawTrimmed).split(/\s+/).filter(Boolean);
+    const words = (stripped || rawTrimmed).split(/[ \t]+/).filter(Boolean);
     while (words.length > 1) {
+      const firstLower = words[0].toLowerCase();
       const firstNorm = normalizeMemoryTextKey(words[0]);
       if (
+        HARD_NON_NPC_ANY_TOKEN_VI.has(firstLower) ||
+        HARD_NON_NPC_LEADING_OR_SINGLE_VI.has(firstLower) ||
         COMMON_CAPITALIZED_STARTERS.has(firstNorm) ||
         STOP_WORDS.has(firstNorm) ||
         NON_NPC_SINGLE_WORDS.has(firstNorm) ||
@@ -5397,7 +5422,7 @@ function detectMidSentenceProperNamesInText(
     if (!words.length || words.length > 3) return;
 
     let cand = words.join(' ');
-    if (NON_NPC_GROUP_OR_PLACE_RE.test(cand)) return;
+    if (NON_NPC_GROUP_OR_PLACE_RE.test(cand) || isGarbageOrFakeNpcName(cand)) return;
     if (words.length >= 2 && NON_NPC_PLACE_OR_THING_SUFFIX_RE.test(cand)) return;
 
     let norm = normalizeMemoryTextKey(cand);
@@ -5451,15 +5476,23 @@ function detectMidSentenceProperNamesInText(
     }
   };
 
-  for (const { re, weight } of [
-    { re: MID_SENTENCE_PROPER_NAME_RE, weight: 2 },
-    { re: LEADING_NAME_LIST_ITEM_RE, weight: 2 },
-  ]) {
-    re.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(cleanText)) !== null) {
-      if (m[1]) acceptCandidate(m[1], m.index, weight);
+  // Scan strictly line-by-line & clause-by-clause (NEVER bridge across '.', '!', '?', or newlines)
+  const segments = cleanText.split(/[\r\n.!?…]+/);
+  let segOffset = 0;
+  for (const seg of segments) {
+    if (seg.trim()) {
+      for (const { re, weight } of [
+        { re: MID_SENTENCE_PROPER_NAME_RE, weight: 2 },
+        { re: LEADING_NAME_LIST_ITEM_RE, weight: 2 },
+      ]) {
+        re.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = re.exec(seg)) !== null) {
+          if (m[1]) acceptCandidate(m[1], segOffset + m.index, weight);
+        }
+      }
     }
+    segOffset += seg.length + 1;
   }
 
   return Array.from(counts.values())
@@ -6160,7 +6193,9 @@ export function sanitizeLongTermMemoryShard(
       : 1;
   const sessionId = String(raw.sessionId || fallbackSessionId || '').trim();
   const location = sanitizeMemoryLocation(raw.location, 88) || undefined;
-  const npcs = sanitizeEntityList(raw.npcs, 8);
+  const npcs = sanitizeEntityList(raw.npcs, 8).filter(
+    (n) => !isGarbageOrFakeNpcName(n),
+  );
   const rawKeywords = Array.isArray(raw.keywords)
     ? raw.keywords
         .map((k) => trimClean(String(k || '').replace(/^#/, ''), 48))
@@ -7698,15 +7733,178 @@ function buildTrustedShortNameKeySet(
   return out;
 }
 
+// Single-letter abbreviation with dot (e.g. "Y. Ngồi", "Y. Trước", "X. ...", "A. ...", "B. ...", "Ally X. Cậu", "Hầm B. Thấy", "Studio A. Các")
+const SINGLE_LETTER_DOT_NPC_RE = /(?:^|[\s\-/])[\p{L}]\.(?=[\s\-/]|$)/u;
+
+// Diacritic-preserving Vietnamese & English non-NPC tokens that can NEVER appear anywhere inside a real character name
+// (carefully avoids colliding with real names like Tuấn vs tuần, Thắng vs thằng, Đen vs đến, Thiều vs thiếu, Cảnh vs cánh, Trần, Hồ, Đường, Park, Mark, Max)
+const HARD_NON_NPC_ANY_TOKEN_VI = new Set([
+  // Explicit user-reported & high-frequency prose junk
+  'studio', 'hầm', 'tuần', 'ngồi', 'trước', 'đến', 'trên', 'cậu', 'khi', 'cánh',
+  'các', 'model', 'ally', 'thằng', 'thấy', 'bởi',
+  // Locations, rooms, venues & architectural spaces
+  'phòng', 'tầng', 'sảnh', 'cổng', 'cửa', 'quán', 'tiệm', 'xưởng', 'rạp',
+  'ngõ', 'hẻm', 'bàn', 'ghế', 'giường', 'tủ', 'kệ', 'tường', 'mái', 'lối',
+  'chỗ', 'cõi', 'room', 'floor', 'office', 'lobby', 'lounge', 'club', 'cafe',
+  'hotel', 'resort', 'villa', 'suite', 'penthouse', 'garage', 'basement',
+  'stage', 'backstage', 'booth', 'arena', 'stadium', 'theater', 'cinema',
+  'mall', 'plaza', 'street', 'avenue', 'road', 'district', 'shop', 'store',
+  'agency', 'company', 'sector', 'block', 'building', 'tower', 'apartment',
+  // Devices, equipment, vehicles & tech/media nouns
+  'máy', 'thiết', 'mic', 'micro', 'loa', 'amply', 'mixer', 'console',
+  'laptop', 'phone', 'iphone', 'ipad', 'macbook', 'camera', 'monitor',
+  'screen', 'guitar', 'piano', 'đèn', 'ôtô', 'video', 'clip', 'album',
+  'single', 'track', 'beat', 'demo', 'verse', 'hook', 'chorus', 'lyric',
+  'lyrics', 'server', 'app', 'web', 'link', 'file', 'code', 'data', 'wifi',
+  'wav', 'mp3', 'mp4', 'system', 'status', 'dossier', 'profile', 'preset',
+  'prompt', 'playlist', 'podcast', 'livestream', 'stream', 'channel',
+  // Time & sequence words
+  'ngày', 'tháng', 'giờ', 'phút', 'giây', 'buổi', 'trưa', 'chiều', 'tối',
+  'đêm', 'khuya', 'hôm', 'mốt', 'lúc', 'khoảnh', 'khắc', 'đợt', 'lượt',
+  'phiên', 'chương', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday',
+  'saturday', 'sunday', 'week', 'month', 'year', 'today', 'tomorrow', 'yesterday',
+  // Pronouns, plural markers & generic fillers
+  'đứa', 'bọn', 'đám', 'lũ', 'tụi', 'mấy', 'những', 'mọi', 'tất', 'họ',
+  'nó', 'hắn', 'gã', 'ả', 'ngài', 'nàng', 'chàng', 'thiếp', 'tôi', 'mình',
+  'tao', 'mày', 'ngươi', 'kẻ', 'nhóc', 'người',
+  // Verbs, prepositions, conjunctions, adverbs & sentence particles
+  'đứng', 'chạy', 'bước', 'nhìn', 'nghe', 'nói', 'đáp', 'hỏi', 'cười',
+  'khóc', 'cầm', 'nắm', 'đặt', 'để', 'lấy', 'đưa', 'mở', 'đóng', 'quay',
+  'xoay', 'gật', 'lắc', 'thở', 'hít', 'uống', 'ăn', 'ngủ', 'nằm', 'dậy',
+  'nghĩ', 'biết', 'hiểu', 'muốn', 'cần', 'phải', 'nên', 'làm', 'viết',
+  'đọc', 'hát', 'đánh', 'chơi', 'bấm', 'gõ', 'lướt', 'xem', 'chờ', 'đợi',
+  'tìm', 'gặp', 'gọi', 'nhắn', 'gửi', 'nhận', 'trả', 'mua', 'bán', 'thuê',
+  'mượn', 'đổi', 'chọn', 'giữ', 'bỏ', 'quên', 'nhớ', 'kể', 'nhắc', 'hẹn',
+  'chào', 'xin', 'đẩy', 'kéo', 'chạm', 'vuốt', 'vỗ', 'ôm', 'hôn', 'rời',
+  'về', 'vào', 'lên', 'xuống', 'theo', 'cùng', 'với', 'của', 'tại', 'ở',
+  'dưới', 'trong', 'ngoài', 'giữa', 'cạnh', 'phía', 'gần', 'nếu', 'nhưng',
+  'tuy', 'vì', 'mà', 'thì', 'là', 'không', 'chưa', 'đã', 'đang', 'sẽ',
+  'vẫn', 'cũng', 'đều', 'chỉ', 'còn', 'vừa', 'mới', 'sắp', 'liền', 'bỗng',
+  'chợt', 'ngay', 'rồi', 'xong', 'hết', 'thêm', 'nữa', 'quá', 'rất', 'khá',
+  'hơi', 'thật', 'đúng', 'sai', 'khác', 'riêng', 'này', 'đó', 'kia', 'ấy',
+  'đây', 'đấy', 'nào', 'sao', 'gì', 'đâu', 'chiếc', 'cái', 'cuộc', 'trận',
+  'bữa', 'chuyến', 'đoạn', 'khúc', 'câu', 'chữ', 'lời', 'việc', 'chuyện',
+  'điều', 'loại', 'kiểu', 'dạng', 'tiếng', 'giọng', 'mùi', 'làn', 'cơn', 'màu',
+  // Common English structural / filler words
+  'the', 'this', 'that', 'these', 'those', 'when', 'where', 'what', 'which',
+  'who', 'how', 'why', 'with', 'from', 'into', 'onto', 'over', 'under',
+  'after', 'before', 'during', 'about', 'above', 'below', 'between', 'through',
+  'chapter', 'scene', 'turn', 'page', 'note', 'mode', 'panel', 'menu', 'board',
+  'chart', 'report', 'news', 'post', 'thread', 'comment', 'chat', 'inbox',
+  'message', 'update', 'alert', 'record',
+]);
+
+// Words invalid as a standalone NPC name OR as the leading word of an NPC name
+// (still permitted in middle/given position for valid multi-word names like "Lâm Thiếu Vũ")
+const HARD_NON_NPC_LEADING_OR_SINGLE_VI = new Set([
+  'thiếu', 'bối', 'bãi', 'sân', 'khu', 'tòa', 'nhà', 'nơi', 'vùng', 'miền',
+  'xứ', 'bến', 'cảng', 'đảo', 'biển', 'núi', 'đồi', 'rừng', 'làng', 'quận',
+  'huyện', 'tỉnh', 'phường', 'xã', 'hãng', 'trạm', 'đài', 'vườn', 'phố',
+  'góc', 'cột', 'bậc', 'sáng', 'năm', 'sau', 'tới', 'kế', 'tiếp', 'mùa',
+  'thứ', 'cuối', 'đầu', 'hiện', 'thời', 'kỳ', 'lần', 'tập', 'hồi', 'con',
+  'cả', 'y', 'bộ', 'tấm', 'tờ', 'bản', 'cuốn', 'quyển', 'hộp', 'túi',
+  'rương', 'chai', 'ly', 'cốc', 'chén', 'tách', 'bát', 'đĩa', 'xe', 'thang',
+  'hệ', 'thống', 'kênh', 'điện', 'thoại', 'màn', 'ống', 'kính', 'dây', 'cáp',
+  'pin', 'sạc', 'tai', 'một', 'hai', 'ba', 'bốn', 'sáu', 'bảy', 'tám', 'chín',
+  'mười', 'trăm', 'nghìn', 'ngàn', 'triệu', 'tỷ', 'vài', 'nhiều', 'ít', 'cực',
+  'siêu', 'ánh', 'bóng', 'dáng', 'vẻ', 'phần', 'mục', 'hạng', 'cấp', 'đi',
+  'cho', 'ra', 'bên', 'xa', 'có', 'chung', 'nâng', 'tạo', 'tên', 'vị',
+  'khách', 'bé', 'mũ', 'nón', 'áo', 'quần', 'váy', 'giày', 'dép', 'súng',
+  'kiếm', 'dao', 'hành', 'lầu', 'gác', 'buồng', 'trại', 'đồn', 'tháp',
+  'miếu', 'chùa', 'đền', 'kho',
+]);
+
+// Words invalid as the final token of a multi-word NPC name
+const HARD_NON_NPC_TRAILING_VI = new Set([
+  'bối', 'thiếu', 'sau', 'tới', 'qua', 'nay', 'ra', 'đi', 'lại', 'cho',
+  'hơn', 'nhất', 'lắm', 'luôn', 'được', 'bị', 'khu', 'nhà', 'tòa', 'sân',
+  'bãi', 'hãng', 'trạm', 'đài', 'kho', 'bộ', 'xe', 'thang', 'hệ', 'thống',
+  'điện', 'thoại', 'màn', 'kính', 'pin', 'sạc', 'con', 'bé', 'cả', 'y',
+]);
+
+const VALID_MULTI_LETTER_TITLE_DOT_RE = /^(?:dr|mr|mrs|ms|prof|st|jr|sr)\.$/i;
+
+/**
+ * Detects fake/garbage NPC names scraped across sentence punctuation, single-letter initials
+ * (e.g. "Y. Ngồi", "Y. Trước", "Ally X. Cậu", "Hầm B. Thấy", "Studio A. Các"), newlines,
+ * or non-person locations/devices/time nouns/generic pronouns/verbs.
+ */
+export function isGarbageOrFakeNpcName(rawName: string): boolean {
+  const raw = String(rawName || '');
+  if (!raw.trim()) return true;
+  // Strictly forbid newlines or sentence/clause punctuation inside a candidate name
+  if (/[\r\n,!?;:…'"“”‘’`[\]{}<>=+*#\\]/.test(raw)) return true;
+
+  const clean = raw.replace(/[ \t]+/g, ' ').trim();
+  if (clean.length < 2) return true;
+
+  const norm = normalizeMemoryTextKey(clean);
+  if (!norm || norm.length < 2) return true;
+
+  // Preserve explicitly whitelisted canonical characters (e.g. "Monkey D. Luffy", "Portgas D. Ace", "Gol D. Roger", "Monkey D. Garp", "Bà Nyon")
+  if (CANONICAL_ALIAS_TARGET_KEYS.has(norm)) return false;
+
+  // 1. Block ANY single-letter abbreviation with a dot ("Y. ...", "X. ...", "A. ...", "B. ...", "Ally X. Cậu", "Hầm B. Thấy", "Studio A. Các")
+  if (SINGLE_LETTER_DOT_NPC_RE.test(clean)) return true;
+
+  // 2. Block ANY other period '.' unless it's a valid multi-letter honorific like "Dr." / "Mr." / "Ms." followed by a non-garbage proper name
+  if (clean.includes('.')) {
+    const dotWords = clean.split(' ').filter(Boolean);
+    const hasOnlyValidTitleDot =
+      dotWords.length >= 2 &&
+      dotWords.every(
+        (w, idx) =>
+          !w.includes('.') ||
+          (idx === 0 && VALID_MULTI_LETTER_TITLE_DOT_RE.test(w)) ||
+          (idx === dotWords.length - 1 && /^(?:jr|sr)\.$/i.test(w)),
+      );
+    if (!hasOnlyValidTitleDot) return true;
+  }
+
+  const rawWords = clean.split(' ').filter(Boolean);
+  if (!rawWords.length) return true;
+
+  // 3. Block standalone single-letter tokens (e.g. "Studio A", "Hầm B", "Ally X", "Y Ngồi", "Model Y", "A")
+  if (rawWords.some((w) => w.replace(/[-']/g, '').length <= 1)) {
+    return true;
+  }
+
+  const lowerWords = rawWords.map((w) => w.toLowerCase());
+  const firstLower = lowerWords[0];
+  const lastLower = lowerWords[lowerWords.length - 1];
+
+  // 4. Reject if ANY token is an absolute non-person location/device/time/pronoun/verb word
+  if (lowerWords.some((w) => HARD_NON_NPC_ANY_TOKEN_VI.has(w))) {
+    return true;
+  }
+
+  // 5. Reject if standalone or leading/trailing token is in leading/trailing garbage sets
+  if (HARD_NON_NPC_LEADING_OR_SINGLE_VI.has(firstLower)) {
+    return true;
+  }
+  if (rawWords.length >= 2 && HARD_NON_NPC_TRAILING_VI.has(lastLower)) {
+    return true;
+  }
+
+  // 6. Reject single-word pure uppercase/alphanumeric codes or labels containing digits (e.g. "A1", "Studio1", "Model3")
+  if (/\d/.test(clean) && !/^(?:vua|đội|thứ)/i.test(clean)) {
+    return true;
+  }
+
+  return false;
+}
+
 export function isValidNpcDossierName(
   name: string,
   options?: {
     trustedShortNames?: Iterable<string> | null;
   },
 ): boolean {
-  const clean = trimClean(String(name || ''), 64);
+  const rawInput = String(name || '');
+  if (isGarbageOrFakeNpcName(rawInput)) return false;
+  const clean = trimClean(rawInput, 64);
   if (clean.length < 2) return false;
-  if (/['’"“”`:;!?[\]{}<>=+*#\\]/.test(clean)) return false;
+  if (/['’"“”`:;!?,\r\n[\]{}<>=+*#\\]/.test(clean)) return false;
   const norm = normalizeMemoryTextKey(clean);
   if (!norm || norm.length < 2) return false;
   if (PURE_NPC_TITLE_ONLY_RE.test(clean)) return false;
@@ -7793,7 +7991,7 @@ export function validateAndCanonicalizeNpcDossierName(
   },
 ): string {
   const rawStr = String(rawName || '').trim();
-  if (!rawStr) return '';
+  if (!rawStr || isGarbageOrFakeNpcName(rawStr)) return '';
   const mcKeys = buildMcExclusionKeySet(options);
   const mcCoreTokens = buildMcCoreTokenSet(options);
   if (isMcNameOrVariant(rawStr, mcKeys, mcCoreTokens)) return '';
@@ -8073,10 +8271,9 @@ export function sanitizeDynamicNpcDossier(
   filterOpts?: NpcDossierFilterOptions,
 ): DynamicNpcDossier | null {
   if (!raw || typeof raw !== 'object') return null;
-  const rawName = trimClean(
-    cleanJournalSummaryArtifactText(String(raw.name || '')),
-    64,
-  );
+  const rawOrigName = cleanJournalSummaryArtifactText(String(raw.name || ''));
+  if (!rawOrigName || isGarbageOrFakeNpcName(rawOrigName)) return null;
+  const rawName = trimClean(rawOrigName, 64);
   if (!rawName) return null;
   const { hasMcFilter, mcKeys, mcCoreTokens } = buildNpcDossierMcMatchers(filterOpts);
   if (hasMcFilter && isMcNameOrVariant(rawName, mcKeys, mcCoreTokens)) return null;
@@ -8687,41 +8884,38 @@ export interface LocalNpcDossierExtractedUpdate {
   resources?: string;
 }
 
-// Strict dialogue-attribution & titled-name patterns ONLY (NO blind capitalized scraping)
+// Strict dialogue-attribution & titled-name patterns ONLY (NO blind capitalized scraping, NEVER crossing '.', ',', '!', '?', or newlines)
 const STRICT_DIALOGUE_SPEAKER_VERB_PATTERN =
   '(?:nói|đáp|trả\\s*lời|hỏi|cười|mỉm\\s*cười|bật\\s*cười|khẽ\\s*cười|cười\\s*(?:nhạt|lớn|lạnh|tươi|khẽ|vang|ha\\s*hả|khà\\s*khà|khúc\\s*khích)|lên\\s*tiếng|cất\\s*tiếng|thì\\s*thầm|quát|gầm|hét(?:\\s*lên)?|gào\\s*lên|kêu\\s*lên|thốt\\s*(?:lên|ra)|buột\\s*miệng|tiếp\\s*lời|cắt\\s*ngang|trầm\\s*giọng|lạnh\\s*giọng|gằn\\s*giọng|lẩm\\s*bẩm|thở\\s*dài|nhíu\\s*mày|cau\\s*mày|gật\\s*đầu|lắc\\s*đầu|bảo|khẽ\\s*bảo|gọi|nhắc|cảnh\\s*báo|tuyên\\s*bố|giải\\s*thích|đề\\s*nghị|reo\\s*lên|hừ\\s*lạnh)';
 
 const STRICT_NAME_TOKEN_PATTERN = '[\\p{Lu}][\\p{L}-]{1,18}';
-const STRICT_NAME_PHRASE_PATTERN = `${STRICT_NAME_TOKEN_PATTERN}(?:\\s+(?:[A-Z]\\.|${STRICT_NAME_TOKEN_PATTERN})){0,3}`;
-const STRICT_ADVERB_BRIDGE = '(?:\\s+[\\p{Ll}-]{1,12}){0,2}';
+// Strictly horizontal spaces ONLY — NEVER bridge across '.', ',', '!', '?', single-letter initials, or newlines
+const STRICT_NAME_PHRASE_PATTERN = `${STRICT_NAME_TOKEN_PATTERN}(?:[ \\t]+${STRICT_NAME_TOKEN_PATTERN}){0,3}`;
+const STRICT_ADVERB_BRIDGE = '(?:[ \\t]+[\\p{Ll}-]{1,12}){0,2}';
 
-// Rule 2A-1: Closing quote "..." immediately followed by Name + speaking/reacting verb
+// Rule 2A-1: Closing quote "..." immediately followed by Name + speaking/reacting verb on the SAME line
 const STRICT_AFTER_QUOTE_SPEAKER_RE = new RegExp(
-  `["”」』»]\\s*(?:—\\s*|-\\s*)?(${STRICT_NAME_PHRASE_PATTERN})${STRICT_ADVERB_BRIDGE}\\s+${STRICT_DIALOGUE_SPEAKER_VERB_PATTERN}\\b`,
+  `["”」』»][ \\t]*(?:—[ \\t]*|-[ \\t]*)?(${STRICT_NAME_PHRASE_PATTERN})${STRICT_ADVERB_BRIDGE}[ \\t]+${STRICT_DIALOGUE_SPEAKER_VERB_PATTERN}\\b`,
   'gu',
 );
 
-// Rule 2A-2: Name + speaking/reacting verb immediately before opening quote "..."
+// Rule 2A-2: Name + speaking/reacting verb immediately before opening quote "..." within the SAME sentence/line
 const STRICT_BEFORE_QUOTE_SPEAKER_RE = new RegExp(
-  `(?:^|[\\n.!?;…,]\\s+)(${STRICT_NAME_PHRASE_PATTERN})${STRICT_ADVERB_BRIDGE}\\s+${STRICT_DIALOGUE_SPEAKER_VERB_PATTERN}[^"“「『\\n]{0,44}[:：,]?\\s*["“「『]`,
+  `(?:^|[.!?;…,][ \\t]+)(${STRICT_NAME_PHRASE_PATTERN})${STRICT_ADVERB_BRIDGE}[ \\t]+${STRICT_DIALOGUE_SPEAKER_VERB_PATTERN}[^"“「『\\n.!?,]{0,44}[:：,]?[ \\t]*["“「『]`,
   'gu',
 );
 
-// Rule 2A-3: Direct Name: "..."
+// Rule 2A-3: Direct Name: "..." on the SAME line
 const STRICT_COLON_QUOTE_SPEAKER_RE = new RegExp(
-  `(?:^|[\\n.!?;…]\\s+)(${STRICT_NAME_PHRASE_PATTERN})\\s*[:：]\\s*["“「『]`,
+  `(?:^|[.!?;…][ \\t]+)(${STRICT_NAME_PHRASE_PATTERN})[ \\t]*[:：][ \\t]*["“「『]`,
   'gu',
 );
 
-// Rule 2B-1: Explicit Honorific Title + Proper Name (e.g. "Thủy Sư Đô Đốc Sakazuki", "Vua Neptune", "Đô Đốc Kizaru")
+// Rule 2B-1: Explicit Honorific Title + Proper Name within the SAME clause (e.g. "Thủy Sư Đô Đốc Sakazuki", "Vua Neptune", "Đô Đốc Kizaru")
 const STRICT_TITLED_PERSON_RE = new RegExp(
-  `\\b((?:Thủy\\s+Sư\\s+Đô\\s+Đốc|Phó\\s+Đô\\s+Đốc|Đô\\s+Đốc|Vua|Quốc\\s+Vương|Nữ\\s+Hoàng|Hoàng\\s+Đế|Công\\s+Chúa|Hoàng\\s+Tử|Thuyền\\s+Trưởng|Phó\\s+Thuyền\\s+Trưởng|Tứ\\s+Hoàng|Thất\\s+Vũ\\s+Hải|Đại\\s+Tướng|Tướng\\s+Quân|Tiến\\s+Sĩ|Bác\\s+Sĩ|Sư\\s+Phụ|Trưởng\\s+Lão|Tông\\s+Chủ|Bang\\s+Chủ|Giáo\\s+Chủ|Hiệu\\s+Trưởng|Đội\\s+Trưởng)\\s+${STRICT_NAME_TOKEN_PATTERN}(?:\\s+(?:[A-Z]\\.|${STRICT_NAME_TOKEN_PATTERN})){0,2})\\b`,
+  `\\b((?:Thủy[ \\t]+Sư[ \\t]+Đô[ \\t]+Đốc|Phó[ \\t]+Đô[ \\t]+Đốc|Đô[ \\t]+Đốc|Vua|Quốc[ \\t]+Vương|Nữ[ \\t]+Hoàng|Hoàng[ \\t]+Đế|Công[ \\t]+Chúa|Hoàng[ \\t]+Tử|Thuyền[ \\t]+Trưởng|Phó[ \\t]+Thuyền[ \\t]+Trưởng|Tứ[ \\t]+Hoàng|Thất[ \\t]+Vũ[ \\t]+Hải|Đại[ \\t]+Tướng|Tướng[ \\t]+Quân|Tiến[ \\t]+Sĩ|Bác[ \\t]+Sĩ|Sư[ \\t]+Phụ|Trưởng[ \\t]+Lão|Tông[ \\t]+Chủ|Bang[ \\t]+Chủ|Giáo[ \\t]+Chủ|Hiệu[ \\t]+Trưởng|Đội[ \\t]+Trưởng)[ \\t]+${STRICT_NAME_TOKEN_PATTERN}(?:[ \\t]+${STRICT_NAME_TOKEN_PATTERN}){0,2})\\b`,
   'gu',
 );
-
-// Rule 2B-2: Full multi-part proper names with middle initial (e.g. "Monkey D. Luffy", "Portgas D. Ace", "Trafalgar D. Water Law")
-const STRICT_FULL_INITIAL_NAME_RE =
-  /\b([\p{Lu}][\p{Ll}]{1,15}\s+[A-Z]\.\s+[\p{Lu}][\p{Ll}]{1,15}(?:\s+[\p{Lu}][\p{Ll}]{1,15})?)\b/gu;
 
 function detectStrictDialogueAndTitledNpcsInText(
   text: string,
@@ -8736,14 +8930,28 @@ function detectStrictDialogueAndTitledNpcsInText(
 
   const tryRegister = (rawCand: string) => {
     const rawTrimmed = String(rawCand || '').trim();
-    if (!rawTrimmed) return;
+    if (!rawTrimmed || /[.,!?;:\r\n]/.test(rawTrimmed)) return;
     if (isMcNameOrVariant(rawTrimmed, mcKeys, mcCoreTokens)) return;
 
-    // Strip leading common sentence-start filler words (e.g., "Còn Nami" -> "Nami")
-    const words = rawTrimmed.split(/\s+/).filter(Boolean);
+    // Strip leading common sentence-start filler words (e.g., "Còn Nami" -> "Nami"),
+    // while strictly preserving real Vietnamese surnames (e.g., "Trần", "Hoàng", "Vương", "Trương", "Hồ")
+    const VIETNAMESE_SURNAME_LEADING_GUARD = new Set<string>([
+      'nguyễn', 'trần', 'lê', 'phạm', 'hoàng', 'huỳnh', 'phan', 'vũ', 'võ',
+      'đặng', 'bùi', 'đỗ', 'hồ', 'ngô', 'dương', 'lý', 'đinh', 'vương',
+      'trương', 'đoàn', 'lâm', 'cao', 'tô', 'hà', 'tạ', 'trịnh', 'chu',
+      'đào', 'lưu', 'kiều', 'tống', 'lương', 'thái', 'mai', 'châu', 'đường',
+      'triệu', 'tôn', 'phùng', 'quách', 'nghiêm', 'khổng', 'diệp', 'hứa',
+    ]);
+    const words = rawTrimmed.split(/[ \t]+/).filter(Boolean);
     while (words.length > 1) {
+      const firstLower = words[0].toLowerCase();
+      if (VIETNAMESE_SURNAME_LEADING_GUARD.has(firstLower)) {
+        break;
+      }
       const firstNorm = normalizeMemoryTextKey(words[0]);
       if (
+        HARD_NON_NPC_ANY_TOKEN_VI.has(firstLower) ||
+        HARD_NON_NPC_LEADING_OR_SINGLE_VI.has(firstLower) ||
         COMMON_CAPITALIZED_STARTERS.has(firstNorm) ||
         STOP_WORDS.has(firstNorm) ||
         NON_NPC_SINGLE_WORDS.has(firstNorm) ||
@@ -8757,6 +8965,7 @@ function detectStrictDialogueAndTitledNpcsInText(
     }
     if (!words.length) return;
     const cleanedCandidate = words.join(' ');
+    if (isGarbageOrFakeNpcName(cleanedCandidate)) return;
     const canonical = validateAndCanonicalizeNpcDossierName(cleanedCandidate, {
       rosterNames,
       trustedShortNames,
@@ -8768,21 +8977,33 @@ function detectStrictDialogueAndTitledNpcsInText(
     if (!found.has(key)) found.set(key, canonical);
   };
 
-  for (const re of [
-    STRICT_AFTER_QUOTE_SPEAKER_RE,
-    STRICT_BEFORE_QUOTE_SPEAKER_RE,
-    STRICT_COLON_QUOTE_SPEAKER_RE,
-    STRICT_TITLED_PERSON_RE,
-    STRICT_FULL_INITIAL_NAME_RE,
-  ]) {
-    re.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(cleanText)) !== null) {
-      if (m[1]) tryRegister(m[1]);
+  // Scan strictly line-by-line (NEVER bridging across newlines)
+  const lines = cleanText.split(/\r?\n+/);
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    for (const re of [
+      STRICT_AFTER_QUOTE_SPEAKER_RE,
+      STRICT_BEFORE_QUOTE_SPEAKER_RE,
+      STRICT_COLON_QUOTE_SPEAKER_RE,
+    ]) {
+      re.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(line)) !== null) {
+        if (m[1]) tryRegister(m[1]);
+      }
+    }
+    // For titled proper names, split strictly by clause punctuation so titles NEVER bridge '.', ',', '!', '?'
+    for (const clause of line.split(/[.,!?;:…]+/)) {
+      if (!clause.trim()) continue;
+      STRICT_TITLED_PERSON_RE.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = STRICT_TITLED_PERSON_RE.exec(clause)) !== null) {
+        if (m[1]) tryRegister(m[1]);
+      }
     }
   }
 
-  // Also detect exact mentions of canonical multi-word character names from CANONICAL_NPC_ALIAS_MAP (e.g. "Roronoa Zoro", "Tony Tony Chopper", "Nico Robin", "Boa Hancock")
+  // Also detect exact mentions of canonical multi-word character names from CANONICAL_NPC_ALIAS_MAP (e.g. "Monkey D. Luffy", "Roronoa Zoro", "Tony Tony Chopper", "Nico Robin", "Boa Hancock")
   const normPadded = ` ${normalizeMemoryTextKey(cleanText)} `;
   for (const [aliasNorm, canonicalDisplay] of Object.entries(CANONICAL_NPC_ALIAS_MAP)) {
     if (!aliasNorm.includes(' ')) continue;
@@ -10796,6 +11017,8 @@ export interface MemoryGarbagePurgeStats {
   removedShardCount: number;
   removedVectorCount: number;
   cleanedDossierCount: number;
+  removedFakeNpcDossierCount: number;
+  removedFakeNpcNames: string[];
   totalAffected: number;
 }
 
@@ -10921,8 +11144,9 @@ export async function purgeMemoryGarbage(params: {
   memory: MemoryManagerConfig;
   sessionKey?: string;
   knownNames?: string[];
+  mcName?: string;
 }): Promise<MemoryGarbagePurgeResult> {
-  const { memory, knownNames = [] } = params;
+  const { memory, knownNames = [], mcName = '' } = params;
   const resolvedKey =
     String(params.sessionKey || '').trim() || getLastActiveMemorySessionKey();
 
@@ -10933,6 +11157,8 @@ export async function purgeMemoryGarbage(params: {
   let removedShardCount = 0;
   let removedVectorCount = 0;
   let cleanedDossierCount = 0;
+  let removedFakeNpcDossierCount = 0;
+  const removedFakeNpcNamesSet = new Set<string>();
 
   const inspectClean = (raw: string): { text: string; hadTag: boolean; isJunk: boolean } => {
     const s = String(raw || '');
@@ -10961,6 +11187,9 @@ export async function purgeMemoryGarbage(params: {
       continue;
     }
     const clean = sanitizeMemoryEntry(e, knownNames);
+    if (Array.isArray(clean.entities) && clean.entities.length > 0) {
+      clean.entities = clean.entities.filter((ent) => !isGarbageOrFakeNpcName(ent));
+    }
     if (!clean.title && !clean.content) {
       removedEntryCount += 1;
       continue;
@@ -11103,7 +11332,7 @@ export async function purgeMemoryGarbage(params: {
     }),
   );
 
-  // 6. Long-term shards in memory state (lọc rác & khử trùng theo nội dung)
+  // 6. Long-term shards in memory state (lọc rác, NPC giả & khử trùng theo nội dung)
   const rawStateShards = Array.isArray(memory.longTermShards) ? memory.longTermShards : [];
   const nextStateShards: LongTermMemoryShard[] = [];
   const seenShardKeys = new Set<string>();
@@ -11130,9 +11359,45 @@ export async function purgeMemoryGarbage(params: {
     nextStateShards.push(clean);
   }
 
-  // 7. NPC Dossiers
-  const rawDossiers = Array.isArray(memory.npcDossiers) ? memory.npcDossiers : [];
-  for (const d of rawDossiers) {
+  // 7. NPC Dossiers — tự động quét & xóa sạch toàn bộ Hồ sơ NPC giả
+  // (tên chứa dấu chấm tắt một chữ cái như "Y. ...", "X. ...", "A. ...", "B. ...", "Ally X. Cậu", "Hầm B. Thấy", "Studio A. Các"
+  //  hoặc tên rác địa điểm/thiết bị/thời gian/xưng hô/động từ, thẻ lk_/XML, hoặc trùng MC)
+  const cachedExtras = resolvedKey ? readMemoryExtrasCache(resolvedKey) : null;
+  const rawStateDossiers = Array.isArray(memory.npcDossiers) ? memory.npcDossiers : [];
+  const rawCachedDossiers = Array.isArray(cachedExtras?.npcDossiers)
+    ? cachedExtras.npcDossiers
+    : [];
+  // Hợp nhất danh sách hiện tại + cache để dọn sạch tận gốc và không bị hồi sinh từ cache
+  const combinedRawDossiers: DynamicNpcDossier[] = [];
+  const seenRawDossierKeys = new Set<string>();
+  for (const d of [...rawStateDossiers, ...rawCachedDossiers]) {
+    if (!d || typeof d !== 'object') continue;
+    const rawKey = `${String(d.id || '')}::${String(d.name || '').trim().toLowerCase()}`;
+    if (seenRawDossierKeys.has(rawKey)) continue;
+    seenRawDossierKeys.add(rawKey);
+    combinedRawDossiers.push(d);
+  }
+
+  const dossierFilterOpts: NpcDossierFilterOptions | undefined = mcName.trim()
+    ? { mcName: mcName.trim() }
+    : undefined;
+  const { hasMcFilter, mcKeys, mcCoreTokens } = buildNpcDossierMcMatchers(dossierFilterOpts);
+
+  let tagPollutedDossierCount = 0;
+  for (const d of combinedRawDossiers) {
+    const dName = String(d.name || '').trim();
+    const isFakeOrInvalidName =
+      !dName ||
+      isGarbageOrFakeNpcName(dName) ||
+      !isValidNpcDossierName(dName) ||
+      (hasMcFilter && isMcNameOrVariant(dName, mcKeys, mcCoreTokens));
+    if (isFakeOrInvalidName) {
+      removedFakeNpcDossierCount += 1;
+      if (dName && removedFakeNpcNamesSet.size < 12) {
+        removedFakeNpcNamesSet.add(dName);
+      }
+      continue;
+    }
     if (
       containsPollutedPresetUiTag(d.name || '') ||
       containsPollutedPresetUiTag(d.identity || '') ||
@@ -11142,12 +11407,47 @@ export async function purgeMemoryGarbage(params: {
       containsPollutedPresetUiTag(d.latestImpression || '') ||
       containsPollutedPresetUiTag(d.activeGoalOrSecret || '')
     ) {
-      cleanedDossierCount += 1;
+      tagPollutedDossierCount += 1;
       strippedTagCount += 1;
     }
   }
-  const nextDossiers = sanitizeDynamicNpcDossierList(rawDossiers);
-  cleanedDossierCount += Math.max(0, rawDossiers.length - nextDossiers.length);
+  const nextDossiers = sanitizeDynamicNpcDossierList(
+    combinedRawDossiers,
+    dossierFilterOpts,
+  );
+  const droppedTotalDossiers = Math.max(
+    removedFakeNpcDossierCount,
+    combinedRawDossiers.length - nextDossiers.length,
+  );
+  cleanedDossierCount = tagPollutedDossierCount + droppedTotalDossiers;
+
+  // 7b. Dọn tên NPC giả trong Working Scratchpad & Character States (giữ nguyên MC)
+  const nextWorkingScratchpad = memory.workingScratchpad
+    ? sanitizeWorkingScratchpad(memory.workingScratchpad, {
+        mcName: mcName.trim() || undefined,
+      })
+    : undefined;
+  const nextWorkingScratchpadByPage = memory.workingScratchpadByPage
+    ? sanitizeWorkingScratchpadByPage(memory.workingScratchpadByPage, {
+        mcName: mcName.trim() || undefined,
+      })
+    : undefined;
+  const rawCharStates = Array.isArray(memory.characterStates)
+    ? memory.characterStates
+    : [];
+  const nextCharStates = rawCharStates.filter((st) => {
+    if (!st || st.isMc) return true;
+    const stName = String(st.name || '').trim();
+    if (!stName || isGarbageOrFakeNpcName(stName)) {
+      removedFakeNpcDossierCount += 1;
+      cleanedDossierCount += 1;
+      if (stName && removedFakeNpcNamesSet.size < 12) {
+        removedFakeNpcNamesSet.add(stName);
+      }
+      return false;
+    }
+    return true;
+  });
 
   // 8. IndexedDB Vectors & Long-Term Shards cleanup
   if (resolvedKey) {
@@ -11199,12 +11499,13 @@ export async function purgeMemoryGarbage(params: {
     for (const s of dbShards) {
       const check = inspectClean(s.content || '');
       const sk = `${s.pageNumber}:${normalizeMemoryTextKey(check.text).slice(0, 120)}`;
+      const hasFakeNpcTag = Array.isArray(s.npcs) && s.npcs.some((n) => isGarbageOrFakeNpcName(n));
       if (check.isJunk || check.text.length < 12 || !sk || seenDbShardKeys.has(sk)) {
         deleteShardIds.push(s.id);
         removedShardCount += 1;
       } else {
         seenDbShardKeys.add(sk);
-        if (check.hadTag || check.text !== s.content) {
+        if (check.hadTag || check.text !== s.content || hasFakeNpcTag) {
           const cleanShard = sanitizeLongTermMemoryShard(
             { ...s, content: check.text, updatedAt: Date.now() },
             resolvedKey,
@@ -11256,6 +11557,11 @@ export async function purgeMemoryGarbage(params: {
       macroSummaries: nextMacro,
       longTermShards: stripVectorsFromLongTermShards(nextStateShards),
       npcDossiers: nextDossiers,
+      characterStates: nextCharStates,
+      ...(nextWorkingScratchpad ? { workingScratchpad: nextWorkingScratchpad } : {}),
+      ...(nextWorkingScratchpadByPage
+        ? { workingScratchpadByPage: nextWorkingScratchpadByPage }
+        : {}),
     },
     knownNames,
   ).memory;
@@ -11271,6 +11577,12 @@ export async function purgeMemoryGarbage(params: {
         macroSummaries: nextMemory.macroSummaries || [],
         longTermShards: nextMemory.longTermShards || [],
         npcDossiers: nextMemory.npcDossiers || [],
+        ...(nextMemory.workingScratchpad
+          ? { workingScratchpad: nextMemory.workingScratchpad }
+          : {}),
+        ...(nextMemory.workingScratchpadByPage
+          ? { workingScratchpadByPage: nextMemory.workingScratchpadByPage }
+          : {}),
       },
       { replaceJournal: true },
     );
@@ -11295,6 +11607,8 @@ export async function purgeMemoryGarbage(params: {
       removedShardCount,
       removedVectorCount,
       cleanedDossierCount,
+      removedFakeNpcDossierCount,
+      removedFakeNpcNames: Array.from(removedFakeNpcNamesSet),
       totalAffected,
     },
   };

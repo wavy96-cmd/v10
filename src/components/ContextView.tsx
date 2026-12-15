@@ -960,8 +960,9 @@ export function ContextView({
     if (memoryGarbageBusy) return;
     setMemoryGarbageBusy(true);
     try {
+      const mcName = (player?.name || activeCompanion?.mc?.name || '').trim();
       const knownNames = [
-        player?.name,
+        mcName,
         ...(activeCompanion?.npcs || []).map((n) => n.name),
         ...(portraitBank.portraits || []).map((p) => p.name),
       ]
@@ -973,6 +974,7 @@ export function ContextView({
         memory,
         sessionKey: resolvedKey,
         knownNames,
+        mcName,
       });
       onUpdateMemory(() => result.memory);
       setMemoryGarbageFeedback(result.stats);
@@ -1669,7 +1671,23 @@ export function ContextView({
                   </h2>
                 </div>
                 <p className="mt-0.5 text-xs text-slate-400">
-                  Điều chỉnh trần token bơm trí nhớ dài hạn vào ngữ cảnh và quét xóa thẻ XML/HTML vỡ (
+                  Điều chỉnh trần token bơm trí nhớ dài hạn vào ngữ cảnh và quét xóa tự động Hồ sơ NPC giả (tên chứa dấu chấm tắt một chữ cái như{' '}
+                  <code className="rounded bg-white/[0.07] px-1 py-0.5 text-[11px] text-amber-200">
+                    Y. ...
+                  </code>
+                  ,{' '}
+                  <code className="rounded bg-white/[0.07] px-1 py-0.5 text-[11px] text-amber-200">
+                    X. ...
+                  </code>
+                  ,{' '}
+                  <code className="rounded bg-white/[0.07] px-1 py-0.5 text-[11px] text-amber-200">
+                    A. ...
+                  </code>
+                  ,{' '}
+                  <code className="rounded bg-white/[0.07] px-1 py-0.5 text-[11px] text-amber-200">
+                    B. ...
+                  </code>{' '}
+                  hoặc từ rác địa điểm/thiết bị/động từ/xưng hô), thẻ XML/HTML vỡ (
                   <code className="rounded bg-white/[0.07] px-1 py-0.5 text-[11px] text-amber-200">
                     &lt;lk_
                   </code>
@@ -1700,7 +1718,7 @@ export function ContextView({
                   <span>
                     {memoryGarbageBusy
                       ? 'Đang dọn rác...'
-                      : 'Dọn rác Trí nhớ (Xóa thẻ lk_ / lời hát / sinh hoạt)'}
+                      : 'Dọn rác Trí nhớ (Xóa NPC giả / thẻ lk_ / lời hát)'}
                   </span>
                 </button>
 
@@ -1805,42 +1823,63 @@ export function ContextView({
                   <div className="leading-relaxed">
                     {memoryGarbageFeedback.totalAffected === 0 ? (
                       <span>
-                        Bộ nhớ dài hạn &amp; Vector RAG đang sạch — không phát hiện thẻ XML/HTML vỡ (<strong className="text-white">&lt;lk_*&gt;</strong>, <strong className="text-white">lkstatus</strong>, <strong className="text-white">UpdateVariable</strong>), lời bài hát, thoại sinh hoạt vụn hay mục trùng lặp nào cần xóa.
+                        Bộ nhớ dài hạn, Hồ sơ NPC &amp; Vector RAG đang sạch — không phát hiện Hồ sơ NPC giả, thẻ XML/HTML vỡ (<strong className="text-white">&lt;lk_*&gt;</strong>, <strong className="text-white">lkstatus</strong>, <strong className="text-white">UpdateVariable</strong>), lời bài hát, thoại sinh hoạt vụn hay mục trùng lặp nào cần xóa.
                       </span>
                     ) : (
-                      <span>
-                        Đã dọn sạch{' '}
-                        <strong className="font-bold text-white tabular-nums">
-                          {memoryGarbageFeedback.totalAffected}
-                        </strong>{' '}
-                        mục nhiễm rác (
-                        {[
-                          memoryGarbageFeedback.strippedTagCount > 0
-                            ? `${memoryGarbageFeedback.strippedTagCount} cụm thẻ lk_/XML`
-                            : '',
-                          memoryGarbageFeedback.removedEntryCount > 0
-                            ? `${memoryGarbageFeedback.removedEntryCount} Sổ tay`
-                            : '',
-                          memoryGarbageFeedback.removedBookCount > 0
-                            ? `${memoryGarbageFeedback.removedBookCount} Auto Memory Book`
-                            : '',
-                          memoryGarbageFeedback.removedJournalCount > 0
-                            ? `${memoryGarbageFeedback.removedJournalCount} Core Journal`
-                            : '',
-                          memoryGarbageFeedback.removedShardCount > 0
-                            ? `${memoryGarbageFeedback.removedShardCount} mảnh ký ức`
-                            : '',
-                          memoryGarbageFeedback.removedVectorCount > 0
-                            ? `${memoryGarbageFeedback.removedVectorCount} Vector RAG`
-                            : '',
-                          memoryGarbageFeedback.cleanedDossierCount > 0
-                            ? `${memoryGarbageFeedback.cleanedDossierCount} Hồ sơ NPC`
-                            : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                        ).
-                      </span>
+                      <div className="space-y-1">
+                        <span>
+                          Đã dọn sạch{' '}
+                          <strong className="font-bold text-white tabular-nums">
+                            {memoryGarbageFeedback.totalAffected}
+                          </strong>{' '}
+                          mục nhiễm rác (
+                          {[
+                            memoryGarbageFeedback.removedFakeNpcDossierCount > 0
+                              ? `${memoryGarbageFeedback.removedFakeNpcDossierCount} Hồ sơ NPC giả`
+                              : '',
+                            memoryGarbageFeedback.cleanedDossierCount > 0
+                              ? `${memoryGarbageFeedback.cleanedDossierCount} Hồ sơ NPC được làm sạch`
+                              : '',
+                            memoryGarbageFeedback.strippedTagCount > 0
+                              ? `${memoryGarbageFeedback.strippedTagCount} cụm thẻ lk_/XML`
+                              : '',
+                            memoryGarbageFeedback.removedEntryCount > 0
+                              ? `${memoryGarbageFeedback.removedEntryCount} Sổ tay`
+                              : '',
+                            memoryGarbageFeedback.removedBookCount > 0
+                              ? `${memoryGarbageFeedback.removedBookCount} Auto Memory Book`
+                              : '',
+                            memoryGarbageFeedback.removedJournalCount > 0
+                              ? `${memoryGarbageFeedback.removedJournalCount} Core Journal`
+                              : '',
+                            memoryGarbageFeedback.removedShardCount > 0
+                              ? `${memoryGarbageFeedback.removedShardCount} mảnh ký ức`
+                              : '',
+                            memoryGarbageFeedback.removedVectorCount > 0
+                              ? `${memoryGarbageFeedback.removedVectorCount} Vector RAG`
+                              : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                          ).
+                        </span>
+                        {memoryGarbageFeedback.removedFakeNpcNames.length > 0 && (
+                          <div className="text-[11px] text-emerald-200/90">
+                            Đã xóa tên NPC giả:{' '}
+                            <span className="font-semibold text-white">
+                              {memoryGarbageFeedback.removedFakeNpcNames.join(', ')}
+                            </span>
+                            {memoryGarbageFeedback.removedFakeNpcDossierCount >
+                            memoryGarbageFeedback.removedFakeNpcNames.length
+                              ? ` và ${
+                                  memoryGarbageFeedback.removedFakeNpcDossierCount -
+                                  memoryGarbageFeedback.removedFakeNpcNames.length
+                                } tên khác`
+                              : ''}
+                            .
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>

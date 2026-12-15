@@ -5505,9 +5505,16 @@ export function sanitizeCharacterName(
   allowedKnownKeys?: Set<string>,
   extraBlockedKeys?: Set<string>,
 ): string | null {
-  const rawCleaned = String(rawName || '')
+  const rawInput = String(rawName || '').trim();
+  if (!rawInput) return null;
+  // Never merge or accept names spanning line breaks or internal clause/sentence punctuation
+  if (/[\r\n,!?…]/.test(rawInput)) {
+    return null;
+  }
+
+  const rawCleaned = rawInput
     .replace(/[*_`~#<>]+/g, '')
-    .replace(/\s+/g, ' ')
+    .replace(/[ \t]+/g, ' ')
     .trim();
   if (!rawCleaned || isShortCodeOrBracketedJunkName(rawCleaned)) {
     return null;
@@ -5525,17 +5532,17 @@ export function sanitizeCharacterName(
 
   name = name
     .replace(/^[\s"'“”‘’(\[.,!?;:–—-]+|[\s"'“”‘’.,!?;:)\[\]–—-]+$/g, '')
-    .replace(/\s+/g, ' ')
+    .replace(/[ \t]+/g, ' ')
     .trim();
 
   if (!name || name.length < 2 || name.length > 42) return null;
   if (isShortCodeOrBracketedJunkName(name)) return null;
 
-  // Reject anything containing internal line breaks, brackets, slashes, or sentence punctuation
-  if (/[\r\n()\[\]{};:!?/\\|@#$%^&*+=~]/.test(name)) {
+  // Reject anything containing internal line breaks, commas, brackets, slashes, or sentence punctuation
+  if (/[\r\n,()\[\]{};:!?…/\\|@#$%^&*+=~]/.test(name)) {
     // Allow explicit "$" only for stage names like A$AP Rocky or known roster entries
     const keyTry = normalizeCharacterKey(name);
-    const isDollarStage = /^[A-Z]\$[A-Z]{2,}(?:\s+[A-Z][\p{Ll}]+)?$/u.test(name);
+    const isDollarStage = /^[A-Z]\$[A-Z]{2,}(?:[ \t]+[A-Z][\p{Ll}]+)?$/u.test(name);
     if (!isDollarStage && !(allowedKnownKeys && allowedKnownKeys.has(keyTry))) {
       return null;
     }
@@ -5546,19 +5553,6 @@ export function sanitizeCharacterName(
     return null;
   }
 
-  // Reject internal period unless it's a clean single-letter initial like "J. Cole" or "A.J."
-  if (name.includes('.')) {
-    const validInitialsOnly = name
-      .split(/\s+/)
-      .every(
-        (tok) =>
-          !tok.includes('.') ||
-          /^[A-Z]\.(?:[A-Z]\.)?$/.test(tok) ||
-          /^(?:Jr|Sr|St|Mr|Ms|Dr)\.$/i.test(tok),
-      );
-    if (!validInitialsOnly) return null;
-  }
-
   // Strip English possessive suffix 's / ’s at the end (e.g. "Kendall Jenner's" -> "Kendall Jenner")
   name = name.replace(/(?:'s|’s)$/i, '').trim();
   if (!name || name.length < 2) return null;
@@ -5566,7 +5560,78 @@ export function sanitizeCharacterName(
   const key = normalizeCharacterKey(name);
   if (!key) return null;
 
+  const celeb = lookupKnownCelebrityProfile(name);
+
+  // Strictly block single-letter dotted tokens (e.g. "Y. Ngồi", "Y. Trước", "Ally X. Cậu", "Hầm B. Thấy", "Studio A. Các")
+  // and any internal periods except canonical D.-initial figures, verified celebrities, or multi-letter honorifics (Dr., Mr., etc.)
+  const CANONICAL_DOTTED_NPC_KEYS = new Set<string>([
+    'monkey d luffy',
+    'portgas d ace',
+    'gol d roger',
+    'monkey d garp',
+    'marshall d teach',
+    'trafalgar d water law',
+    'jaguar d saul',
+    'nefertari d vivi',
+    'rocks d xebec',
+  ]);
+  const isCanonicalDottedNpc = CANONICAL_DOTTED_NPC_KEYS.has(
+    key.replace(/\./g, '').replace(/\s+/g, ' ').trim(),
+  );
+  if (name.includes('.')) {
+    if (!celeb && !isCanonicalDottedNpc) {
+      if (/(?:^|[\s\-/])[\p{L}]\.(?=[\s\-/]|$)/u.test(name)) {
+        return null;
+      }
+      const validHonorificDotsOnly = name
+        .split(/\s+/)
+        .every(
+          (tok) =>
+            !tok.includes('.') || /^(?:Jr|Sr|St|Mr|Mrs|Ms|Dr|Prof)\.$/i.test(tok),
+        );
+      if (!validHonorificDotsOnly) return null;
+    }
+  }
+  if (isCanonicalDottedNpc) {
+    return name;
+  }
+
+  // Diacritic-preserving hard garbage guard for locations, devices, time nouns, pronouns, verbs & fake code-letter names
+  const exactLowerTokens = name
+    .toLowerCase()
+    .split(/\s+/)
+    .map((t) => t.replace(/^['"“”‘’]+|['"“”‘’]+$/g, ''))
+    .filter(Boolean);
+  if (exactLowerTokens.length === 0) return null;
+
   const isExplicitDesignation = isExplicitCharacterDesignation(name);
+
+  const HARD_GARBAGE_NPC_ANY_TOKEN = new Set<string>([
+    'studio', 'hầm', 'tuần', 'ngồi', 'trước', 'đến', 'trên', 'cậu', 'khi',
+    'cánh', 'các', 'model', 'ally', 'thằng', 'thấy', 'phòng', 'tầng', 'lầu',
+    'cửa', 'máy', 'ghế', 'bàn', 'đèn', 'những', 'này', 'đó', 'ấy', 'kia',
+    'nhưng', 'rồi', 'vẫn', 'đang', 'đã', 'sẽ', 'vừa', 'bỗng', 'đứng', 'bước',
+    'nhìn', 'quay', 'cười', 'nói', 'hỏi', 'đáp', 'gật', 'lắc', 'mở', 'đóng',
+    'cầm', 'giữ', 'đặt', 'nghe', 'biết', 'nghĩ', 'muốn', 'cần', 'phải', 'được',
+    'làm', 'chạy', 'về', 'vào', 'xuống', 'giữa', 'dưới', 'trong', 'ngoài',
+    'cạnh', 'nơi', 'chỗ', 'lúc', 'giờ', 'phút', 'giây', 'ngày', 'đêm', 'tháng',
+    'năm', 'hôm', 'tôi', 'tao', 'mày', 'nó', 'họ', 'chúng', 'hắn', 'gã',
+  ]);
+  const HARD_GARBAGE_NPC_EDGE_OR_SINGLE = new Set<string>([
+    'thiếu', 'bối', 'sau', 'bên', 'đi', 'ra', 'lên', 'trưa',
+    'tối', 'nay', 'qua', 'mình', 'ta', 'nàng', 'chàng', 'y', 'x', 'a', 'b',
+  ]);
+  if (
+    !celeb &&
+    !isExplicitDesignation &&
+    (exactLowerTokens.some((tok) => HARD_GARBAGE_NPC_ANY_TOKEN.has(tok)) ||
+      HARD_GARBAGE_NPC_EDGE_OR_SINGLE.has(exactLowerTokens[0]) ||
+      HARD_GARBAGE_NPC_EDGE_OR_SINGLE.has(
+        exactLowerTokens[exactLowerTokens.length - 1],
+      ))
+  ) {
+    return null;
+  }
 
   // Hard reject blatantly non-person entities (including Xianxia realms/places/items/pills/talismans/techniques),
   // lyrics, slang & short exclamations even before whitelist
@@ -5588,9 +5653,13 @@ export function sanitizeCharacterName(
   if (allowedKnownKeys && allowedKnownKeys.has(key)) {
     return name;
   }
-  const celeb = lookupKnownCelebrityProfile(name);
   if (celeb) {
     return celeb.canonicalName;
+  }
+
+  // Block unknown names containing standalone single-letter Latin tokens (e.g. "Studio A", "Hầm B", "Ally X", "Y Ngồi")
+  if (exactLowerTokens.some((tok) => /^[a-z]$/i.test(tok))) {
+    return null;
   }
 
   // Reject pure numbers or strings with digits (except known stage names already matched)

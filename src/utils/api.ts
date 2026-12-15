@@ -11709,8 +11709,8 @@ export async function runLongTermMemoryAndNpcDossierStep(options: {
         ? `2) Trích xuất Ký ức Dài hạn chuyên sâu VRMMO theo ĐOẠN VĂN HOÀN CHỈNH LIỀN MẠCH — ${shardCountInstruction} MỖI MẢNH dài 400–650 ký tự (giữ trọn đoạn văn hoàn chỉnh, KHÔNG cắt cụt câu giữa chừng, KHÔNG lấy thẻ giao diện <lk_stamp>/<lk_paper>/<lk_status>/<UpdateVariable>/<thinking>, TUYỆT ĐỐI CẤM lưu hóa đơn mua đồ, số tiền giao dịch lẻ tẻ, thực đơn ăn uống hay địa chỉ cửa hàng/quán ăn thông thường), ưu tiên hội thoại, đối đầu, giao kèo, tên vật phẩm/trang bị/pháp bảo & phẩm cấp, kỹ năng/công pháp/nghề nghiệp, nhiệm vụ ẩn, tổ đội/bang hội, danh vọng và sự kiện IRL (nếu có). Sắp xếp "shards" theo trình tự thời gian. Nếu isCutaway=true, mở đầu "content" bằng "[Tuyến NPC: <Tên NPC>] ".`
         : `2) Trích xuất Ký ức Dài hạn theo ĐOẠN VĂN HOÀN CHỈNH LIỀN MẠCH — ${shardCountInstruction} MỖI MẢNH dài 400–600 ký tự (giữ nguyên cụm đoạn văn hoàn chỉnh bảo toàn chủ ngữ, lời thoại và bối cảnh; KHÔNG cắt cụt câu giữa chừng, KHÔNG trích thẻ giao diện <lk_stamp>/<lk_paper>/<lk_status>/<UpdateVariable>/<thinking>, TUYỆT ĐỐI CẤM lưu hóa đơn mua đồ, số tiền giao dịch lẻ tẻ, thực đơn ăn uống hay địa chỉ cửa hàng/quán ăn thông thường vì tiền/tài sản do MVU quản lý). Sắp xếp "shards" theo trình tự thời gian từ trên xuống dưới. Nếu isCutaway=true, mở đầu "content" bằng "[Tuyến NPC: <Tên NPC>] ".`,
       extendedVrMode
-        ? `3) Cập nhật Hồ sơ NPC Động SONG TẦNG VR & IRL cho tối đa 12 NPC thực sự xuất hiện/tương tác trong trang này (tuyệt đối KHÔNG đưa MC hoặc đại từ/danh xưng chung như Ngài, Bệ hạ, Nữ hoàng, Thuyền trưởng). Mỗi hồ sơ tổng hợp sâu tới 800 ký tự gồm các trường tách bạch: "identity" (thân phận/chức danh/phe phái), "personality" (nét tính cách/khí chất thể hiện rõ), "relationship" (quan hệ & thái độ hiện tại với ${mcName || 'MC'}), "firstEncounter" (CHỈ điền khi NPC mới gặp lần đầu: gặp ở đâu/khi nào, CẤM ghi đè bằng lần gặp sau), "timelineMilestone" (một câu ngắn ghi diễn biến gặp gỡ/quan hệ ở trang này để nối tiếp theo thứ tự thời gian), "keyEvents" (chuỗi sự kiện/bước ngoặt quan trọng gắn với NPC này), "vrIdentityAndLocation", "irlIdentityAndLocation" (CHỈ điền nếu truyện đã tiết lộ rõ), "location", "latestImpression", "activeGoalOrSecret", "resources". Nếu trang này có thay đổi lớn về tài sản/nơi ở thật, trạng thái học tập/công việc (+ mốc ngày) hoặc nhóm NPC nào mới biết sự thật/tới nhà thật, cập nhật thêm vào "canonFactsUpdate".`
-        : `3) Cập nhật Hồ sơ NPC Động cho tối đa 12 NPC thực sự xuất hiện/tương tác trong trang này (tuyệt đối KHÔNG đưa MC hoặc đại từ/danh xưng chung như Ngài, Bệ hạ, Nữ hoàng, Thuyền trưởng). Mỗi hồ sơ tổng hợp chi tiết tới 800 ký tự gồm rõ: "identity" (thân phận/chức danh/phe phái), "personality" (tính cách bộc lộ), "relationship" (quan hệ & thái độ với ${mcName || 'MC'}), "firstEncounter" (CHỈ điền khi NPC mới gặp lần đầu: gặp ở đâu/khi nào, CẤM ghi đè bằng lần gặp sau), "timelineMilestone" (một câu ngắn ghi diễn biến gặp gỡ/quan hệ ở trang này để nối tiếp theo thứ tự thời gian), "keyEvents" (chuỗi sự kiện quan trọng gắn với NPC này, không ghi hóa đơn/tiền lẻ), "location" (vị trí địa lý hiện tại), "latestImpression", "activeGoalOrSecret", "resources" (vật tư/trang bị cốt truyện nổi bật nếu có). Nếu trang này có thay đổi lớn về tài sản/nơi ở thật, trạng thái học tập/công việc (+ mốc ngày) hoặc nhóm NPC nào mới biết sự thật/tới nhà thật, cập nhật thêm vào "canonFactsUpdate". Không bịa NPC ngoài cảnh.`,
+        ? `3) Cập nhật Hồ sơ NPC Động SONG TẦNG VR & IRL cho tối đa 12 NPC thực sự xuất hiện/tương tác trong trang này (CHỈ dùng tên riêng/họ tên đầy đủ hoặc nghệ danh nhân vật rõ ràng; tuyệt đối KHÔNG đưa MC, đại từ/xưng hô chung, địa điểm/thiết bị/thời gian/động từ như Studio, Hầm, Tuần, Thiếu, Ngồi, Trước, Đến, Trên, Cậu, Khi, Cánh, Bối, Các, Model, Ally, Thằng, và KHÔNG ghép chữ qua dấu chấm câu như "Y. Ngồi", "Studio A. Các"). Mỗi hồ sơ tổng hợp sâu tới 800 ký tự gồm các trường tách bạch: "identity" (thân phận/chức danh/phe phái), "personality" (nét tính cách/khí chất thể hiện rõ), "relationship" (quan hệ & thái độ hiện tại với ${mcName || 'MC'}), "firstEncounter" (CHỈ điền khi NPC mới gặp lần đầu: gặp ở đâu/khi nào, CẤM ghi đè bằng lần gặp sau), "timelineMilestone" (một câu ngắn ghi diễn biến gặp gỡ/quan hệ ở trang này để nối tiếp theo thứ tự thời gian), "keyEvents" (chuỗi sự kiện/bước ngoặt quan trọng gắn với NPC này), "vrIdentityAndLocation", "irlIdentityAndLocation" (CHỈ điền nếu truyện đã tiết lộ rõ), "location", "latestImpression", "activeGoalOrSecret", "resources". Nếu trang này có thay đổi lớn về tài sản/nơi ở thật, trạng thái học tập/công việc (+ mốc ngày) hoặc nhóm NPC nào mới biết sự thật/tới nhà thật, cập nhật thêm vào "canonFactsUpdate".`
+        : `3) Cập nhật Hồ sơ NPC Động cho tối đa 12 NPC thực sự xuất hiện/tương tác trong trang này (CHỈ dùng tên riêng/họ tên đầy đủ hoặc nghệ danh nhân vật rõ ràng; tuyệt đối KHÔNG đưa MC, đại từ/xưng hô chung, địa điểm/thiết bị/thời gian/động từ như Studio, Hầm, Tuần, Thiếu, Ngồi, Trước, Đến, Trên, Cậu, Khi, Cánh, Bối, Các, Model, Ally, Thằng, và KHÔNG ghép chữ qua dấu chấm câu như "Y. Ngồi", "Studio A. Các"). Mỗi hồ sơ tổng hợp chi tiết tới 800 ký tự gồm rõ: "identity" (thân phận/chức danh/phe phái), "personality" (tính cách bộc lộ), "relationship" (quan hệ & thái độ với ${mcName || 'MC'}), "firstEncounter" (CHỈ điền khi NPC mới gặp lần đầu: gặp ở đâu/khi nào, CẤM ghi đè bằng lần gặp sau), "timelineMilestone" (một câu ngắn ghi diễn biến gặp gỡ/quan hệ ở trang này để nối tiếp theo thứ tự thời gian), "keyEvents" (chuỗi sự kiện quan trọng gắn với NPC này, không ghi hóa đơn/tiền lẻ), "location" (vị trí địa lý hiện tại), "latestImpression", "activeGoalOrSecret", "resources" (vật tư/trang bị cốt truyện nổi bật nếu có). Nếu trang này có thay đổi lớn về tài sản/nơi ở thật, trạng thái học tập/công việc (+ mốc ngày) hoặc nhóm NPC nào mới biết sự thật/tới nhà thật, cập nhật thêm vào "canonFactsUpdate". Không bịa NPC ngoài cảnh.`,
       cutawayDetected.isCutaway
         ? `\n[Gợi ý hệ thống]: Trang này có dấu hiệu là cảnh cắt sang tuyến riêng${cutawayDetected.focusNpcName ? ` của ${cutawayDetected.focusNpcName}` : ''}.`
         : '',
@@ -12270,7 +12270,7 @@ export async function runConsolidatedFivePageMemorySync(options: {
       `Hãy thực hiện ĐÚNG 1 lần tổng hợp gộp cho chặng 5 trang (Trang ${fromPage}–${toPage}) gồm các phần đầy đủ, chính xác (KHÔNG chép thẻ <lk_stamp>/<lk_paper>/<lk_status>/<UpdateVariable>/<thinking>, CẤM lưu hóa đơn mua sắm, số tiền lẻ tẻ, thực đơn ăn uống hay địa chỉ cửa hàng thông thường):`,
       `1) "bullets": ĐÚNG 5 gạch đầu dòng (mỗi trang 1 gạch đầu dòng ~400–600 ký tự trọn câu, bao quát Đầu–Giữa–Cuối trang, bỏ tả cảnh mở đầu và khối thông số/trạng thái).`,
       `2) "shards": 4–6 đoạn văn ký ức dài hạn hoàn chỉnh trong 5 trang (mỗi đoạn ~400–600 ký tự, không cắt cụt câu, ghi rõ "pageNumber" trong khoảng ${fromPage}..${toPage}, tên nhân vật, sự kiện/giao kèo/vật phẩm/bước ngoặt).`,
-      `3) "npcUpdates": tối đa 12 NPC thực sự xuất hiện/tương tác trong 5 trang này (KHÔNG đưa MC ${effectiveMcName || 'Main'} hay đại từ chung). Điền rõ: identity (thân phận), personality (tính cách), relationship (quan hệ với MC), firstEncounter (CHỈ điền khi NPC mới gặp lần đầu, KHÔNG ghi đè bằng lần gặp sau), timelineMilestone (diễn biến gặp gỡ/quan hệ mới theo thứ tự thời gian), keyEvents (chuỗi sự kiện quan trọng gắn với NPC, dài tới 800 ký tự).`,
+      `3) "npcUpdates": tối đa 12 NPC thực sự xuất hiện/tương tác trong 5 trang này (CHỈ dùng tên riêng thực sự hoặc nghệ danh nhân vật; KHÔNG đưa MC ${effectiveMcName || 'Main'}, đại từ chung, địa điểm/thiết bị/thời gian/động từ hay tên giả chứa dấu chấm tắt kiểu "Y. ...", "Studio A. ..."). Điền rõ: identity (thân phận), personality (tính cách), relationship (quan hệ với MC), firstEncounter (CHỈ điền khi NPC mới gặp lần đầu, KHÔNG ghi đè bằng lần gặp sau), timelineMilestone (diễn biến gặp gỡ/quan hệ mới theo thứ tự thời gian), keyEvents (chuỗi sự kiện quan trọng gắn với NPC, dài tới 800 ký tự).`,
       `4) "canonFactsUpdate" (tùy chọn, CHỈ điền nếu 5 trang này có thay đổi lớn về tài sản/nơi ở thật, trạng thái học/làm + mốc ngày, hoặc nhóm NPC mới biết sự thật / tới nhà thật).`,
       knownNames.length
         ? `\nNhân vật đã biết: ${knownNames.slice(0, 24).join(', ')}`
@@ -13026,8 +13026,8 @@ export async function runMemoryBackfillForOldSave(options: {
           ? '2) "memories": CHẾ ĐỘ VRMMO MỞ RỘNG — MỖI TRANG BẮT BUỘC trích 3–5 đoạn văn hoàn chỉnh liền mạch, MỖI ĐOẠN dài 400–620 ký tự (KHÔNG cắt cụt câu giữa chừng, không hóa đơn/menu), ghi rõ vật phẩm/phẩm cấp, kỹ năng, nhiệm vụ ẩn, tổ đội/bang hội, danh vọng và biến cố IRL (nếu có).'
           : '2) "memories": Mỗi trang trích 2–4 đoạn văn hoàn chỉnh liền mạch giàu tình tiết nhất theo trình tự thời gian, MỖI ĐOẠN dài 400–600 ký tự (KHÔNG cắt cụt câu giữa chừng, không hóa đơn mua sắm/tiền lẻ/thực đơn/địa chỉ quán ăn).',
         extendedVrMode
-          ? `3) "npcUpdates": Cập nhật hồ sơ song tầng VR & IRL cho tối đa 18 NPC thực sự xuất hiện trong lô này (KHÔNG đưa MC hoặc đại từ chung). Điền rõ: "identity" (thân phận/chức danh), "personality" (tính cách), "relationship" (quan hệ với ${mcName || 'MC'}), "firstEncounter" (CHỈ điền khi NPC mới gặp lần đầu: ở đâu/khi nào, CẤM ghi đè bằng lần gặp sau), "timelineMilestone" (diễn biến gặp gỡ/quan hệ ở trang này theo thứ tự thời gian), "keyEvents" (chuỗi sự kiện quan trọng gắn với NPC, dài tới 800 ký tự), "vrIdentityAndLocation", "irlIdentityAndLocation", "location", "latestImpression", "activeGoalOrSecret", "resources".`
-          : `3) "npcUpdates": Cập nhật hồ sơ cho tối đa 18 NPC thực sự xuất hiện trong lô này (KHÔNG đưa MC hoặc đại từ chung). Điền rõ: "identity" (thân phận/chức danh), "personality" (tính cách), "relationship" (quan hệ với ${mcName || 'MC'}), "firstEncounter" (CHỈ điền khi NPC mới gặp lần đầu: ở đâu/khi nào, CẤM ghi đè bằng lần gặp sau), "timelineMilestone" (diễn biến gặp gỡ/quan hệ ở trang này theo thứ tự thời gian), "keyEvents" (chuỗi sự kiện quan trọng gắn với NPC, dài tới 800 ký tự, không hóa đơn/tiền lẻ), "location", "latestImpression", "activeGoalOrSecret", "resources".`,
+          ? `3) "npcUpdates": Cập nhật hồ sơ song tầng VR & IRL cho tối đa 18 NPC thực sự xuất hiện trong lô này (CHỈ dùng tên riêng thực sự hoặc nghệ danh nhân vật; KHÔNG đưa MC, đại từ chung, địa điểm/thiết bị/thời gian/động từ hay tên giả chứa dấu chấm tắt kiểu "Y. ...", "Hầm B. ..."). Điền rõ: "identity" (thân phận/chức danh), "personality" (tính cách), "relationship" (quan hệ với ${mcName || 'MC'}), "firstEncounter" (CHỈ điền khi NPC mới gặp lần đầu: ở đâu/khi nào, CẤM ghi đè bằng lần gặp sau), "timelineMilestone" (diễn biến gặp gỡ/quan hệ ở trang này theo thứ tự thời gian), "keyEvents" (chuỗi sự kiện quan trọng gắn với NPC, dài tới 800 ký tự), "vrIdentityAndLocation", "irlIdentityAndLocation", "location", "latestImpression", "activeGoalOrSecret", "resources".`
+          : `3) "npcUpdates": Cập nhật hồ sơ cho tối đa 18 NPC thực sự xuất hiện trong lô này (CHỈ dùng tên riêng thực sự hoặc nghệ danh nhân vật; KHÔNG đưa MC, đại từ chung, địa điểm/thiết bị/thời gian/động từ hay tên giả chứa dấu chấm tắt kiểu "Y. ...", "Hầm B. ..."). Điền rõ: "identity" (thân phận/chức danh), "personality" (tính cách), "relationship" (quan hệ với ${mcName || 'MC'}), "firstEncounter" (CHỈ điền khi NPC mới gặp lần đầu: ở đâu/khi nào, CẤM ghi đè bằng lần gặp sau), "timelineMilestone" (diễn biến gặp gỡ/quan hệ ở trang này theo thứ tự thời gian), "keyEvents" (chuỗi sự kiện quan trọng gắn với NPC, dài tới 800 ký tự, không hóa đơn/tiền lẻ), "location", "latestImpression", "activeGoalOrSecret", "resources".`,
         `4) CẢNH CẮT TUYẾN NPC: nếu trang nào là cảnh cắt sang góc nhìn riêng của NPC khác, đặt "isCutaway": true và "focusNpc": "<Tên NPC>", mở đầu "content" bằng "[Tuyến NPC: <Tên NPC>] ", và cập nhật thẳng vào "npcUpdates".`,
         `5) "canonFactsUpdate" (tùy chọn): nếu trong lô trang này có tiết lộ/thay đổi lớn về tài sản/nơi ở thật của MC, trạng thái học tập/công việc (+ mốc ngày chính xác), hoặc nhóm NPC nào biết sự thật/từng tới nhà thật/đang tin vỏ bọc nào, hãy điền vào "canonFactsUpdate".`,
         ...(rebuildJournal
@@ -19543,7 +19543,7 @@ export function extractPresentCharactersFromScene(
 
   // 3. Dialogue speaker prefix at line start in real in-scene prose (excluding messaging verbs like "nhắn")
   const speakerPrefixRe =
-    /^(?:[—–-]\s*)?([A-ZÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂĐĨŨƠƯẠ-Ỹ][\p{Ll}-]{1,20}(?:\s+[A-ZÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂĐĨŨƠƯẠ-Ỹ][\p{Ll}-]{1,20}){0,2})\s*(?::\s*[“"«]|(?:nói|đáp|hỏi|cười|thầm\s+thì|nhắc|thở\s+dài|khẽ\s+nói|ngắt\s+lời)[^:\n]{0,28}:\s*[“"«])/u;
+    /^(?:[—–-][ \t]*)?([A-ZÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂĐĨŨƠƯẠ-Ỹ][\p{Ll}-]{1,20}(?:[ \t]+[A-ZÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂĐĨŨƠƯẠ-Ỹ][\p{Ll}-]{1,20}){0,2})[ \t]*(?::[ \t]*[“"«]|(?:nói|đáp|hỏi|cười|thầm[ \t]+thì|nhắc|thở[ \t]+dài|khẽ[ \t]+nói|ngắt[ \t]+lời)[^:\n.,!?…]{0,28}:[ \t]*[“"«])/u;
 
   const isLeadingNonNameWord = (rawWord: string): boolean => {
     const low = rawWord.trim().toLowerCase();
@@ -19552,13 +19552,13 @@ export function extractPresentCharactersFromScene(
     return LEADING_NON_NAME_WORDS.has(normalizeNameKey(low));
   };
 
-  const sceneLines = sceneOnlyText.split(/\n+/);
+  const sceneLines = sceneOnlyText.split(/\r?\n+/);
   let sceneLineOffset = 0;
   for (const line of sceneLines) {
     const trimmed = line.trim();
     const spMatch = trimmed.match(speakerPrefixRe);
-    if (spMatch && spMatch[1]) {
-      const spWords = spMatch[1].split(/\s+/);
+    if (spMatch && spMatch[1] && !/[.,!?;…\r\n]/.test(spMatch[1])) {
+      const spWords = spMatch[1].split(/[ \t]+/);
       while (spWords.length > 1 && isLeadingNonNameWord(spWords[0])) {
         spWords.shift();
       }
@@ -19571,110 +19571,115 @@ export function extractPresentCharactersFromScene(
   }
 
   // 3b. Explicit active Vietnamese character designations (e.g. "Lão nhân nón lá", "Chưởng quỹ tiệm đan", "Hộ vệ áo đen")
-  // Extracted ONLY when followed by a concrete human speech/action verb within the same sentence
+  // Extracted ONLY when followed by a concrete human speech/action verb within the same clause
   const explicitDesignationRe =
-    /(?<![\p{L}\p{N}])((?:Lão\s+nhân|Ông\s+lão|Bà\s+lão|Lão\s+giả|Chưởng\s+quỹ|Chủ\s+tiệm|Hộ\s+vệ|Thị\s+vệ|Trưởng\s+lão|Chưởng\s+môn|Tông\s+chủ|Sư\s+tôn|Sư\s+phụ|Sư\s+huynh|Sư\s+tỷ|Sư\s+muội|Sư\s+đệ|Đạo\s+hữu|Đạo\s+trưởng|Tiền\s+bối|Kiếm\s+khách|Đan\s+sư|Tiên\s+tử|Công\s+tử|Tiểu\s+thư|Thiếu\s+chủ|Hắc\s+y\s+nhân|Bạch\s+y\s+nhân)\s+[\p{L}][\p{Ll}\p{Lu}-]{1,16}(?:\s+[\p{L}][\p{Ll}\p{Lu}-]{1,16}){0,2})(?=\s+(?:nói|đáp|hỏi|cười|khẽ|mỉm|gật|lắc|nhíu|cau|quay|ngước|nhìn|bước|tiến|chắp|hành|vẫy|phất|dừng|chắn|rút|đưa|trao|ngồi|đứng|thở|lên\s+tiếng|cất\s+giọng|buông\s+lời|quát|hừ|truyền\s+âm)|:)/gu;
+    /(?<![\p{L}\p{N}])((?:Lão[ \t]+nhân|Ông[ \t]+lão|Bà[ \t]+lão|Lão[ \t]+giả|Chưởng[ \t]+quỹ|Chủ[ \t]+tiệm|Hộ[ \t]+vệ|Thị[ \t]+vệ|Trưởng[ \t]+lão|Chưởng[ \t]+môn|Tông[ \t]+chủ|Sư[ \t]+tôn|Sư[ \t]+phụ|Sư[ \t]+huynh|Sư[ \t]+tỷ|Sư[ \t]+muội|Sư[ \t]+đệ|Đạo[ \t]+hữu|Đạo[ \t]+trưởng|Tiền[ \t]+bối|Kiếm[ \t]+khách|Đan[ \t]+sư|Tiên[ \t]+tử|Công[ \t]+tử|Tiểu[ \t]+thư|Thiếu[ \t]+chủ|Hắc[ \t]+y[ \t]+nhân|Bạch[ \t]+y[ \t]+nhân)[ \t]+[\p{L}][\p{Ll}\p{Lu}-]{1,16}(?:[ \t]+[\p{L}][\p{Ll}\p{Lu}-]{1,16}){0,2})(?=[ \t]+(?:nói|đáp|hỏi|cười|khẽ|mỉm|gật|lắc|nhíu|cau|quay|ngước|nhìn|bước|tiến|chắp|hành|vẫy|phất|dừng|chắn|rút|đưa|trao|ngồi|đứng|thở|lên[ \t]+tiếng|cất[ \t]+giọng|buông[ \t]+lời|quát|hừ|truyền[ \t]+âm)|:)/gu;
 
-  // 4. Multi-word proper names & titled single names scanned on unquoted narrative only
-  // (avoids song titles in quotes, dialogue mentions, cultivation terms, and single-letter stage tails like "Low G")
+  // 4. Multi-word proper names & titled single names scanned clause-by-clause on unquoted narrative only
+  // (never bridges across '.', ',', '!', '?', ';', '…' or newlines)
   const multiWordRe =
-    /(?<![\p{L}\p{N}])((?:(?:O|D|L|Mc)['’])?[A-ZÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂĐĨŨƠƯẠ-Ỹ][\p{Ll}\p{Lu}-]*(?:-[A-ZÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂĐĨŨƠƯẠ-Ỹ][\p{Ll}-]+)?(?:\s+(?:(?:van|von|de|del|la|le|da|di|du)\s+)?(?:(?:O|D|L|Mc)['’])?[A-ZÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂĐĨŨƠƯẠ-Ỹ][\p{Ll}\p{Lu}-]*(?:['’]s)?){1,3})(?![\p{L}\p{N}])/gu;
+    /(?<![\p{L}\p{N}])((?:(?:O|D|L|Mc)['’])?[A-ZÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂĐĨŨƠƯẠ-Ỹ][\p{Ll}\p{Lu}-]*(?:-[A-ZÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂĐĨŨƠƯẠ-Ỹ][\p{Ll}-]+)?(?:[ \t]+(?:(?:van|von|de|del|la|le|da|di|du)[ \t]+)?(?:(?:O|D|L|Mc)['’])?[A-ZÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂĐĨŨƠƯẠ-Ỹ][\p{Ll}\p{Lu}-]*(?:['’]s)?){1,3})(?![\p{L}\p{N}])/gu;
 
   const titledSingleRe =
-    /\b(?:anh|chị|cô|cậu|ông|bà|em|nàng|hắn|gã|sư\s+tỷ|sư\s+huynh|sư\s+muội|sư\s+đệ|trưởng\s+lão|đạo\s+hữu|tiền\s+bối|chưởng\s+quỹ|công\s+tử|tiểu\s+thư)\s+([A-ZÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂĐĨŨƠƯẠ-Ỹ][\p{Ll}-]{2,})(?![\p{L}\p{N}])/gu;
+    /\b(?:anh|chị|cô|cậu|ông|bà|em|nàng|hắn|gã|sư[ \t]+tỷ|sư[ \t]+huynh|sư[ \t]+muội|sư[ \t]+đệ|trưởng[ \t]+lão|đạo[ \t]+hữu|tiền[ \t]+bối|chưởng[ \t]+quỹ|công[ \t]+tử|tiểu[ \t]+thư)[ \t]+([A-ZÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚĂĐĨŨƠƯẠ-Ỹ][\p{Ll}-]{2,})(?![\p{L}\p{N}])/gu;
 
   const honorificPrefixCheckRe =
-    /(?:^|[\s,.;:!?("“«—-])(?:anh|chị|cô|em|chú|bác|ông|bà|cậu|nàng|chàng|tiểu\s+thư|công\s+tử|thiếu\s+gia|thiếu\s+chủ|ngài|lão|thầy|sư\s+tỷ|sư\s+huynh|sư\s+muội|sư\s+đệ|sư\s+phụ|sư\s+tôn|trưởng\s+lão|đạo\s+hữu|đạo\s+trưởng|tiền\s+bối|chưởng\s+quỹ|chưởng\s+môn|tông\s+chủ|lão\s+nhân|tiên\s+tử)\s+$/iu;
+    /(?:^|[\s,.;:!?("“«—-])(?:anh|chị|cô|em|chú|bác|ông|bà|cậu|nàng|chàng|tiểu[ \t]+thư|công[ \t]+tử|thiếu[ \t]+gia|thiếu[ \t]+chủ|ngài|lão|thầy|sư[ \t]+tỷ|sư[ \t]+huynh|sư[ \t]+muội|sư[ \t]+đệ|sư[ \t]+phụ|sư[ \t]+tôn|trưởng[ \t]+lão|đạo[ \t]+hữu|đạo[ \t]+trưởng|tiền[ \t]+bối|chưởng[ \t]+quỹ|chưởng[ \t]+môn|tông[ \t]+chủ|lão[ \t]+nhân|tiên[ \t]+tử)[ \t]+$/iu;
 
-  const narrativeLines = unquotedNarrative.split(/\n+/);
+  const narrativeLines = unquotedNarrative.split(/\r?\n+/);
   let narrativeLineOffset = 0;
   for (const line of narrativeLines) {
-    let m: RegExpExecArray | null;
+    // Split every line into strict punctuation-bounded clauses so no regex ever bridges across '.', ',', '!', '?', ';', or '…'
+    const clauseRe = /[^.,!?;…]+/g;
+    let clauseMatch: RegExpExecArray | null;
+    while ((clauseMatch = clauseRe.exec(line)) !== null) {
+      const clause = clauseMatch[0];
+      const clauseOffset = narrativeLineOffset + clauseMatch.index;
+      let m: RegExpExecArray | null;
 
-    explicitDesignationRe.lastIndex = 0;
-    while ((m = explicitDesignationRe.exec(line)) !== null) {
-      const desigCand = (m[1] || '').trim();
-      if (desigCand && isExplicitCharacterDesignation(desigCand)) {
-        registerName(desigCand, narrativeLineOffset + m.index, 2, false);
-      }
-    }
-
-    multiWordRe.lastIndex = 0;
-    while ((m = multiWordRe.exec(line)) !== null) {
-      const words = m[1].split(/\s+/);
-      while (words.length > 1 && isLeadingNonNameWord(words[0])) {
-        words.shift();
-      }
-      if (words.length >= 2) {
-        const candidate = words.join(' ');
-        // Do NOT allow single-letter trailing tokens (blocks "Low G", "J B", etc.)
-        if (
-          !words.every(
-            (w) =>
-              w.length >= 2 ||
-              /^(?:de|la|le|da|di|du|van|von)$/i.test(w),
-          )
-        ) {
-          continue;
+      explicitDesignationRe.lastIndex = 0;
+      while ((m = explicitDesignationRe.exec(clause)) !== null) {
+        const desigCand = (m[1] || '').trim();
+        if (desigCand && isExplicitCharacterDesignation(desigCand)) {
+          registerName(desigCand, clauseOffset + m.index, 2, false);
         }
-        if (
-          isNonPersonCultivationOrWorldTerm(candidate, cultivationBlockedKeys)
-        ) {
-          continue;
+      }
+
+      multiWordRe.lastIndex = 0;
+      while ((m = multiWordRe.exec(clause)) !== null) {
+        const words = m[1].split(/[ \t]+/);
+        while (words.length > 1 && isLeadingNonNameWord(words[0])) {
+          words.shift();
         }
-
-        const candKey = normalizeNameKey(candidate);
-        const isKnownOrCeleb =
-          allowedKnownKeys.has(candKey) ||
-          Boolean(lookupKnownCelebrityProfile(candidate));
-        const isExplicitDesig = isExplicitCharacterDesignation(candidate);
-
-        if (!isKnownOrCeleb && !isExplicitDesig) {
-          const beforeRaw = line.slice(Math.max(0, m.index - 55), m.index);
-          const afterRaw = line.slice(
-            m.index + m[0].length,
-            Math.min(line.length, m.index + m[0].length + 75),
-          );
-          const beforeSent = beforeRaw.split(/[.!?;]/).pop() || '';
-          const afterSent = afterRaw.split(/[.!?;]/)[0] || '';
-          const beforeNorm = normalizeNameKey(beforeSent);
-          const afterNorm = normalizeNameKey(afterSent);
-
-          // Skip phrases immediately preceded by item/place/realm/technique cues ("cầm lấy ...", "tại ...", "đột phá ...")
-          if (NON_ACTOR_PRE_CONTEXT_RE.test(beforeNorm.slice(-42))) {
+        if (words.length >= 2) {
+          const candidate = words.join(' ');
+          // Do NOT allow single-letter tokens (blocks "Studio A", "Hầm B", "Ally X", "Y Ngồi", "Low G", etc.)
+          if (
+            !words.every(
+              (w) =>
+                w.length >= 2 ||
+                /^(?:de|la|le|da|di|du|van|von)$/i.test(w),
+            )
+          ) {
+            continue;
+          }
+          if (
+            isNonPersonCultivationOrWorldTerm(candidate, cultivationBlockedKeys)
+          ) {
             continue;
           }
 
-          // For unknown 2-word Vietnamese capitalized phrases that do NOT begin with a real personal surname,
-          // require direct active human-actor context or explicit personal honorific (blocks stray poetic prose nouns)
-          const hasViDiacritics = /[\u00C0-\u024F\u1E00-\u1EFF]/.test(candidate);
-          if (
-            hasViDiacritics &&
-            words.length === 2 &&
-            !hasPersonSurnameStart(candidate)
-          ) {
-            const hasActiveHumanCue =
-              honorificPrefixCheckRe.test(beforeSent) ||
-              SUBJECT_ACTIVE_VERB_AFTER_RE.test(afterNorm) ||
-              INTERACT_WITH_PERSON_BEFORE_RE.test(beforeNorm);
-            if (!hasActiveHumanCue) {
+          const candKey = normalizeNameKey(candidate);
+          const isKnownOrCeleb =
+            allowedKnownKeys.has(candKey) ||
+            Boolean(lookupKnownCelebrityProfile(candidate));
+          const isExplicitDesig = isExplicitCharacterDesignation(candidate);
+
+          if (!isKnownOrCeleb && !isExplicitDesig) {
+            const beforeSent = clause.slice(Math.max(0, m.index - 55), m.index);
+            const afterSent = clause.slice(
+              m.index + m[0].length,
+              Math.min(clause.length, m.index + m[0].length + 75),
+            );
+            const beforeNorm = normalizeNameKey(beforeSent);
+            const afterNorm = normalizeNameKey(afterSent);
+
+            // Skip phrases immediately preceded by item/place/realm/technique cues ("cầm lấy ...", "tại ...", "đột phá ...")
+            if (NON_ACTOR_PRE_CONTEXT_RE.test(beforeNorm.slice(-42))) {
               continue;
             }
+
+            // For unknown 2-word Vietnamese capitalized phrases that do NOT begin with a real personal surname,
+            // require direct active human-actor context or explicit personal honorific (blocks stray poetic prose nouns)
+            const hasViDiacritics = /[\u00C0-\u024F\u1E00-\u1EFF]/.test(candidate);
+            if (
+              hasViDiacritics &&
+              words.length === 2 &&
+              !hasPersonSurnameStart(candidate)
+            ) {
+              const hasActiveHumanCue =
+                honorificPrefixCheckRe.test(beforeSent) ||
+                SUBJECT_ACTIVE_VERB_AFTER_RE.test(afterNorm) ||
+                INTERACT_WITH_PERSON_BEFORE_RE.test(beforeNorm);
+              if (!hasActiveHumanCue) {
+                continue;
+              }
+            }
           }
+
+          registerName(candidate, clauseOffset + m.index, 1, false);
         }
-
-        registerName(candidate, narrativeLineOffset + m.index, 1, false);
       }
-    }
 
-    titledSingleRe.lastIndex = 0;
-    while ((m = titledSingleRe.exec(line)) !== null) {
-      const single = m[1];
-      if (
-        !isLeadingNonNameWord(single) &&
-        !isNonPersonCultivationOrWorldTerm(single, cultivationBlockedKeys)
-      ) {
-        registerName(single, narrativeLineOffset + m.index, 1, false);
+      titledSingleRe.lastIndex = 0;
+      while ((m = titledSingleRe.exec(clause)) !== null) {
+        const single = m[1];
+        if (
+          !isLeadingNonNameWord(single) &&
+          !isNonPersonCultivationOrWorldTerm(single, cultivationBlockedKeys)
+        ) {
+          registerName(single, clauseOffset + m.index, 1, false);
+        }
       }
     }
 
