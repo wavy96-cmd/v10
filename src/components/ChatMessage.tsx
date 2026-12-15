@@ -44,26 +44,22 @@ import {
   applyCardDisplayRegexFirst,
   applySillyTavernRegexRules,
   ensureSillyTavernMainWindowPolyfills,
-  findPage1UiTavernHelperScripts,
   getActiveCardRegexRules,
   getEffectiveKinhGioiBookSkin,
   getLiveArkCardContextSnapshot,
   getSillyTavernRegexVersion,
-  getTavernHelperScriptsVersion,
   getTavernHelperVarsVersion,
   hasActiveLkpDisplayRegexRules,
   hasActiveVarDependentDisplayRegexRules,
   hasLkpHtmlMarkup,
   readStoredTavernHelperVars,
   subscribeSillyTavernRegexRules,
-  subscribeTavernHelperScripts,
   subscribeTavernHelperVars,
   substituteDisplayCardMacros,
   TAVERN_HELPER_VARS_STORAGE_KEY,
   writeStoredTavernHelperVars,
   type KinhGioiSkinId,
   type SillyTavernRegexRule,
-  type TavernHelperScriptItem,
 } from '../utils/sillyTavernPreset';
 import { StoryBeatImageCard } from './StoryBeatImageCard';
 import { repairCardInteractiveHtml } from '../utils/sillyTavernCard';
@@ -708,12 +704,12 @@ function hasRichCardHtmlMarkup(text: string): boolean {
 }
 
 const CARD_FENCE_HTML_RE =
-  /<!DOCTYPE\b|<html\b|<body\b|<style\b|<script\b|<button\b|<div\b|<section\b|<article\b|<main\b|<header\b|<footer\b|<form\b|<fieldset\b|<input\b|<select\b|<textarea\b|<table\b|<details\b|<dialog\b|<iframe\b[^>]*\bsrcdoc\s*=|\bonclick\s*=|\bdata-(?:command|slash|send|step|fv)\s*=/i;
+  /<!DOCTYPE\b|<html\b|<style\b|<script\b|<button\b|<div\b|<section\b|<form\b|<iframe\b[^>]*\bsrcdoc\s*=|\bonclick\s*=|\bdata-(?:command|slash|send|step|fv)\s*=/i;
 
 function unwrapFencedCardHtml(text: string): string {
-  if (!text || (!text.includes('```') && !text.includes('~~~'))) return text;
+  if (!text || !text.includes('```')) return text;
   let out = text.replace(
-    /(?:`{3,}|~{3,})(?:html?|htm|xml)?[ \t]*(?:\r?\n)?([\s\S]*?)(?:`{3,}|~{3,})/gi,
+    /```(?:html?|htm|xml)?[ \t]*(?:\r?\n)?([\s\S]*?)```/gi,
     (full, inner: string) => {
       if (CARD_FENCE_HTML_RE.test(inner)) {
         return `\n${inner}\n`;
@@ -723,7 +719,7 @@ function unwrapFencedCardHtml(text: string): string {
   );
   // Also handle unclosed trailing ```html fence produced by a regex or truncated greeting
   out = out.replace(
-    /(?:`{3,}|~{3,})(?:html?|htm|xml)[ \t]*(?:\r?\n)?([\s\S]+)$/i,
+    /```(?:html?|htm|xml)[ \t]*(?:\r?\n)?([\s\S]+)$/i,
     (full, inner: string) => {
       if (CARD_FENCE_HTML_RE.test(inner)) {
         return `\n${inner}\n`;
@@ -1868,149 +1864,6 @@ function prepareInteractiveCardHtmlForIframe(
   );
 }
 
-const PAGE1_STANDARD_HTML_TAGS = new Set([
-  'a', 'abbr', 'article', 'aside', 'audio', 'b', 'blockquote', 'body', 'br', 'button',
-  'canvas', 'caption', 'code', 'col', 'colgroup', 'data', 'dd', 'del', 'details', 'dfn',
-  'dialog', 'div', 'dl', 'dt', 'em', 'fieldset', 'figcaption', 'figure', 'footer', 'form',
-  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'head', 'header', 'hr', 'html', 'i', 'iframe',
-  'img', 'input', 'ins', 'kbd', 'label', 'legend', 'li', 'link', 'main', 'mark', 'menu',
-  'meta', 'meter', 'nav', 'noscript', 'ol', 'optgroup', 'option', 'output', 'p', 'picture',
-  'pre', 'progress', 'q', 'rp', 'rt', 'ruby', 's', 'samp', 'script', 'section', 'select',
-  'small', 'source', 'span', 'strong', 'style', 'sub', 'summary', 'sup', 'svg', 'table',
-  'tbody', 'td', 'template', 'textarea', 'tfoot', 'th', 'thead', 'time', 'title', 'tr',
-  'track', 'u', 'ul', 'var', 'video', 'wbr', 'path', 'circle', 'rect', 'line', 'polygon',
-  'g', 'defs', 'lineargradient', 'stop',
-]);
-
-function extractCustomPlaceholderTagsForPage1(rawMessageText: string): string[] {
-  const src = String(rawMessageText || '');
-  if (!src) return [];
-  const tags: string[] = [];
-  const seen = new Set<string>();
-  const re = /<([^<>\/\n\r]{2,80})>/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(src)) !== null) {
-    const inner = m[1].trim();
-    if (!inner || inner.startsWith('!') || inner.startsWith('?')) continue;
-    const firstWord = inner.split(/[\s=]/)[0].toLowerCase();
-    if (PAGE1_STANDARD_HTML_TAGS.has(firstWord)) continue;
-    const key = inner.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      tags.push(inner);
-    }
-  }
-  return tags;
-}
-
-type Page1GlobalWidgetKind = 'audio' | 'floating_hud' | null;
-
-function classifyPureGlobalWidgetKind(
-  script: TavernHelperScriptItem,
-  placeholderTags: string[],
-): Page1GlobalWidgetKind {
-  const name = String(script.name || '');
-  const code = String(script.content || '');
-  const lowerCode = code.toLowerCase();
-  const lowerName = name.toLowerCase();
-
-  // Always protect MVU / variable / schema / card status panel scripts — NEVER skip them
-  const isMvuOrCardStateScript =
-    /\b(?:registerMvuSchema|Mvu|stat_data|UpdateVariable|zod|z\.object|z\.string|z\.number|z\.boolean|z\.array|z\.record|getVariables|insertOrAssignVariables|replaceVariables|updateVariablesWith|initvar|init_var)\b/i.test(
-      code,
-    ) ||
-    /\bmvu\b|biến\s*số|schema|bảng\s*trạng\s*thái|stat_data|updatevariable/i.test(
-      name,
-    );
-
-  if (isMvuOrCardStateScript) {
-    return null;
-  }
-
-  // Always protect Page 1 creator / placeholder / .mes_text scripts — NEVER skip them
-  const matchesPlaceholderTag = placeholderTags.some((tag) => {
-    const lowerTag = tag.toLowerCase();
-    return lowerCode.includes(lowerTag) || lowerName.includes(lowerTag);
-  });
-  const hasCreatorOrMesRender =
-    matchesPlaceholderTag ||
-    /tạo\s*nhân\s*vật\s*khởi\s*đầu/i.test(code) ||
-    /tạo\s*nhân\s*vật|khởi\s*tạo\s*nhân\s*vật|character\s*creat|char\s*creat|char\s*setup|first[_\s-]*mes|greeting\s*ui|opening\s*ui|开局|创角|创建角色|捏人/i.test(
-      name,
-    ) ||
-    /\bmes_text\b|\bmes_block\b|\.mes\s*\[|mesid\s*["'=:\s]*0\b|message_id\s*===?\s*0\b|messageId\s*===?\s*0\b/i.test(
-      code,
-    );
-
-  if (hasCreatorOrMesRender) {
-    return null;
-  }
-
-  // 1. Pure global BGM / Music / Audio player script
-  const isPureGlobalAudioWidget =
-    /(?:\bbgm\b|\bmusic\b|\baudio\b|\bsound\b|\bost\b|\bradio\b|\bplaylist\b|\bmp3\b|nhạc|nhac|âm\s*thanh|am\s*thanh|trình\s*phát|phát\s*nhạc|cục\s*nhạc|音乐|音频|背景音|播放器)/i.test(
-      name,
-    ) ||
-    /<audio\b|\bnew\s+Audio\s*\(|\bAudioContext\b|\bwebkitAudioContext\b|createElement\s*\(\s*['"]audio['"]\s*\)|bgm[-_]?player|music[-_]?player|audio[-_]?player|nhạc\s*nền|phát\s*nhạc|背景音乐/i.test(
-      code,
-    );
-
-  if (isPureGlobalAudioWidget) {
-    return 'audio';
-  }
-
-  // 2. Pure global corner floating HUD button / launcher widget
-  const hasFloatingCornerName =
-    /(?:\bfloat(?:ing)?\s*(?:hud|btn|button|ball|icon|widget|dock)\b|\bhud\s*(?:btn|button|toggle|fab|launcher)\b|\bfab\b|nút\s*(?:nổi|hud)|nut\s*(?:noi|hud)|nút\s*mở\s*hud|bảng\s*nổi|giao\s*diện\s*nổi|悬浮球|悬浮按钮|悬浮窗)/i.test(
-      name,
-    );
-
-  const mountsFixedCornerWidgetToBody =
-    /(?:document\.body|\$\(\s*['"]body['"]\s*\)|\$\(\s*document\.body\s*\)|#top-bar|#top-settings-holder|#sheld|#movingDivs)\s*\.\s*(?:appendChild|append|prepend|insertAdjacentHTML|insertAdjacentElement)/i.test(
-      code,
-    ) && /position\s*:\s*fixed\b/i.test(code);
-
-  if (hasFloatingCornerName || mountsFixedCornerWidgetToBody) {
-    return 'floating_hud';
-  }
-
-  return null;
-}
-
-function filterPage1IframeTavernScripts(
-  scripts: TavernHelperScriptItem[] | undefined,
-  rawMessageText?: string,
-): {
-  allowed: TavernHelperScriptItem[];
-  skipped: Array<{ name: string; reason: string }>;
-  widgetKinds: Record<string, Page1GlobalWidgetKind>;
-} {
-  const allowed: TavernHelperScriptItem[] = [];
-  const skipped: Array<{ name: string; reason: string }> = [];
-  const widgetKinds: Record<string, Page1GlobalWidgetKind> = {};
-  if (!Array.isArray(scripts) || scripts.length === 0) {
-    return { allowed, skipped, widgetKinds };
-  }
-
-  const placeholderTags = extractCustomPlaceholderTagsForPage1(rawMessageText || '');
-
-  // Default-ALLOW all card TavernHelper scripts (including MVU / schema / status scripts).
-  // Only tag pure global floating HUD button or BGM/audio player scripts so the iframe
-  // skips them at runtime IF window.parent already mounted them.
-  for (let i = 0; i < scripts.length; i++) {
-    const script = scripts[i];
-    if (!script || typeof script.content !== 'string' || !script.content.trim()) {
-      continue;
-    }
-    const kind = classifyPureGlobalWidgetKind(script, placeholderTags);
-    const key = script.id || `idx_${i}`;
-    widgetKinds[key] = kind;
-    allowed.push(script);
-  }
-
-  return { allowed, skipped, widgetKinds };
-}
-
 function buildInteractiveCardSrcDoc(
   cardBodyHtml: string,
   instanceId: string,
@@ -2021,39 +1874,12 @@ function buildInteractiveCardSrcDoc(
     description?: string;
     chat?: Array<Record<string, unknown>>;
   } | null,
-  page1Options?: {
-    rawMessageText?: string;
-    tavernScripts?: TavernHelperScriptItem[];
-    isPage1?: boolean;
-  } | null,
 ): string {
   const safeId = safeJsonForInlineScript(instanceId);
   const safeInitialVars = safeJsonForInlineScript(
     initialVars && typeof initialVars === 'object' ? initialVars : {},
   );
-  const effectiveRawMessage =
-    typeof page1Options?.rawMessageText === 'string' && page1Options.rawMessageText
-      ? page1Options.rawMessageText
-      : cardBodyHtml || '';
-  const safeInitialHtml = safeJsonForInlineScript(effectiveRawMessage);
-  const filteredPage1 = filterPage1IframeTavernScripts(
-    page1Options?.tavernScripts,
-    effectiveRawMessage,
-  );
-  const page1ScriptsList = filteredPage1.allowed;
-  const hasPage1TavernScripts = page1ScriptsList.length > 0;
-  const isPage1Mode = Boolean(page1Options?.isPage1 || hasPage1TavernScripts);
-  const safePage1ScriptsJson = hasPage1TavernScripts
-    ? safeJsonForInlineScript(
-        page1ScriptsList.map((s, idx) => ({
-          id: s.id,
-          name: s.name,
-          content: s.content,
-          globalWidgetKind: filteredPage1.widgetKinds[s.id || `idx_${idx}`] || null,
-        })),
-      )
-    : '[]';
-  const safeSkippedPage1ScriptsJson = safeJsonForInlineScript(filteredPage1.skipped);
+  const safeInitialHtml = safeJsonForInlineScript(cardBodyHtml || '');
   const resolvedPlayerName = cardContextMeta?.name1?.trim() || 'Người chơi';
   const resolvedCharName = cardContextMeta?.name2?.trim() || 'Thế giới';
   const resolvedCharDesc = cardContextMeta?.description || '';
@@ -2069,7 +1895,6 @@ function buildInteractiveCardSrcDoc(
   const bridgeScript = `<script data-ark-sys="1">
 (function(){
   var INSTANCE_ID = ${safeId};
-  var IS_PAGE1 = ${isPage1Mode ? 'true' : 'false'};
   var __arkMeta = ${safeCardMeta};
   var _realParentWin = null;
   try {
@@ -2087,8 +1912,7 @@ function buildInteractiveCardSrcDoc(
   window.__arkChatMessages = window.__arkChatMessages || (
     Array.isArray(__arkMeta.chat) && __arkMeta.chat.length > 0
       ? __arkMeta.chat.map(function(entry, idx) {
-          var baseMsg = (idx === 0 && ${safeInitialHtml}) ? ${safeInitialHtml} : (entry.mes || entry.message || '');
-          return Object.assign({ message_id: idx, role: entry.is_user ? 'user' : 'assistant', message: baseMsg, mes: baseMsg }, entry, idx === 0 && ${safeInitialHtml} ? { message: baseMsg, mes: baseMsg } : {});
+          return Object.assign({ message_id: idx, role: entry.is_user ? 'user' : 'assistant', message: entry.mes || '' }, entry);
         })
       : [{ message_id: 0, role: 'assistant', is_user: false, name: __arkMeta.name2 || 'Thế giới', message: ${safeInitialHtml}, mes: ${safeInitialHtml}, data: {} }]
   );
@@ -2098,8 +1922,6 @@ function buildInteractiveCardSrcDoc(
   var varChangeTimestamp = 0;
   var domMutationTimestamp = 0;
   var lastUserClickAt = 0;
-  var lastFinalConfirmClickAt = 0;
-  var lastBlockedNonFinalClickAt = 0;
   var pendingChatSyncTimer = null;
   var pendingLocalRenderTimer = null;
   var capturedErrors = [];
@@ -2944,47 +2766,15 @@ function buildInteractiveCardSrcDoc(
     return { text: s, mode: 'send' };
   }
 
-  function isAuthorizedPage1FinalConfirm(opts) {
-    var now = Date.now();
-    try {
-      if (_realParentWin && _realParentWin.__arkLastFloatingWidgetClickAt && (now - _realParentWin.__arkLastFloatingWidgetClickAt) < 2000) {
-        return false;
-      }
-    } catch (e) {}
-    if (lastBlockedNonFinalClickAt > 0 && (now - lastBlockedNonFinalClickAt) < 1800) {
-      return false;
-    }
-    if (opts && opts.fromFinalConfirm === true) return true;
-    return lastFinalConfirmClickAt > 0 && (now - lastFinalConfirmClickAt) < 4000;
-  }
-
-  function emitSendToParent(text, mode, opts) {
+  function emitSendToParent(text, mode) {
     var clean = String(text || '').trim();
     if (!clean) return false;
-    var finalMode = mode === 'fill' ? 'fill' : 'send';
-    var isCreatorInitPayload = /\\[Khởi tạo nhân vật\\s*\\/\\s*Thiết lập mở đầu\\]/i.test(clean);
-    var authorizedFinal = isAuthorizedPage1FinalConfirm(opts);
-
-    // On Page 1 (or any character-creation payload), strictly forbid auto-sending / creating Page 2
-    // unless triggered directly by clicking the final completion/confirm button of the character creator.
-    if (finalMode !== 'fill' && (IS_PAGE1 || isCreatorInitPayload)) {
-      if (!authorizedFinal) {
-        console.debug('[Ark Page1 Guard] Blocked accidental send/page creation:', clean.slice(0, 90));
-        return false;
-      }
-    }
-
     sentTimestamp = Date.now();
     if (pendingChatSyncTimer) {
       window.clearTimeout(pendingChatSyncTimer);
       pendingChatSyncTimer = null;
     }
-    postToParent({
-      type: 'ark-card-send',
-      text: clean,
-      mode: finalMode,
-      fromFinalConfirm: Boolean(authorizedFinal)
-    });
+    postToParent({ type: 'ark-card-send', text: clean, mode: mode === 'fill' ? 'fill' : 'send' });
     return true;
   }
 
@@ -3024,7 +2814,6 @@ function buildInteractiveCardSrcDoc(
     });
     return { inTry: inTry.join('\\n'), inFinally: inFinally.join('\\n') };
   }
-  window.__arkExportTopLevelIdentifiers = exportTopLevelIdentifiersFromSource;
 
   function renderUpdatedCardHtmlInIframe(newHtml) {
     try {
@@ -3164,9 +2953,6 @@ function buildInteractiveCardSrcDoc(
   window.send = function(text) {
     return emitSendToParent(text, 'send');
   };
-  window.sendMessageAsUser = function(text) {
-    return emitSendToParent(text, 'send');
-  };
   window.triggerSlash = async function(cmd) {
     var raw = String(cmd || '');
     var rawSegments = raw.split(/\\s*\\|{1,2}\\s*(?=\\/[a-z])|\\r?\\n\\s*(?=\\/[a-z])/i);
@@ -3268,16 +3054,11 @@ function buildInteractiveCardSrcDoc(
     } else if (fillCollected.length > 0) {
       emitSendToParent(fillCollected.join('\\n'), 'fill');
     } else if (triggered) {
-      if (IS_PAGE1 && !isAuthorizedPage1FinalConfirm(null)) {
-        console.debug('[Ark Page1 Guard] Blocked /trigger without final confirm button click');
-        return pipeVal;
-      }
       var summary = collectAllCreatorData(null);
       postToParent({
         type: 'ark-card-trigger',
         text: summary || '',
-        varsChanged: varsChangedInCall,
-        fromFinalConfirm: isAuthorizedPage1FinalConfirm(null)
+        varsChanged: varsChangedInCall
       });
     }
     return pipeVal;
@@ -3424,10 +3205,9 @@ function buildInteractiveCardSrcDoc(
     }
 
     var calledAt = Date.now();
-    if (forwardedUserText && (calledAt - lastUserClickAt < 5000) && (!IS_PAGE1 || isAuthorizedPage1FinalConfirm(null))) {
+    if (forwardedUserText && (calledAt - lastUserClickAt < 5000)) {
       pendingChatSyncTimer = window.setTimeout(function() {
         if (sentTimestamp >= calledAt - 20) return;
-        if (IS_PAGE1 && !isAuthorizedPage1FinalConfirm(null)) return;
         var summary = collectAllCreatorData(null);
         emitSendToParent(summary ? summary + '\\n\\n' + forwardedUserText : forwardedUserText, 'send');
       }, 90);
@@ -3515,22 +3295,11 @@ function buildInteractiveCardSrcDoc(
     MESSAGE_SENT: 'message_sent',
     MESSAGE_RECEIVED: 'message_received',
     MESSAGE_EDITED: 'message_edited',
-    MESSAGE_RENDERED: 'message_rendered',
     USER_MESSAGE_RENDERED: 'user_message_rendered',
     CHARACTER_MESSAGE_RENDERED: 'character_message_rendered',
-    GENERATION_STARTED: 'generation_started',
-    GENERATION_ENDED: 'generation_ended'
-  };
-  window.event_types = window.tavern_events;
-  window.iframe_events = {
-    MESSAGE_IFRAME_RENDER_STARTED: 'message_iframe_render_started',
-    MESSAGE_IFRAME_RENDER_ENDED: 'message_iframe_render_ended',
-    GENERATION_STARTED: 'generation_started',
     GENERATION_ENDED: 'generation_ended'
   };
   window.getButtonEvent = function(name) { return 'button_' + String(name || '').trim(); };
-  window.eventOnButton = function(name, cb) { return window.eventOn(window.getButtonEvent(name), cb); };
-  window.getScriptId = function() { return 'ark_page1_script'; };
   window.waitGlobalInitialized = function() { return Promise.resolve(); };
   window.getTavernHelperVersion = function() { return '4.0.0'; };
   window.getCurrentMessageId = function() { return 0; };
@@ -3576,19 +3345,10 @@ function buildInteractiveCardSrcDoc(
     errorCatched: function(fn) { return fn; },
     generate: function(opts) {
       var promptText = typeof opts === 'string' ? opts : (opts && (opts.user_input || opts.prompt || opts.injects && opts.injects[0] && opts.injects[0].content) || '');
-      if (IS_PAGE1 && !isAuthorizedPage1FinalConfirm(null)) {
-        console.debug('[Ark Page1 Guard] Blocked TavernHelper.generate() without final confirm click');
-        return Promise.resolve('');
-      }
       if (promptText) {
         emitSendToParent(String(promptText), 'send');
       } else {
-        postToParent({
-          type: 'ark-card-trigger',
-          text: '',
-          varsChanged: false,
-          fromFinalConfirm: isAuthorizedPage1FinalConfirm(null)
-        });
+        postToParent({ type: 'ark-card-trigger', text: '', varsChanged: false });
       }
       return Promise.resolve('');
     },
@@ -4290,13 +4050,7 @@ function buildInteractiveCardSrcDoc(
       },
       html: function(val) {
         if (val === undefined) return this[0] ? (this[0].innerHTML || '') : '';
-        return this.each(function() {
-          this.innerHTML = String(val);
-          if (typeof window.__arkActivateInlineScripts === 'function') {
-            window.__arkActivateInlineScripts(this);
-          }
-          window.setTimeout(reportHeight, 30);
-        });
+        return this.each(function() { this.innerHTML = String(val); });
       },
       val: function(val) {
         if (val === undefined) return this[0] ? this[0].value : '';
@@ -4342,53 +4096,29 @@ function buildInteractiveCardSrcDoc(
       append: function(c) {
         return this.each(function() {
           var host = this;
-          if (typeof c === 'string') {
-            host.insertAdjacentHTML('beforeend', c);
-            if (typeof window.__arkActivateInlineScripts === 'function') {
-              window.__arkActivateInlineScripts(host);
-            }
-          }
+          if (typeof c === 'string') host.insertAdjacentHTML('beforeend', c);
           else if (c instanceof JQ) c.each(function() { host.appendChild(this); });
           else if (c && c.nodeType) host.appendChild(c);
-          window.setTimeout(reportHeight, 30);
         });
       },
       prepend: function(c) {
         return this.each(function() {
           var host = this;
-          if (typeof c === 'string') {
-            host.insertAdjacentHTML('afterbegin', c);
-            if (typeof window.__arkActivateInlineScripts === 'function') {
-              window.__arkActivateInlineScripts(host);
-            }
-          }
+          if (typeof c === 'string') host.insertAdjacentHTML('afterbegin', c);
           else if (c instanceof JQ) c.each(function() { host.insertBefore(this, host.firstChild); });
           else if (c && c.nodeType) host.insertBefore(c, host.firstChild);
-          window.setTimeout(reportHeight, 30);
         });
       },
       after: function(c) {
         return this.each(function() {
-          if (typeof c === 'string') {
-            this.insertAdjacentHTML('afterend', c);
-            if (this.parentNode && typeof window.__arkActivateInlineScripts === 'function') {
-              window.__arkActivateInlineScripts(this.parentNode);
-            }
-          }
+          if (typeof c === 'string') this.insertAdjacentHTML('afterend', c);
           else if (c && c.nodeType && this.parentNode) this.parentNode.insertBefore(c, this.nextSibling);
-          window.setTimeout(reportHeight, 30);
         });
       },
       before: function(c) {
         return this.each(function() {
-          if (typeof c === 'string') {
-            this.insertAdjacentHTML('beforebegin', c);
-            if (this.parentNode && typeof window.__arkActivateInlineScripts === 'function') {
-              window.__arkActivateInlineScripts(this.parentNode);
-            }
-          }
+          if (typeof c === 'string') this.insertAdjacentHTML('beforebegin', c);
           else if (c && c.nodeType && this.parentNode) this.parentNode.insertBefore(c, this);
-          window.setTimeout(reportHeight, 30);
         });
       },
       appendTo: function(target) { new JQ(target).append(this); return this; },
@@ -4401,16 +4131,8 @@ function buildInteractiveCardSrcDoc(
       replaceWith: function(c) {
         return this.each(function() {
           if (!this.parentNode) return;
-          var pNode = this.parentNode;
-          if (typeof c === 'string') {
-            this.insertAdjacentHTML('beforebegin', c);
-            pNode.removeChild(this);
-            if (typeof window.__arkActivateInlineScripts === 'function') {
-              window.__arkActivateInlineScripts(pNode);
-            }
-          }
-          else if (c && c.nodeType) { pNode.replaceChild(c, this); }
-          window.setTimeout(reportHeight, 30);
+          if (typeof c === 'string') { this.insertAdjacentHTML('beforebegin', c); this.parentNode.removeChild(this); }
+          else if (c && c.nodeType) { this.parentNode.replaceChild(c, this); }
         });
       },
       empty: function() { return this.each(function() { this.innerHTML = ''; }); },
@@ -4856,29 +4578,6 @@ function buildInteractiveCardSrcDoc(
     return false;
   }
 
-  function isFloatingFixedControl(el) {
-    var cur = el;
-    var depth = 0;
-    while (cur && cur.nodeType === 1 && cur !== document.body && cur !== document.documentElement && depth < 8) {
-      var ident = String(cur.id || '') + ' ' + String(typeof cur.className === 'string' ? cur.className : '');
-      if (/(?:\\bhud\\b|\\bfab\\b|\\bfloat(?:ing)?\\b|\\bbgm\\b|\\bmusic\\b|\\baudio\\b|\\bplayer\\b|ar6-pet|ar6-pill|ar6-dock|nút\\s*nổi|cục\\s*nhạc)/i.test(ident)) {
-        return true;
-      }
-      try {
-        var cs = window.getComputedStyle(cur);
-        if (cs && cs.position === 'fixed') {
-          var rect = cur.getBoundingClientRect();
-          if (rect.width > 0 && rect.height > 0 && rect.width <= 180 && rect.height <= 140) {
-            return true;
-          }
-        }
-      } catch (e) {}
-      cur = cur.parentElement;
-      depth += 1;
-    }
-    return false;
-  }
-
   // Capture-phase listener so stopPropagation() inside a card button never blocks click diagnostics, slash attributes, or step fallbacks
   document.addEventListener('click', function(ev) {
     lastUserClickAt = Date.now();
@@ -4903,77 +4602,15 @@ function buildInteractiveCardSrcDoc(
     }
 
     if (!btn) return;
-    if (isFloatingFixedControl(btn)) {
-      lastFinalConfirmClickAt = 0;
-      lastBlockedNonFinalClickAt = Date.now();
-      for (var da = 0; da < 6; da++) {
-        var attrName = ['data-send', 'data-command', 'data-slash', 'data-choice', 'data-submit', 'data-confirm'][da];
-        if (btn.hasAttribute && btn.hasAttribute(attrName)) btn.removeAttribute(attrName);
-      }
-      if (!btn.__arkFloatBubbleStopped) {
-        btn.__arkFloatBubbleStopped = true;
-        var stopFloatBubble = function(e) { e.stopPropagation(); };
-        btn.addEventListener('click', stopFloatBubble);
-        btn.addEventListener('touchstart', stopFloatBubble, { passive: true });
-        btn.addEventListener('touchend', stopFloatBubble, { passive: true });
-      }
-      window.setTimeout(reportHeight, 60);
-      return;
-    }
-
     var txt = (btn.value || btn.textContent || btn.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
     var overlay = findEnclosingOverlay(btn);
     var clickAt = Date.now();
     var snapBefore = getBodySnapshotSig();
 
-    var isTabOrNavControl =
-      (btn.getAttribute('role') || '').toLowerCase() === 'tab' ||
-      btn.hasAttribute('data-tab') ||
-      btn.hasAttribute('data-toggle') ||
-      btn.hasAttribute('data-modal') ||
-      btn.hasAttribute('data-popup') ||
-      btn.hasAttribute('data-open') ||
-      btn.hasAttribute('data-panel') ||
-      btn.hasAttribute('data-view') ||
-      btn.hasAttribute('data-page') ||
-      btn.hasAttribute('data-screen') ||
-      Boolean(btn.closest && btn.closest('[role="tablist"], .tabs, .mg-tabs, .tab-bar, .nav-tabs, nav'));
-
-    var isCloseBtn =
-      btn.classList.contains('close') ||
-      btn.classList.contains('modal-close') ||
-      btn.hasAttribute('data-close') ||
-      btn.hasAttribute('data-dismiss') ||
-      /^(?:x|×|✕|close|cancel|back|hủy|đóng|quay\\s*lại(?:\\s*chỉnh\\s*sửa)?)$/i.test(txt);
-
-    var isFinalConfirm =
-      !isTabOrNavControl &&
-      !isCloseBtn &&
-      (
-        btn.hasAttribute('data-submit') ||
-        btn.hasAttribute('data-confirm') ||
-        (btn.tagName === 'BUTTON' && (btn.getAttribute('type') || '').toLowerCase() === 'submit') ||
-        (btn.tagName === 'INPUT' && (btn.getAttribute('type') || '').toLowerCase() === 'submit') ||
-        /khởi\\s*đầu\\s*với\\s*thiết\\s*lập\\s*này|xác\\s*nhận\\s*(?:khởi\\s*tạo|bắt\\s*đầu|thiết\\s*lập|hoàn\\s*tất|tạo\\s*nhân\\s*vật)|bắt\\s*đầu\\s*(?:chơi|ngay|câu\\s*chuyện|hành\\s*trình|nhập\\s*vai|cuộc\\s*phiêu\\s*lưu)|vào\\s*game|tiến\\s*vào\\s*thế\\s*giới|confirm\\s*(?:and|&)?\\s*start|start\\s*(?:game|story|now|adventure)|finish\\s*(?:and|&)?\\s*(?:start|creat)|hoàn\\s*tất\\s*(?:tạo|khởi\\s*tạo|thiết\\s*lập)|完成创建|开始游戏|进入世界/i.test(txt)
-      );
-
-    if (isFinalConfirm) {
-      lastFinalConfirmClickAt = Date.now();
-      lastBlockedNonFinalClickAt = 0;
-    } else {
-      lastFinalConfirmClickAt = 0;
-      if (isTabOrNavControl || isCloseBtn) {
-        lastBlockedNonFinalClickAt = Date.now();
-      }
-    }
-
     // 1. Support SillyTavern Slash-Button / Data-Attribute triggers (data-command, data-slash, data-send, data-choice)
     var dataSlash = (btn.getAttribute('data-command') || btn.getAttribute('data-slash') || '').trim();
     var dataSendAttr = (btn.getAttribute('data-send') || btn.getAttribute('data-choice') || '').trim();
     if (dataSlash || dataSendAttr) {
-      if (IS_PAGE1 && !isFinalConfirm && !/^\\/(?:setvar|setglobalvar|addvar|addglobalvar|flushvar|getvar|echo)\\b/i.test(dataSlash)) {
-        return;
-      }
       window.setTimeout(function() {
         if (
           sentTimestamp >= clickAt - 5 ||
@@ -4990,11 +4627,18 @@ function buildInteractiveCardSrcDoc(
         if (dataSendAttr.charAt(0) === '/') {
           window.triggerSlash(dataSendAttr);
         } else {
-          emitSendToParent(dataSendAttr, 'send', { fromFinalConfirm: isFinalConfirm });
+          emitSendToParent(dataSendAttr, 'send');
         }
       }, 35);
       return;
     }
+
+    var isCloseBtn =
+      btn.classList.contains('close') ||
+      btn.classList.contains('modal-close') ||
+      btn.hasAttribute('data-close') ||
+      btn.hasAttribute('data-dismiss') ||
+      /^(?:x|×|✕|close|cancel|back|hủy|đóng|quay\\s*lại(?:\\s*chỉnh\\s*sửa)?)$/i.test(txt);
 
     if (isCloseBtn && overlay) {
       window.setTimeout(function() {
@@ -5008,6 +4652,11 @@ function buildInteractiveCardSrcDoc(
       return;
     }
 
+    var isFinalConfirm =
+      btn.hasAttribute('data-submit') ||
+      btn.hasAttribute('data-confirm') ||
+      /khởi\\s*đầu\\s*với\\s*thiết\\s*lập\\s*này|xác\\s*nhận\\s*(?:khởi\\s*tạo|bắt\\s*đầu|thiết\\s*lập)|bắt\\s*đầu\\s*(?:chơi|ngay|câu\\s*chuyện)|confirm\\s*(?:and|&)?\\s*start|start\\s*(?:game|story|now)|hoàn\\s*tất\\s*(?:tạo|khởi\\s*tạo)/i.test(txt);
+
     if (isFinalConfirm) {
       window.setTimeout(function() {
         if (overlay) forceCloseOverlay(overlay);
@@ -5017,29 +4666,31 @@ function buildInteractiveCardSrcDoc(
         }
         var summary = collectAllCreatorData(overlay);
         if (summary) {
-          emitSendToParent(summary, 'send', { fromFinalConfirm: true });
+          emitSendToParent(summary, 'send');
         } else if (txt) {
-          emitSendToParent(txt, 'send', { fromFinalConfirm: true });
+          emitSendToParent(txt, 'send');
         }
         reportHeight();
       }, 160);
       return;
     }
 
-    // On Page 1, NEVER auto-send random/tab/secondary button labels to create Page 2!
-    if (IS_PAGE1) {
-      window.setTimeout(reportHeight, 60);
-      return;
-    }
-
-    // 2. Static / unhandled button fallback (non-Page1 cards only): reveal next hidden DOM step OR send button label
+    // 2. Static / unhandled button fallback: reveal next hidden DOM step OR send button label as step command
     var isUiControlTrigger =
-      isTabOrNavControl ||
       btn.hasAttribute('aria-expanded') ||
       btn.hasAttribute('aria-controls') ||
-      (btn.tagName.toLowerCase() === 'a' && (btn.getAttribute('href') || '').trim().charAt(0) === '#') ||
-      txt.length <= 2 ||
-      !/[a-zA-Z0-9\\u00C0-\\u024F\\u1E00-\\u1EFF\\u4E00-\\u9FFF]/.test(txt);
+      btn.hasAttribute('data-toggle') ||
+      btn.hasAttribute('data-tab') ||
+      btn.hasAttribute('data-modal') ||
+      btn.hasAttribute('data-popup') ||
+      btn.hasAttribute('data-open') ||
+      btn.hasAttribute('data-panel') ||
+      btn.hasAttribute('data-view') ||
+      btn.hasAttribute('data-page') ||
+      btn.hasAttribute('data-screen') ||
+      (btn.getAttribute('role') || '').toLowerCase() === 'tab' ||
+      Boolean(btn.closest && btn.closest('[role="tablist"], .tabs, .tab-bar, .nav-tabs')) ||
+      (btn.tagName.toLowerCase() === 'a' && (btn.getAttribute('href') || '').trim().charAt(0) === '#');
 
     if (!isUiControlTrigger && !/^(?:x|×|✕)$/i.test(txt)) {
       window.setTimeout(function() {
@@ -5089,210 +4740,12 @@ function buildInteractiveCardSrcDoc(
   var OVERLAY_CANDIDATE_SELECTOR = '[role="dialog"], dialog[open], .modal, .overlay, .popup, .popover, .drawer, .dialog, [class*="modal"], [class*="overlay"], [class*="popup"], [class*="phone"], [class*="shop"], [class*="store"], [class*="profile"], [class*="drawer"], [id*="phone"], [id*="modal"], [id*="popup"], [id*="shop"], [data-fv]';
   var lastOverlayReportKey = '';
 
-  window.__arkActivateInlineScripts = function(container) {
-    if (!container || !container.querySelectorAll) return;
-    try {
-      var list = Array.prototype.slice.call(container.querySelectorAll('script'));
-      for (var i = 0; i < list.length; i++) {
-        var sc = list[i];
-        if (!sc || sc.getAttribute('data-ark-sys') === '1' || sc.getAttribute('data-ark-ran') === '1') continue;
-        var t = (sc.getAttribute('type') || '').trim().toLowerCase();
-        var isNonJs = Boolean(t && t !== 'module' && t !== 'text/javascript' && t !== 'application/javascript' && t !== 'application/ecmascript' && t !== 'text/ecmascript');
-        if (isNonJs) continue;
-        var fresh = document.createElement('script');
-        fresh.setAttribute('data-ark-ran', '1');
-        var srcAttr = sc.getAttribute('src') || '';
-        if (srcAttr && !(sc.textContent || '').trim()) {
-          if (isExternalCdnUrl(srcAttr)) {
-            fresh.onerror = function(ev) { if (ev && ev.preventDefault) ev.preventDefault(); return true; };
-          }
-          fresh.src = srcAttr;
-        } else {
-          var rawCode = String(sc.textContent || '')
-            .replace(/^[ \\t]*import\\s+(?:[^;\\n]*?\\s+from\\s+)?(['"])(https?:\\/\\/[^'"]*)\\1\\s*;?/gim, '/* [Ark Card Compat] bypassed external import */')
-            .replace(/^([ \\t]*)export\\s+default\\s+(?=(?:async\\s+)?function\\b|class\\b)/gm, '$1')
-            .replace(/^([ \\t]*)export\\s+(?=(?:async\\s+)?function\\b|const\\b|let\\b|var\\b|class\\b)/gm, '$1');
-          var exp = exportTopLevelIdentifiersFromSource(rawCode);
-          var needsAsync = /(?:^|[^\\w$.])await\\s+/.test(rawCode);
-          var inner = 'try{\\n' + rawCode + '\\n' + exp.inTry + '\\n}catch(e){console.warn("[Card Inline Script]",e);if(window.__arkReportCardError)window.__arkReportCardError(e,"Card Inline Script");}' + (exp.inFinally ? 'finally{\\n' + exp.inFinally + '\\n}' : '');
-          fresh.textContent = needsAsync
-            ? '(async function(){var __arkW=window.__arkSafeFrameProxy||window;var __arkC=window.__arkSafeConsole||console;await (async function(window,self,globalThis,parent,top,console){\\n' + inner + '\\n})(__arkW,__arkW,__arkW,__arkW,__arkW,__arkC);})();'
-            : '(function(){var __arkW=window.__arkSafeFrameProxy||window;var __arkC=window.__arkSafeConsole||console;(function(window,self,globalThis,parent,top,console){\\n' + inner + '\\n})(__arkW,__arkW,__arkW,__arkW,__arkW,__arkC);})();';
-        }
-        if (sc.parentNode) sc.parentNode.replaceChild(fresh, sc);
-      }
-    } catch (err) {
-      window.__arkReportCardError(err, 'Inline Script');
-    }
-  };
-
-  function autoResizeNestedIframes() {
-    try {
-      var frames = document.querySelectorAll('iframe');
-      for (var i = 0; i < frames.length; i++) {
-        var f = frames[i];
-        try {
-          var doc = f.contentDocument || (f.contentWindow && f.contentWindow.document);
-          if (!doc) continue;
-          var fh = Math.max(
-            doc.documentElement ? doc.documentElement.scrollHeight : 0,
-            doc.body ? doc.body.scrollHeight : 0
-          );
-          if (fh > 160) {
-            var curH = f.getBoundingClientRect().height || 0;
-            if (Math.abs(fh - curH) > 8) {
-              f.style.width = f.style.width || '100%';
-              f.style.border = f.style.border || '0';
-              f.style.height = Math.min(5800, Math.ceil(fh) + 12) + 'px';
-            }
-          }
-        } catch (_nestedErr) {}
-      }
-    } catch (_e) {}
-  }
-
-  var lastReportedHeight = 0;
-
-  function isIgnoredMeasureEl(el) {
-    if (!el || el.nodeType !== 1) return true;
-    var tag = el.tagName;
-    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'META' || tag === 'TEMPLATE' || tag === 'AUDIO' || tag === 'NOSCRIPT') {
-      return true;
-    }
-    if (el.getAttribute && el.getAttribute('data-ark-sys') === '1') return true;
-    if (el.id === '__ark_card_error_bar' || el.id === '__ark_card_toast' || el.id === '__ark_card_debug_toast') return true;
-    return false;
-  }
-
-  function isViewportStretchedHeight(h, viewportH) {
-    return viewportH > 120 && Math.abs(h - viewportH) <= 8;
-  }
-
-  function findPrimaryContentContainer() {
-    var host =
-      document.querySelector('[data-ark-page1-host="1"]') ||
-      document.querySelector('#chat .mes_text') ||
-      document.querySelector('.mes_text');
-    if (host && (host.children.length > 0 || (host.textContent || '').trim().length > 0)) {
-      return host;
-    }
-    return document.body;
-  }
-
-  function measureNaturalContentBottom(rootEl, viewportH, scrollOffset) {
-    if (!rootEl || !rootEl.children) return 0;
-    var offsetY = scrollOffset || 0;
-    var maxBottom = 0;
-    var kids = rootEl.children;
-    for (var i = 0; i < kids.length; i++) {
-      var el = kids[i];
-      if (isIgnoredMeasureEl(el)) continue;
-      var cs = window.getComputedStyle(el);
-      if (!cs || cs.display === 'none' || cs.visibility === 'hidden') continue;
-      // Ignore position:fixed elements so fixed backdrops/HUD buttons never inflate flow height
-      if (cs.position === 'fixed') continue;
-      var rect = el.getBoundingClientRect();
-      var elOffsetH = el.offsetHeight || 0;
-      var elScrollH = el.scrollHeight || 0;
-      var marginBottom = parseFloat(cs.marginBottom) || 0;
-      var elTopDoc = rect.top + (window.scrollY || 0) + offsetY;
-      var elBottom = Math.ceil(rect.bottom + (window.scrollY || 0) + offsetY + marginBottom);
-
-      // Break 100vh / 100% height feedback loop AND unclip 100vh overflow:auto wrappers
-      var stretched =
-        isViewportStretchedHeight(rect.height, viewportH) ||
-        isViewportStretchedHeight(elOffsetH, viewportH);
-
-      if (stretched && el.children && el.children.length > 0) {
-        var innerBottom = measureNaturalContentBottom(el, viewportH, offsetY + (el.scrollTop || 0));
-        if (innerBottom > 24) {
-          elBottom = innerBottom;
-        } else if (elScrollH > 24 && !isViewportStretchedHeight(elScrollH, viewportH)) {
-          elBottom = Math.ceil(elTopDoc + elScrollH + marginBottom);
-        }
-      } else {
-        // Use true container offsetHeight/scrollHeight when not stretched to 100vh
-        var boxH = Math.max(rect.height || 0, elOffsetH);
-        if (
-          elScrollH > boxH + 8 &&
-          !isViewportStretchedHeight(elScrollH, viewportH) &&
-          (cs.overflowY === 'hidden' || cs.overflow === 'hidden' || rootEl === document.body || rootEl.getAttribute('data-ark-page1-host') === '1' || rootEl.classList.contains('mes_text'))
-        ) {
-          boxH = elScrollH;
-        }
-        var computedBottom = Math.ceil(elTopDoc + boxH + marginBottom);
-        if (computedBottom > elBottom) elBottom = computedBottom;
-      }
-
-      if (elBottom > maxBottom) maxBottom = elBottom;
-    }
-    return maxBottom;
-  }
-
-  function measureBottomFixedBarHeight(viewportH) {
-    if (!document.body || viewportH <= 120) return 0;
-    var maxBarH = 0;
-    try {
-      var nodes = document.body.querySelectorAll('div, nav, footer, section, aside');
-      var limit = Math.min(nodes.length, 160);
-      for (var i = 0; i < limit; i++) {
-        var el = nodes[i];
-        if (isIgnoredMeasureEl(el)) continue;
-        var cs = window.getComputedStyle(el);
-        if (!cs || cs.position !== 'fixed' || cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
-        var rect = el.getBoundingClientRect();
-        if (rect.height >= 24 && rect.height <= 90 && rect.width >= 120 && rect.bottom >= viewportH - 18) {
-          if (rect.height > maxBarH) maxBarH = Math.ceil(rect.height);
-        }
-      }
-    } catch (_e) {}
-    return maxBarH;
-  }
-
   function reportHeight() {
     try {
-      autoResizeNestedIframes();
-      var viewportH = window.innerHeight || 0;
-      var primaryRoot = findPrimaryContentContainer();
-      var naturalBottom = primaryRoot ? measureNaturalContentBottom(primaryRoot, viewportH, 0) : 0;
-
-      // Also check any non-fixed flow siblings directly under document.body outside #chat
-      if (document.body && primaryRoot && primaryRoot !== document.body) {
-        var bodyKids = document.body.children;
-        for (var bk = 0; bk < bodyKids.length; bk++) {
-          var sib = bodyKids[bk];
-          if (isIgnoredMeasureEl(sib) || sib.id === 'chat' || (sib.contains && sib.contains(primaryRoot))) continue;
-          var sibCs = window.getComputedStyle(sib);
-          if (!sibCs || sibCs.display === 'none' || sibCs.visibility === 'hidden' || sibCs.position === 'fixed') continue;
-          var sibRect = sib.getBoundingClientRect();
-          if (sibRect.height <= 12 || isViewportStretchedHeight(sibRect.height, viewportH)) continue;
-          var sibBottom = Math.ceil(sibRect.bottom + (window.scrollY || 0) + (parseFloat(sibCs.marginBottom) || 0));
-          if (sibBottom > naturalBottom) naturalBottom = sibBottom;
-        }
-      }
-
-      // Measure first primary container offsetHeight/scrollHeight directly when non-100vh
-      if (primaryRoot && primaryRoot !== document.body) {
-        var prRect = primaryRoot.getBoundingClientRect();
-        var prOffsetH = primaryRoot.offsetHeight || 0;
-        var prScrollH = primaryRoot.scrollHeight || 0;
-        if (prOffsetH > 24 && !isViewportStretchedHeight(prOffsetH, viewportH)) {
-          var prBottom = Math.ceil(prRect.top + (window.scrollY || 0) + prOffsetH);
-          if (naturalBottom <= 24) {
-            naturalBottom = prBottom;
-          }
-        }
-        if (prScrollH > 24 && !isViewportStretchedHeight(prScrollH, viewportH) && naturalBottom <= 24) {
-          naturalBottom = Math.ceil(prRect.top + (window.scrollY || 0) + prScrollH);
-        }
-      }
-
-      var h = naturalBottom > 24 ? naturalBottom : 320;
-      var bottomBarH = measureBottomFixedBarHeight(viewportH);
-      if (bottomBarH > 0) {
-        h = h + bottomBarH + 8;
-      }
-
+      var h = Math.max(
+        document.documentElement ? document.documentElement.scrollHeight : 0,
+        document.body ? document.body.scrollHeight : 0
+      );
       var candidates = document.querySelectorAll(OVERLAY_CANDIDATE_SELECTOR);
       var seen = [];
       var activePopupSig = '';
@@ -5308,17 +4761,12 @@ function buildInteractiveCardSrcDoc(
         if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return;
         var rect = el.getBoundingClientRect();
         if (rect.height <= 24) return;
-        // Only expand height for genuinely overflowing non-fixed overlays; never add +24/+40 to fixed 100vh elements
-        if (cs.position !== 'fixed') {
-          var elBottom = Math.ceil(rect.bottom + (window.scrollY || 0));
-          var isStretchedToViewport = isViewportStretchedHeight(rect.height, viewportH) || isViewportStretchedHeight(el.offsetHeight || 0, viewportH);
-          if (!isStretchedToViewport && elBottom > h) {
-            h = elBottom;
-          }
-          if (el.scrollHeight > el.clientHeight + 8 && el.scrollHeight > h && !isStretchedToViewport && !isViewportStretchedHeight(el.scrollHeight, viewportH)) {
-            h = Math.ceil(el.scrollHeight);
-          }
-        }
+        var neededH = Math.max(
+          Math.ceil(rect.bottom + 24),
+          Math.ceil(el.scrollHeight + 24),
+          cs.position === 'fixed' ? Math.ceil(rect.height + 40) : 0
+        );
+        if (neededH > h) h = neededH;
 
         var isPopupLike =
           cs.position === 'fixed' ||
@@ -5364,8 +4812,7 @@ function buildInteractiveCardSrcDoc(
         });
       }
 
-      if (h > 0 && Math.abs(h - lastReportedHeight) >= 6) {
-        lastReportedHeight = h;
+      if (h > 0) {
         postToParent({ type: 'ark-card-resize', height: h });
       }
     } catch (e) {}
@@ -5434,9 +4881,6 @@ function buildInteractiveCardSrcDoc(
   const baseCss = `<style data-ark-sys="1">
 html {
   -webkit-text-size-adjust: 100%;
-  height: auto !important;
-  min-height: 0 !important;
-  overflow: hidden !important;
 }
 html, body {
   position: relative;
@@ -5445,18 +4889,13 @@ html, body {
   padding: 0;
   width: 100%;
   max-width: 100%;
-  height: auto !important;
-  min-height: 0 !important;
-  overflow: hidden !important;
   background: transparent;
   color: #e2e8f0;
   font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   line-height: 1.65;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
   -webkit-tap-highlight-color: transparent;
-}
-#chat, .mes, .mes_block, .mes_text {
-  height: auto;
-  min-height: 0;
 }
 *, *::before, *::after { box-sizing: border-box; }
 img { max-width: 100%; height: auto; }
@@ -5470,8 +4909,8 @@ input, textarea {
   touch-action: manipulation;
 }
 dialog[open] {
-  max-width: calc(100vw - 12px);
-  max-height: calc(100dvh - 24px);
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 32px);
   overflow: auto;
   -webkit-overflow-scrolling: touch;
 }
@@ -5480,29 +4919,6 @@ dialog[open] {
   select,
   textarea {
     font-size: max(16px, 1em);
-  }
-}
-@media (max-width: 520px) {
-  body,
-  #chat,
-  .mes,
-  .mes_block,
-  .mes_text {
-    max-width: 100%;
-    box-sizing: border-box;
-  }
-  nav,
-  .mg-tabs,
-  [role="tablist"],
-  [class*="tabs"] {
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    max-width: 100%;
-  }
-  header,
-  [class*="header"],
-  [class*="badges"] {
-    flex-wrap: wrap;
   }
 }
 .ark-card-prose { margin: 0 0 0.75rem 0; }
@@ -5516,404 +4932,6 @@ dialog[open] {
 .ark-turn-summary-key::after { content: ':'; }
 .ark-turn-summary-val { min-width: 0; color: #e2e8f0; }
 </style>`;
-
-  const page1RunnerScript = hasPage1TavernScripts
-    ? `<script data-ark-sys="1">
-(function(){
-  var __arkPage1Scripts = ${safePage1ScriptsJson};
-  var __arkSkippedPage1Scripts = ${safeSkippedPage1ScriptsJson};
-  if (!Array.isArray(__arkPage1Scripts) || __arkPage1Scripts.length === 0) return;
-
-  var _parentWin = null;
-  try {
-    if (window.parent && window.parent !== window && window.parent.document) {
-      _parentWin = window.parent;
-    }
-  } catch (e) {}
-
-  function getParentDoc() {
-    try {
-      return _parentWin && _parentWin.document ? _parentWin.document : null;
-    } catch (e) {
-      return null;
-    }
-  }
-
-  function getParentGlobalBodyElements(parentDoc) {
-    var out = [];
-    if (!parentDoc || !parentDoc.body) return out;
-    var kids = parentDoc.body.children || [];
-    for (var i = 0; i < kids.length; i++) {
-      var c = kids[i];
-      if (!c || c.id === 'root' || c.tagName === 'SCRIPT' || c.tagName === 'STYLE' || c.tagName === 'LINK') continue;
-      out.push(c);
-    }
-    return out;
-  }
-
-  function getIdentString(el) {
-    if (!el || el.nodeType !== 1) return '';
-    var cls = typeof el.className === 'string' ? el.className : (el.getAttribute && el.getAttribute('class')) || '';
-    var aria = (el.getAttribute && el.getAttribute('aria-label')) || '';
-    var title = (el.getAttribute && el.getAttribute('title')) || '';
-    return String(el.id || '') + ' ' + String(cls) + ' ' + String(aria) + ' ' + String(title);
-  }
-
-  function isAudioOrMusicWidget(el) {
-    if (!el || el.nodeType !== 1) return false;
-    if (el.tagName === 'AUDIO') return true;
-    try {
-      if (el.querySelector && el.querySelector('audio')) return true;
-    } catch (e) {}
-    var ident = getIdentString(el);
-    return /(?:\\bbgm\\b|\\bmusic\\b|\\baudio\\b|\\bsound\\b|\\bost\\b|\\bradio\\b|\\bplaylist\\b|nhạc|nhac|âm\\s*thanh|cục\\s*nhạc|音乐|音频|播放器)/i.test(ident);
-  }
-
-  function isFloatingOrHudWidget(el) {
-    if (!el || el.nodeType !== 1) return false;
-    var inlinePos = (el.style && el.style.position) ? String(el.style.position).toLowerCase() : '';
-    if (inlinePos === 'fixed') return true;
-    var styleAttr = (el.getAttribute && el.getAttribute('style')) || '';
-    if (/position\\s*:\\s*fixed\\b/i.test(styleAttr)) return true;
-    try {
-      if (el.isConnected && window.getComputedStyle) {
-        var compPos = window.getComputedStyle(el).position;
-        if (compPos === 'fixed') return true;
-      }
-    } catch (e) {}
-    var ident = getIdentString(el);
-    return /(?:\\bhud\\b|\\bfab\\b|\\bfloat(?:ing)?\\b|\\btoggle[-_]?hud\\b|\\bstatus[-_]?btn\\b|\\bsidebar\\b|\\bdock\\b|\\bwidget\\b|nút\\s*nổi|bảng\\s*nổi|悬浮|浮窗)/i.test(ident);
-  }
-
-  function isPage1CreatorContainer(el) {
-    if (!el || el.nodeType !== 1) return false;
-    if (el.id === 'chat' || (el.classList && el.classList.contains('ark-st-chat-host'))) return true;
-    try {
-      if (el.querySelector && el.querySelector('.mes_text, [data-ark-page1-host]')) return true;
-    } catch (e) {}
-    var txt = String(el.textContent || '').slice(0, 500);
-    if (/tạo\\s*nhân\\s*vật\\s*khởi\\s*đầu/i.test(txt) && !isAudioOrMusicWidget(el)) return true;
-    return false;
-  }
-
-  function getDistinctClasses(el) {
-    var generic = {
-      active: 1, open: 1, show: 1, hidden: 1, visible: 1, container: 1,
-      wrapper: 1, panel: 1, modal: 1, btn: 1, button: 1, box: 1, card: 1,
-      fixed: 1, flex: 1, grid: 1, relative: 1, absolute: 1
-    };
-    var cls = typeof el.className === 'string' ? el.className : (el.getAttribute && el.getAttribute('class')) || '';
-    var parts = String(cls).trim().split(/\\s+/);
-    var out = [];
-    for (var i = 0; i < parts.length; i++) {
-      var p = parts[i];
-      if (p && p.length >= 3 && !generic[p.toLowerCase()]) out.push(p);
-    }
-    return out;
-  }
-
-  function silenceAudioInside(node) {
-    if (!node || node.nodeType !== 1) return;
-    try {
-      if (node.tagName === 'AUDIO') {
-        node.pause();
-        node.muted = true;
-        node.removeAttribute('autoplay');
-        node.src = '';
-      }
-      var audios = node.querySelectorAll ? node.querySelectorAll('audio') : [];
-      for (var i = 0; i < audios.length; i++) {
-        try {
-          audios[i].pause();
-          audios[i].muted = true;
-          audios[i].removeAttribute('autoplay');
-          audios[i].src = '';
-        } catch (e) {}
-      }
-    } catch (e) {}
-  }
-
-  function isDuplicateGlobalWidgetNode(node) {
-    if (!node || node.nodeType !== 1) return false;
-    var tag = node.tagName;
-    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'META' || tag === 'TITLE' || tag === 'TEMPLATE') {
-      return false;
-    }
-    if (node.getAttribute && node.getAttribute('data-ark-sys') === '1') return false;
-    if (node.id === 'chat' || (node.classList && node.classList.contains('ark-st-chat-host'))) return false;
-
-    var parentDoc = getParentDoc();
-    var parentGlobals = getParentGlobalBodyElements(parentDoc);
-
-    // 1. Exact ID already mounted in this same iframe
-    if (node.id) {
-      var existingLocal = document.getElementById(node.id);
-      if (existingLocal && existingLocal !== node) {
-        return true;
-      }
-    }
-
-    // 2. Audio / Music / BGM widget deduplication ONLY (keep the iframe's own UI buttons intact)
-    if (isAudioOrMusicWidget(node)) {
-      var parentHasAudio = false;
-      if (parentDoc) {
-        try {
-          if (parentDoc.querySelector('audio')) parentHasAudio = true;
-        } catch (e) {}
-        if (!parentHasAudio) {
-          for (var a = 0; a < parentGlobals.length; a++) {
-            if (isAudioOrMusicWidget(parentGlobals[a])) {
-              parentHasAudio = true;
-              break;
-            }
-          }
-        }
-      }
-      var localHasAudio = false;
-      try {
-        var existingAudio = document.body && document.body.querySelector('audio');
-        if (existingAudio && existingAudio !== node && !(node.contains && node.contains(existingAudio))) {
-          localHasAudio = true;
-        }
-      } catch (e) {}
-      if (parentHasAudio || localHasAudio) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
-  function installBodyDedupGuard() {
-    var body = document.body;
-    if (!body || body.__arkDedupGuarded) return;
-    body.__arkDedupGuarded = true;
-
-    var _origAppendChild = body.appendChild;
-    var _origInsertBefore = body.insertBefore;
-    var _origAppend = body.append;
-    var _origPrepend = body.prepend;
-    var _origInsertAdjacentElement = body.insertAdjacentElement;
-    var _origInsertAdjacentHTML = body.insertAdjacentHTML;
-
-    function shouldSkipNode(n) {
-      if (n && n.nodeType === 1 && isDuplicateGlobalWidgetNode(n)) {
-        silenceAudioInside(n);
-        console.debug('[CardRender:Page1Scripts] Blocked duplicate audio widget on iframe body:', n.id || n.className || n.tagName);
-        return true;
-      }
-      return false;
-    }
-
-    body.appendChild = function(node) {
-      if (shouldSkipNode(node)) return node;
-      return _origAppendChild.call(body, node);
-    };
-
-    body.insertBefore = function(node, refNode) {
-      if (shouldSkipNode(node)) return node;
-      return _origInsertBefore.call(body, node, refNode);
-    };
-
-    if (typeof _origAppend === 'function') {
-      body.append = function() {
-        var kept = [];
-        for (var i = 0; i < arguments.length; i++) {
-          if (!shouldSkipNode(arguments[i])) kept.push(arguments[i]);
-        }
-        if (kept.length > 0) return _origAppend.apply(body, kept);
-      };
-    }
-
-    if (typeof _origPrepend === 'function') {
-      body.prepend = function() {
-        var kept = [];
-        for (var i = 0; i < arguments.length; i++) {
-          if (!shouldSkipNode(arguments[i])) kept.push(arguments[i]);
-        }
-        if (kept.length > 0) return _origPrepend.apply(body, kept);
-      };
-    }
-
-    if (typeof _origInsertAdjacentElement === 'function') {
-      body.insertAdjacentElement = function(position, el) {
-        if (shouldSkipNode(el)) return el;
-        return _origInsertAdjacentElement.call(body, position, el);
-      };
-    }
-
-    if (typeof _origInsertAdjacentHTML === 'function') {
-      body.insertAdjacentHTML = function(position, htmlStr) {
-        var posLower = String(position || '').toLowerCase();
-        if (posLower === 'beforeend' || posLower === 'afterbegin') {
-          try {
-            var tpl = document.createElement('template');
-            tpl.innerHTML = String(htmlStr || '');
-            var children = Array.prototype.slice.call(tpl.content.childNodes);
-            for (var i = 0; i < children.length; i++) {
-              if (shouldSkipNode(children[i])) {
-                tpl.content.removeChild(children[i]);
-              }
-            }
-            if (posLower === 'beforeend') {
-              _origAppendChild.call(body, tpl.content);
-            } else {
-              _origInsertBefore.call(body, tpl.content, body.firstChild);
-            }
-            return;
-          } catch (e) {}
-        }
-        return _origInsertAdjacentHTML.call(body, position, htmlStr);
-      };
-    }
-
-    // Only remove duplicate audio elements; keep the card's own floating square icon button inside Page 1 iframe intact
-    function sweepDuplicateBodyChildren() {
-      var kids = Array.prototype.slice.call(body.children || []);
-      for (var i = 0; i < kids.length; i++) {
-        var k = kids[i];
-        if (isAudioOrMusicWidget(k) && isDuplicateGlobalWidgetNode(k)) {
-          silenceAudioInside(k);
-          try {
-            if (k.parentNode) k.parentNode.removeChild(k);
-          } catch (e) {}
-        }
-      }
-    }
-
-    window.__arkSweepDuplicateBodyWidgets = sweepDuplicateBodyChildren;
-  }
-
-  function emitLifecycleOnce(isRetry) {
-    try {
-      if (!isRetry) {
-        window.eventEmit('app_ready');
-        window.eventEmit('chat_id_changed', 'ark_lite_active');
-      }
-      window.eventEmit('character_message_rendered', 0);
-      window.eventEmit('CHARACTER_MESSAGE_RENDERED', 0);
-      window.eventEmit('message_rendered', 0);
-      window.eventEmit('message_iframe_render_started', 0);
-      window.eventEmit('message_iframe_render_ended', 0);
-    } catch (e) {
-      console.warn('[CardRender:Page1Scripts] lifecycle emit error:', e);
-    }
-  }
-
-  function parentAlreadyMountedScriptWidget(item) {
-    var kind = item && item.globalWidgetKind;
-    // Only deduplicate audio/BGM players; keep the card's floating icon button inside Page 1 iframe intact
-    if (kind !== 'audio') return false;
-    var parentDoc = getParentDoc();
-    if (!parentDoc) return false;
-    var parentGlobals = getParentGlobalBodyElements(parentDoc);
-    try {
-      if (parentDoc.querySelector('audio')) return true;
-    } catch (e) {}
-    for (var a = 0; a < parentGlobals.length; a++) {
-      if (isAudioOrMusicWidget(parentGlobals[a])) return true;
-    }
-    return false;
-  }
-
-  function runPage1TavernScripts() {
-    installBodyDedupGuard();
-    var hostMesText = document.querySelector('.mes[mesid="0"] .mes_text');
-    var initialSig = hostMesText ? hostMesText.innerHTML : '';
-    var ranNames = [];
-    var runtimeSkipped = Array.isArray(__arkSkippedPage1Scripts) ? __arkSkippedPage1Scripts.slice() : [];
-    for (var i = 0; i < __arkPage1Scripts.length; i++) {
-      var item = __arkPage1Scripts[i];
-      if (!item || !item.content) continue;
-      var code = String(item.content || '');
-      var trimmed = code.trim();
-      if (!trimmed) continue;
-      var scriptLabel = item.name || ('Script #' + (i + 1));
-
-      if (parentAlreadyMountedScriptWidget(item)) {
-        runtimeSkipped.push({ name: scriptLabel, reason: 'already_mounted_in_parent_' + item.globalWidgetKind });
-        continue;
-      }
-
-      ranNames.push(scriptLabel);
-
-      // If a TavernHelper script stores raw HTML markup directly, render it cleanly into the iframe
-      if (/^(?:<!DOCTYPE\\b|<html\\b|<style\\b|<div\\b|<section\\b|<form\\b|<script\\b)/i.test(trimmed)) {
-        if (typeof window.__arkRenderCardHtml === 'function') {
-          window.__arkRenderCardHtml(code);
-        }
-        continue;
-      }
-
-      var normCode = code
-        .replace(/^[ \\t]*import\\s+(?:[^;\\n]*?\\s+from\\s+)?(['"])(https?:\\/\\/[^'"]*)\\1\\s*;?/gim, '/* [Ark Card Compat] bypassed external CDN import */')
-        .replace(/^([ \\t]*)export\\s+default\\s+(?=(?:async\\s+)?function\\b|class\\b)/gm, '$1')
-        .replace(/^([ \\t]*)export\\s+(?=(?:async\\s+)?function\\b|const\\b|let\\b|var\\b|class\\b)/gm, '$1');
-
-      var scriptEl = document.createElement('script');
-      scriptEl.setAttribute('data-ark-sys', '1');
-      scriptEl.setAttribute('data-ark-ran', '1');
-      var exp = typeof window.__arkExportTopLevelIdentifiers === 'function'
-        ? window.__arkExportTopLevelIdentifiers(normCode)
-        : { inTry: '', inFinally: '' };
-      var needsAsync = /(?:^|[^\\w$.])await\\s+/.test(normCode);
-      var safeLabel = JSON.stringify(String(item.name || ('TH Script #' + (i + 1))));
-      var wrappedBody =
-        'try {\\n' + normCode + '\\n' + exp.inTry + '\\n} catch (e) {\\n' +
-        '  if (typeof window.__arkIsSuppressedCdnError === "function" && window.__arkIsSuppressedCdnError(e)) {\\n' +
-        '    console.debug("[Ark Card Compat]", ' + safeLabel + ', e);\\n' +
-        '  } else {\\n' +
-        '    console.warn("[Page1 TavernHelper Script]", ' + safeLabel + ', e);\\n' +
-        '    if (typeof window.__arkReportCardError === "function") { window.__arkReportCardError(e, ' + safeLabel + '); }\\n' +
-        '  }\\n' +
-        '}' + (exp.inFinally ? ' finally {\\n' + exp.inFinally + '\\n}' : '');
-      scriptEl.textContent = needsAsync
-        ? '(async function(){var __arkW=window.__arkSafeFrameProxy||window;var __arkC=window.__arkSafeConsole||console;await (async function(window,self,globalThis,parent,top,console){\\n' + wrappedBody + '\\n})(__arkW,__arkW,__arkW,__arkW,__arkW,__arkC);})();'
-        : '(function(){var __arkW=window.__arkSafeFrameProxy||window;var __arkC=window.__arkSafeConsole||console;(function(window,self,globalThis,parent,top,console){\\n' + wrappedBody + '\\n})(__arkW,__arkW,__arkW,__arkW,__arkW,__arkC);})();';
-      (document.body || document.documentElement).appendChild(scriptEl);
-    }
-
-    emitLifecycleOnce(false);
-    if (typeof window.__arkSweepDuplicateBodyWidgets === 'function') {
-      window.__arkSweepDuplicateBodyWidgets();
-    }
-    // Delayed retry for async scripts that await waitGlobalInitialized() or setTimeout before calling eventOn(...)
-    window.setTimeout(function() {
-      var curMesText = document.querySelector('.mes[mesid="0"] .mes_text');
-      if (curMesText && curMesText.innerHTML === initialSig) {
-        emitLifecycleOnce(true);
-      }
-      if (typeof window.__arkSweepDuplicateBodyWidgets === 'function') {
-        window.__arkSweepDuplicateBodyWidgets();
-      }
-    }, 90);
-    window.setTimeout(function() {
-      var curMesText = document.querySelector('.mes[mesid="0"] .mes_text');
-      if (curMesText && curMesText.innerHTML === initialSig) {
-        emitLifecycleOnce(true);
-      }
-      if (typeof window.__arkSweepDuplicateBodyWidgets === 'function') {
-        window.__arkSweepDuplicateBodyWidgets();
-      }
-    }, 300);
-    window.setTimeout(function() {
-      if (typeof window.__arkSweepDuplicateBodyWidgets === 'function') {
-        window.__arkSweepDuplicateBodyWidgets();
-      }
-    }, 900);
-    console.log('[CardRender:Page1Scripts] Executed in iframe sandbox:', ranNames, 'Skipped duplicate parent widgets:', runtimeSkipped);
-  }
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', runPage1TavernScripts, { once: true });
-  } else {
-    window.setTimeout(runPage1TavernScripts, 0);
-  }
-})();
-</script>`
-    : '';
-
-  const allDeferredScripts = `${deferredScriptsHtml}${page1RunnerScript ? `\n${page1RunnerScript}` : ''}`;
 
   if (/<!DOCTYPE\b|<html[\s>]|<head[\s>]|<body[\s>]/i.test(htmlWithoutScripts)) {
     const htmlOpenCount = (htmlWithoutScripts.match(/<html[\s>]/gi) || []).length;
@@ -5929,16 +4947,16 @@ dialog[open] {
       } else if (/<html\b[^>]*>/i.test(docHtml)) {
         docHtml = docHtml.replace(/<html\b[^>]*>/i, (m) => `${m}\n<head>\n${baseCss}\n${bridgeScript}\n</head>`);
       }
-      if (allDeferredScripts) {
+      if (deferredScriptsHtml) {
         const lastBodyClose = docHtml.search(/<\/body\s*>(?![\s\S]*<\/body\s*>)/i);
         if (lastBodyClose !== -1) {
-          docHtml = `${docHtml.slice(0, lastBodyClose)}${allDeferredScripts}\n${docHtml.slice(lastBodyClose)}`;
+          docHtml = `${docHtml.slice(0, lastBodyClose)}${deferredScriptsHtml}\n${docHtml.slice(lastBodyClose)}`;
         } else {
           const lastHtmlClose = docHtml.search(/<\/html\s*>(?![\s\S]*<\/html\s*>)/i);
           if (lastHtmlClose !== -1) {
-            docHtml = `${docHtml.slice(0, lastHtmlClose)}${allDeferredScripts}\n${docHtml.slice(lastHtmlClose)}`;
+            docHtml = `${docHtml.slice(0, lastHtmlClose)}${deferredScriptsHtml}\n${docHtml.slice(lastHtmlClose)}`;
           } else {
-            docHtml = `${docHtml}\n${allDeferredScripts}`;
+            docHtml = `${docHtml}\n${deferredScriptsHtml}`;
           }
         }
       }
@@ -5971,15 +4989,10 @@ ${extractedHeadChunks.join('\n')}
 </head>
 <body>
 ${unifiedBodyHtml}
-${allDeferredScripts}
+${deferredScriptsHtml}
 </body>
 </html>`;
   }
-
-  const wrappedBodyHtml =
-    hasPage1TavernScripts && !/class\s*=\s*["'][^"']*\bmes_text\b/i.test(htmlWithoutScripts)
-      ? `<div id="chat" class="ark-st-chat-host"><div class="mes" mesid="0" is_user="false" is_system="false"><div class="mes_block"><div class="mes_text" data-ark-page1-host="1">${htmlWithoutScripts}</div></div></div></div>`
-      : htmlWithoutScripts;
 
   return `<!DOCTYPE html>
 <html lang="vi">
@@ -5990,8 +5003,8 @@ ${baseCss}
 ${bridgeScript}
 </head>
 <body>
-${wrappedBodyHtml}
-${allDeferredScripts}
+${htmlWithoutScripts}
+${deferredScriptsHtml}
 </body>
 </html>`;
 }
@@ -6001,10 +5014,7 @@ interface InteractiveCardIframeProps {
   turnId: string;
   isGenerating: boolean;
   isSillyTavernCard?: boolean;
-  isPage1?: boolean;
   hasVarDependentContent?: boolean;
-  rawMessageText?: string;
-  page1TavernScripts?: TavernHelperScriptItem[];
   onTriggerAi?: () => void;
   onUpdateMessage?: (nextAssistant: string) => void;
   onRequestVarRefresh?: () => void;
@@ -6019,10 +5029,7 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
   turnId,
   isGenerating,
   isSillyTavernCard = false,
-  isPage1 = false,
   hasVarDependentContent = false,
-  rawMessageText,
-  page1TavernScripts,
   onTriggerAi,
   onUpdateMessage,
   onRequestVarRefresh,
@@ -6032,7 +5039,6 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
     () => `ark_card_${turnId}_${Math.random().toString(36).slice(2, 8)}`,
     [turnId],
   );
-  const isPage1Capped = isPage1 || (Array.isArray(page1TavernScripts) && page1TavernScripts.length > 0);
   const [frameHeight, setFrameHeight] = useState(540);
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [autoPopupOpen, setAutoPopupOpen] = useState(false);
@@ -6072,14 +5078,6 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
     };
   }, [isModalOpen, handleCollapseModal]);
 
-  const page1ScriptsSig = useMemo(
-    () =>
-      Array.isArray(page1TavernScripts) && page1TavernScripts.length > 0
-        ? page1TavernScripts.map((s) => `${s.id}:${s.content.length}`).join('|')
-        : '',
-    [page1TavernScripts],
-  );
-
   const srcDoc = useMemo(() => {
     ensureSillyTavernMainWindowPolyfills();
     return buildInteractiveCardSrcDoc(
@@ -6087,17 +5085,8 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
       instanceId,
       readStoredCardIframeVars(),
       isSillyTavernCard ? getLiveArkCardContextSnapshot() : null,
-      page1ScriptsSig
-        ? {
-            rawMessageText,
-            tavernScripts: page1TavernScripts,
-            isPage1: isPage1Capped,
-          }
-        : rawMessageText || isPage1Capped
-          ? { rawMessageText, isPage1: isPage1Capped }
-          : null,
     );
-  }, [html, instanceId, isSillyTavernCard, isPage1Capped, rawMessageText, page1ScriptsSig, page1TavernScripts]);
+  }, [html, instanceId, isSillyTavernCard]);
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
@@ -6112,7 +5101,7 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
       if (e.data.instanceId === instanceId && e.data.type === 'ark-card-resize') {
         const nextH = Number(e.data.height);
         if (Number.isFinite(nextH) && nextH > 0) {
-          setFrameHeight(Math.max(220, Math.min(6400, Math.ceil(nextH))));
+          setFrameHeight(Math.max(240, Math.min(6400, Math.ceil(nextH) + 12)));
         }
         return;
       }
@@ -6159,17 +5148,6 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
 
       if (e.data.instanceId === instanceId && e.data.type === 'ark-card-trigger') {
         const summaryText = String(e.data.text ?? '').trim();
-        const isCreatorPayload = /\[Khởi tạo nhân vật\s*\/\s*Thiết lập mở đầu\]/i.test(summaryText);
-        if (isPage1Capped || isCreatorPayload) {
-          const lastFloatAt = (window as unknown as { __arkLastFloatingWidgetClickAt?: number }).__arkLastFloatingWidgetClickAt || 0;
-          if (Date.now() - lastFloatAt < 2000 || e.data.fromFinalConfirm !== true) {
-            console.debug('[Ark Page1 Guard] Blocked host ark-card-trigger without final confirm');
-            return;
-          }
-          if (!isGenerating && !window.confirm('Xác nhận hoàn tất tạo nhân vật và bắt đầu?')) {
-            return;
-          }
-        }
         if (summaryText) {
           dispatchLkpChoiceAction(summaryText, isGenerating ? 'fill' : 'send');
         } else if (e.data.varsChanged && hasVarDependentContent && onRequestVarRefresh) {
@@ -6193,17 +5171,6 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
         if (payloadText) {
           const requestedMode: LkpChoiceMode =
             e.data.mode === 'fill' || isGenerating ? 'fill' : 'send';
-          const isCreatorPayload = /\[Khởi tạo nhân vật\s*\/\s*Thiết lập mở đầu\]/i.test(payloadText);
-          if (requestedMode !== 'fill' && (isPage1Capped || isCreatorPayload)) {
-            const lastFloatAt = (window as unknown as { __arkLastFloatingWidgetClickAt?: number }).__arkLastFloatingWidgetClickAt || 0;
-            if (Date.now() - lastFloatAt < 2000 || e.data.fromFinalConfirm !== true) {
-              console.debug('[Ark Page1 Guard] Blocked host ark-card-send without final confirm:', payloadText.slice(0, 80));
-              return;
-            }
-            if (!window.confirm('Xác nhận hoàn tất tạo nhân vật và bắt đầu?')) {
-              return;
-            }
-          }
           dispatchLkpChoiceAction(payloadText, requestedMode);
         }
       }
@@ -6214,7 +5181,6 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
     instanceId,
     isGenerating,
     isSillyTavernCard,
-    isPage1Capped,
     hasVarDependentContent,
     onTriggerAi,
     onUpdateMessage,
@@ -6228,13 +5194,9 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
           ref={iframeRef}
           title="Trình khởi tạo tương tác Character Card"
           sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
-          scrolling="no"
           srcDoc={srcDoc}
-          style={{
-            height: `${frameHeight}px`,
-            overflow: 'hidden',
-          }}
-          className="relative z-20 block w-full overflow-hidden border-0 bg-transparent pointer-events-auto transition-[height] duration-150 ease-out"
+          style={{ height: `${frameHeight}px` }}
+          className="relative z-20 block w-full border-0 bg-transparent pointer-events-auto transition-[height] duration-150 ease-out"
         />
       </div>
     );
@@ -6249,22 +5211,22 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
       }}
       className={
         isModalOpen
-          ? 'fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/82 p-0.5 pt-[max(0.25rem,env(safe-area-inset-top))] pb-[max(0.25rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:p-5 pointer-events-auto'
-          : 'relative z-20 my-1.5 -mx-1 w-[calc(100%+0.5rem)] min-w-0 max-w-[calc(100%+0.5rem)] sm:my-2 sm:mx-0 sm:w-full sm:max-w-full overflow-hidden pointer-events-auto'
+          ? 'fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/82 p-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:p-5 pointer-events-auto'
+          : 'relative z-20 my-2 w-full min-w-0 max-w-full overflow-visible pointer-events-auto'
       }
     >
       <div
         className={
           isModalOpen
-            ? 'flex h-[96dvh] max-h-[96dvh] sm:h-[92dvh] sm:max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-xl sm:rounded-2xl border border-sky-400/35 bg-[#0b1220] shadow-[0_24px_70px_rgba(2,6,23,0.92)]'
-            : 'relative w-full min-w-0 max-w-full overflow-hidden rounded-lg sm:rounded-xl border border-slate-700/45 bg-slate-950/30'
+            ? 'flex h-[92dvh] max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-sky-400/35 bg-[#0b1220] shadow-[0_24px_70px_rgba(2,6,23,0.92)]'
+            : 'relative w-full min-w-0 max-w-full overflow-visible rounded-xl border border-slate-700/45 bg-slate-950/30'
         }
       >
         <div
           className={
             isModalOpen
-              ? 'flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#101a2e] px-2.5 py-1.5 sm:px-3.5 sm:py-2'
-              : 'flex items-center justify-end px-1.5 pt-1 pb-0.5 sm:px-2 sm:pt-1.5'
+              ? 'flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#101a2e] px-3.5 py-2'
+              : 'flex items-center justify-end px-2 pt-1.5 pb-0.5'
           }
         >
           {isModalOpen && (
@@ -6310,42 +5272,23 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
             )}
           </button>
         </div>
-        {isModalOpen ? (
-          <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-            <iframe
-              ref={iframeRef}
-              title="Trình khởi tạo tương tác Character Card"
-              sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
-              scrolling="no"
-              srcDoc={srcDoc}
-              style={{
-                height: `${Math.max(frameHeight, 480)}px`,
-                minHeight: '100%',
-                width: '100%',
-                minWidth: '100%',
-                maxWidth: '100%',
-                overflow: 'hidden',
-              }}
-              className="relative z-20 block overflow-hidden border-0 bg-transparent pointer-events-auto"
-            />
-          </div>
-        ) : (
-          <iframe
-            ref={iframeRef}
-            title="Trình khởi tạo tương tác Character Card"
-            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
-            scrolling="no"
-            srcDoc={srcDoc}
-            style={{
-              height: `${frameHeight}px`,
-              width: '100%',
-              minWidth: '100%',
-              maxWidth: '100%',
-              overflow: 'hidden',
-            }}
-            className="relative z-20 block overflow-hidden rounded-b-xl border-0 bg-transparent pointer-events-auto transition-[height] duration-150 ease-out"
-          />
-        )}
+        <iframe
+          ref={iframeRef}
+          title="Trình khởi tạo tương tác Character Card"
+          sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
+          srcDoc={srcDoc}
+          style={{
+            height: isModalOpen ? '100%' : `${frameHeight}px`,
+            width: '100%',
+            minWidth: '100%',
+            maxWidth: '100%',
+          }}
+          className={
+            isModalOpen
+              ? 'relative z-20 block min-h-0 flex-1 border-0 bg-transparent pointer-events-auto'
+              : 'relative z-20 block rounded-b-xl border-0 bg-transparent pointer-events-auto transition-[height] duration-150 ease-out'
+          }
+        />
       </div>
     </div>
   );
@@ -9604,28 +8547,7 @@ export const ChatMessage = memo(function ChatMessage({
     getTavernHelperVarsVersion,
     getTavernHelperVarsVersion,
   );
-  const tavernScriptsVersion = useSyncExternalStore(
-    subscribeTavernHelperScripts,
-    getTavernHelperScriptsVersion,
-    getTavernHelperScriptsVersion,
-  );
   const [cardVarRefreshTick, setCardVarRefreshTick] = useState(0);
-
-  const page1ScriptAnalysis = useMemo(
-    () => findPage1UiTavernHelperScripts(turn.assistant || ''),
-    [turn.assistant, tavernScriptsVersion],
-  );
-  const filteredPage1Scripts = useMemo(
-    () =>
-      filterPage1IframeTavernScripts(
-        page1ScriptAnalysis.scriptsToRun,
-        turn.assistant || '',
-      ),
-    [page1ScriptAnalysis.scriptsToRun, turn.assistant],
-  );
-  const shouldRenderPage1ScriptIframe =
-    page1ScriptAnalysis.shouldRenderIframe &&
-    filteredPage1Scripts.allowed.length > 0;
 
   const hasVarDependentCardContent = useMemo(() => {
     const raw = `${parsedAi.mainText || ''}\n${turn.assistant || ''}`;
@@ -9668,7 +8590,6 @@ export const ChatMessage = memo(function ChatMessage({
     const { text: regexApplied } = applyCardDisplayRegexFirst(
       baseText,
       cardRegexRules,
-      { depth: safePage === 0 ? 0 : undefined, ignoreDepth: true },
     );
     const resolved =
       hasVarDependentCardContent || regexApplied.includes('{{')
@@ -9687,7 +8608,6 @@ export const ChatMessage = memo(function ChatMessage({
     effectiveVarsVersion,
     liveCardMacroNames,
     cardRegexRules,
-    safePage,
   ]);
 
   const charMatcher = useMemo(
@@ -9716,10 +8636,7 @@ export const ChatMessage = memo(function ChatMessage({
             )
           : turn.assistant;
       const { text: rawRegexApplied, transformedByCardRegex } =
-        applyCardDisplayRegexFirst(rawVarSub, cardRegexRules, {
-          depth: safePage === 0 ? 0 : undefined,
-          ignoreDepth: true,
-        });
+        applyCardDisplayRegexFirst(rawVarSub, cardRegexRules);
       const rawFinal =
         hasVarDependentCardContent || rawRegexApplied.includes('{{')
           ? substituteDisplayCardMacros(
@@ -9755,10 +8672,7 @@ export const ChatMessage = memo(function ChatMessage({
             )
           : turn.assistant;
       const { text: regexFallback, transformedByCardRegex } =
-        applyCardDisplayRegexFirst(varSub, cardRegexRules, {
-          depth: safePage === 0 ? 0 : undefined,
-          ignoreDepth: true,
-        });
+        applyCardDisplayRegexFirst(varSub, cardRegexRules);
       const finalFallback =
         hasVarDependentCardContent || regexFallback.includes('{{')
           ? substituteDisplayCardMacros(
@@ -9780,19 +8694,6 @@ export const ChatMessage = memo(function ChatMessage({
         );
       }
     }
-
-    // Page 1 (first_mes) TavernHelper Script Bridge:
-    // If a V3 card uses a placeholder tag (e.g. <Tạo nhân vật khởi đầu>) rendered dynamically
-    // by TavernHelper Scripts via CHARACTER_MESSAGE_RENDERED / .mes_text / setChatMessages,
-    // mount the Page 1 sandbox iframe with a compatible #chat > .mes[mesid="0"] > .mes_text DOM.
-    if (
-      safePage === 0 &&
-      isSillyTavernCard &&
-      turn.assistant &&
-      shouldRenderPage1ScriptIframe
-    ) {
-      return `<p>${escapeHtml(turn.assistant)}</p>`;
-    }
     return null;
   }, [
     showRawTags,
@@ -9806,51 +8707,15 @@ export const ChatMessage = memo(function ChatMessage({
     isSillyTavernCard,
     liveCardMacroNames,
     cardRegexRules,
-    safePage,
-    shouldRenderPage1ScriptIframe,
   ]);
 
   useEffect(() => {
     const content = regexFilteredMainText || turn.assistant || '';
-    const activeCardRules =
-      Array.isArray(cardRegexRules) && cardRegexRules.length > 0
-        ? cardRegexRules
-        : getActiveCardRegexRules();
     console.log('[CardRender]', {
       hasIframe: Boolean(interactiveCardIframeHtml),
       rawSnippet: content.slice(0, 300),
-      regexCount: activeCardRules.length,
-      regexRules: activeCardRules.map((r) => ({
-        name: r.scriptName,
-        findRegex: r.findRegex,
-        enabled: r.enabled,
-        scope: r.scope,
-        placement: r.placement,
-      })),
     });
-    if (page1ScriptAnalysis.summary.length > 0) {
-      console.log(
-        `[CardRender] TavernHelper Scripts (${page1ScriptAnalysis.summary.length}):`,
-        page1ScriptAnalysis.summary.map((s) => ({
-          name: s.name,
-          enabled: s.enabled,
-          hasHtml: s.hasHtml,
-          hasCreatorTag: s.hasCreatorTag,
-          matchesPlaceholder: s.matchesPlaceholder,
-          listensRender: s.listensMessageRendered,
-          domOrChat: s.touchesDomOrChat,
-          len: s.contentLength,
-        })),
-      );
-    }
-  }, [
-    interactiveCardIframeHtml,
-    regexFilteredMainText,
-    turn.assistant,
-    cardRegexRules,
-    stRegexVersion,
-    page1ScriptAnalysis,
-  ]);
+  }, [interactiveCardIframeHtml, regexFilteredMainText, turn.assistant]);
 
   // Detect Kính Giới V2.1 (lkp-*) HTML/CSS produced by SillyTavern Regex
   // Extract legacy [Thế giới song song] & ALL Ark Lite FateUI cards (WeChat, Bank, News, Dashboard, etc.)
@@ -10804,17 +9669,9 @@ export const ChatMessage = memo(function ChatMessage({
       {/* AI Response Box */}
       <article
         ref={aiArticleRef}
-        className={`${storyCardSurfaceClass} [backdrop-filter:none] [-webkit-backdrop-filter:none] rounded-2xl ${
-          interactiveCardIframeHtml && isSillyTavernCard
-            ? 'px-1.5 py-3 sm:p-6'
-            : 'p-4 sm:p-6'
-        }`}
+        className={`${storyCardSurfaceClass} [backdrop-filter:none] [-webkit-backdrop-filter:none] rounded-2xl p-4 sm:p-6`}
       >
-        <div
-          className={`mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3 ${
-            interactiveCardIframeHtml && isSillyTavernCard ? 'px-2 sm:px-0' : ''
-          }`}
-        >
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
           <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-400">
             <span className="font-semibold text-sky-300">Lượt trả lời</span>
             <span aria-hidden="true">·</span>
@@ -11055,14 +9912,7 @@ export const ChatMessage = memo(function ChatMessage({
                       turnId={turn.id}
                       isGenerating={isGenerating}
                       isSillyTavernCard={isSillyTavernCard}
-                      isPage1={safePage === 0}
                       hasVarDependentContent={hasVarDependentCardContent}
-                      rawMessageText={turn.assistant || ''}
-                      page1TavernScripts={
-                        safePage === 0 && isSillyTavernCard && shouldRenderPage1ScriptIframe
-                          ? filteredPage1Scripts.allowed
-                          : undefined
-                      }
                       onTriggerAi={onContinueCurrent}
                       onUpdateMessage={onCardUpdateMessage}
                       onRequestVarRefresh={() => setCardVarRefreshTick((n) => n + 1)}
