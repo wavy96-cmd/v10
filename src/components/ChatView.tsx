@@ -224,6 +224,10 @@ import {
 import { ChatInput, type ChatInputHandle } from './ChatInput';
 import { ChatMessage } from './ChatMessage';
 import { ResolvedAvatarImage } from './ResolvedAvatarImage';
+import {
+  buildGreetingPreviewText,
+  detectInteractiveCardHtmlMarkup,
+} from '../utils/sillyTavernCard';
 
 const PAGE_SCROLL_SESSION_KEY = 'ARK_LITE_PAGE_SCROLL_V1';
 const MAX_SAVED_PAGE_SCROLLS = 400;
@@ -588,6 +592,7 @@ interface ChatViewProps {
   memoryBackfillProgress?: MemoryBackfillProgress | null;
   onStartMemoryBackfill?: (options?: { forceOverwrite?: boolean }) => void;
   onStopMemoryBackfill?: () => void;
+  onSwitchCardGreeting?: (greetingIndex: number) => void;
 }
 
 export const ChatView = memo(function ChatView({
@@ -706,6 +711,7 @@ export const ChatView = memo(function ChatView({
   memoryBackfillProgress = null,
   onStartMemoryBackfill,
   onStopMemoryBackfill,
+  onSwitchCardGreeting,
 }: ChatViewProps) {
   const draftScopeKey = appState.activeStoryCompanionId || 'main';
   const activeStPresetSummary = useMemo(
@@ -6573,6 +6579,114 @@ export const ChatView = memo(function ChatView({
               </div>
             )}
           </div>
+
+      {/* SillyTavern Card Alternate Greetings Switcher (Page 1 before first player turn) */}
+      {(() => {
+        const cardMeta = appState.world?.characterCard;
+        const altGreetings = Array.isArray(cardMeta?.alternateGreetings)
+          ? cardMeta!.alternateGreetings
+          : [];
+        if (
+          !cardMeta ||
+          !onSwitchCardGreeting ||
+          safePage !== 0 ||
+          turns.length !== 1 ||
+          altGreetings.length === 0
+        ) {
+          return null;
+        }
+        const allGreetings = [cardMeta.firstMes || '', ...altGreetings];
+        const totalGreetings = allGreetings.length;
+        const activeIdx = Math.max(
+          0,
+          Math.min(totalGreetings - 1, cardMeta.activeGreetingIndex ?? 0),
+        );
+        const activeRaw = allGreetings[activeIdx] || '';
+        const isInteractiveGreeting = detectInteractiveCardHtmlMarkup(activeRaw);
+
+        return (
+          <div
+            data-card-greeting-switcher="true"
+            className={`${storyPanelSurfaceClass} mb-3 rounded-2xl border border-violet-400/25 p-2.5 sm:p-3`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <Sparkles className="h-4 w-4 shrink-0 text-violet-300" />
+                <span className="text-xs font-bold text-violet-100">
+                  Lời chào mở đầu (Greeting {activeIdx + 1}/{totalGreetings})
+                </span>
+                {isInteractiveGreeting && (
+                  <span className="rounded-md border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200">
+                    Khung tạo nhân vật HTML
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={isGenerating}
+                  onClick={() =>
+                    onSwitchCardGreeting(
+                      (activeIdx - 1 + totalGreetings) % totalGreetings,
+                    )
+                  }
+                  aria-label="Lời mở đầu trước"
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-white/[0.06] px-2.5 text-xs font-semibold text-slate-200 ring-1 ring-inset ring-white/[0.1] transition hover:bg-white/[0.12] hover:text-white active:scale-[0.98] disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Trước</span>
+                </button>
+
+                <select
+                  aria-label="Chọn kịch bản lời chào mở đầu"
+                  disabled={isGenerating}
+                  value={activeIdx}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    if (Number.isFinite(next)) {
+                      onSwitchCardGreeting(next);
+                    }
+                  }}
+                  className="min-h-[34px] max-w-[190px] cursor-pointer truncate rounded-lg bg-[#0d1524] px-2.5 text-xs font-semibold text-violet-100 ring-1 ring-inset ring-violet-400/35 focus:outline-none focus:ring-violet-400/70 sm:max-w-[280px]"
+                >
+                  {allGreetings.map((g, idx) => {
+                    const hasUi = detectInteractiveCardHtmlMarkup(g);
+                    const preview = buildGreetingPreviewText(
+                      g,
+                      48,
+                      cardMeta.regexRules,
+                    );
+                    return (
+                      <option
+                        key={idx}
+                        value={idx}
+                        className="bg-[#111c30] text-slate-100"
+                      >
+                        {idx === 0 ? `Gốc (#0)` : `Greeting #${idx}`}
+                        {hasUi ? ' [UI]' : ''} — {preview}
+                      </option>
+                    );
+                  })}
+                </select>
+
+                <button
+                  type="button"
+                  disabled={isGenerating}
+                  onClick={() =>
+                    onSwitchCardGreeting((activeIdx + 1) % totalGreetings)
+                  }
+                  aria-label="Lời mở đầu tiếp theo"
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-white/[0.06] px-2.5 text-xs font-semibold text-slate-200 ring-1 ring-inset ring-white/[0.1] transition hover:bg-white/[0.12] hover:text-white active:scale-[0.98] disabled:opacity-40"
+                >
+                  <span className="hidden sm:inline">Sau</span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Turn Content */}
       <div ref={readingFrameRef} className="scroll-mt-4">

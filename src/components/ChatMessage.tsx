@@ -60,9 +60,11 @@ import {
   type KinhGioiSkinId,
 } from '../utils/sillyTavernPreset';
 import { StoryBeatImageCard } from './StoryBeatImageCard';
+import { repairCardInteractiveHtml } from '../utils/sillyTavernCard';
 import {
   FateUiRenderer,
   hasFateUiMarkup,
+  normalizeTripleColonBoundaries,
   splitStoryIntoFateUiSegments,
   stripTechnicalAiTags,
   type StoryFateUiSegment,
@@ -1743,14 +1745,18 @@ function extractAndTransformCardScripts(cardHtml: string): {
   };
 }
 
-function prepareInteractiveCardHtmlForIframe(rawText: string): string {
+function prepareInteractiveCardHtmlForIframe(
+  rawText: string,
+  isSillyTavernCard = false,
+): string {
   if (!rawText) return '';
   const unwrappedText = unwrapInlineSrcdocIframes(unwrapFencedCardHtml(rawText));
+  const repairedText = repairCardInteractiveHtml(unwrappedText).html;
 
   // Mask raw <script> and <style> first so internal tag stripping / unsafe tag cleanup
   // NEVER touches JS code strings or CSS rules inside the card.
   const scriptStyleProtected: string[] = [];
-  let working = unwrappedText.replace(
+  let working = repairedText.replace(
     /<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
     (full) => {
       const idx = scriptStyleProtected.length;
@@ -1759,12 +1765,23 @@ function prepareInteractiveCardHtmlForIframe(rawText: string): string {
     },
   );
 
-  working = sanitizeLeakedDisplayMarkers(
-    stripArkInternalTagsForLkp(working)
+  // For SillyTavern Character Cards, preserve interactive HTML/Setup UI tags verbatim
+  // and ONLY strip ARK-internal reasoning/choice tags.
+  if (isSillyTavernCard) {
+    working = working
       .replace(/<!--\s*lk_[\s\S]*?-->/gi, '')
-      .replace(/<(lk_cot|lk_review|lk_choices)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
-      .replace(/<(lk_cot|lk_review|lk_choices)\b[^>]*>[\s\S]*$/gi, ''),
-  )
+      .replace(/<(lk_cot|lk_review|lk_choices|mvu_state)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+      .replace(/<(lk_cot|lk_review|lk_choices)\b[^>]*>[\s\S]*$/gi, '');
+  } else {
+    working = sanitizeLeakedDisplayMarkers(
+      stripArkInternalTagsForLkp(working)
+        .replace(/<!--\s*lk_[\s\S]*?-->/gi, '')
+        .replace(/<(lk_cot|lk_review|lk_choices)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+        .replace(/<(lk_cot|lk_review|lk_choices)\b[^>]*>[\s\S]*$/gi, ''),
+    );
+  }
+
+  working = working
     // Convert any remaining <Tổng kết>...</Tổng kết> (not already transformed by card regex) into a clean summary card
     .replace(TURN_SUMMARY_TAG_RE, (_full, inner: string) =>
       renderTurnSummaryBlockHtml(inner, 'iframe'),
@@ -3323,7 +3340,38 @@ function buildInteractiveCardSrcDoc(
     getButtonEvent: window.getButtonEvent
   };
 
-  // Lightweight Mvu shim for cards checking window.Mvu
+  // Lightweight Mvu shim for cards checking window.Mvu or global registerMvuSchema
+  if (typeof window.registerMvuSchema === 'undefined') {
+    window.registerMvuSchema = function(schema) {
+      window.__arkActiveMvuSchema = schema;
+      return Promise.resolve(schema);
+    };
+  }
+  if (typeof window.unregisterMvuSchema === 'undefined') {
+    window.unregisterMvuSchema = function() {
+      window.__arkActiveMvuSchema = null;
+    };
+  }
+  if (typeof window.getMvuSchema === 'undefined') {
+    window.getMvuSchema = function() {
+      return window.__arkActiveMvuSchema || null;
+    };
+  }
+  if (typeof window.errorCatched === 'undefined') {
+    window.errorCatched = function(fn) {
+      return function() {
+        try {
+          var res = fn.apply(this, arguments);
+          if (res && typeof res.catch === 'function') {
+            return res.catch(function(e) { console.warn('[Card errorCatched]', e); });
+          }
+          return res;
+        } catch (e) {
+          console.warn('[Card errorCatched]', e);
+        }
+      };
+    };
+  }
   if (typeof window.Mvu === 'undefined') {
     window.Mvu = {
       events: {
@@ -3332,6 +3380,9 @@ function buildInteractiveCardSrcDoc(
         VARIABLE_UPDATE_ENDED: 'mvu_variable_update_ended',
         SINGLE_VARIABLE_UPDATED: 'mvu_single_variable_updated'
       },
+      registerMvuSchema: window.registerMvuSchema,
+      unregisterMvuSchema: window.unregisterMvuSchema,
+      getMvuSchema: window.getMvuSchema,
       getMvuData: function() {
         return { stat_data: Object.assign({}, window.__cardVars) };
       },
@@ -3362,6 +3413,10 @@ function buildInteractiveCardSrcDoc(
       }
     };
   }
+  if (typeof window.getMvuData === 'undefined') window.getMvuData = window.Mvu.getMvuData;
+  if (typeof window.replaceMvuData === 'undefined') window.replaceMvuData = window.Mvu.replaceMvuData;
+  if (typeof window.getMvuVariable === 'undefined') window.getMvuVariable = window.Mvu.getMvuVariable;
+  if (typeof window.setMvuVariable === 'undefined') window.setMvuVariable = window.Mvu.setMvuVariable;
 
   // Expose real Lodash (_) from parent window when available; fallback to lightweight shim otherwise
   if (typeof window._ === 'undefined' && _realParentWin && _realParentWin._) {
@@ -4789,6 +4844,12 @@ function buildInteractiveCardSrcDoc(
   window.addEventListener('load', function() {
     hideReadOnlyBadges();
     reportHeight();
+  });
+  window.addEventListener('resize', function() {
+    reportHeight();
+  });
+  window.addEventListener('orientationchange', function() {
+    window.setTimeout(reportHeight, 140);
   });
 })();
 </script>`;
@@ -7228,12 +7289,7 @@ function normalizeFateUiLineBoundaries(input: string): string {
       .replace(/(<\/fate_ui\s*>)/gi, '\n$1\n');
   }
   if (out.includes(':::')) {
-    out = out
-      .replace(/([^\n])[ \t]*(:::[a-zA-Z0-9_-]+)/g, '$1\n$2')
-      .replace(/^([ \t]*:::[a-zA-Z0-9_-]+)[ \t]+(.+)$/gm, '$1\n$2')
-      .replace(/^(.+?)[ \t]*:::[ \t]*$/gm, (_m, before: string) =>
-        before.trim() ? `${before}\n:::` : ':::',
-      );
+    out = normalizeTripleColonBoundaries(out);
   }
   return out;
 }
@@ -8015,7 +8071,7 @@ function splitStoryTextForMiddleSlot(text: string): [string, string] {
     if (/<\/fate_ui\s*>/i.test(trimmed)) {
       inFateUiBlock = false;
     }
-    if (/^:::[a-zA-Z0-9_-]+/.test(trimmed)) {
+    if (/^:::(?:[ \t]*system\b|[a-zA-Z0-9_-]+)/i.test(trimmed)) {
       inTripleColonBlock = true;
     }
     if (/^:::\s*$/.test(trimmed)) {
@@ -8469,7 +8525,9 @@ export const ChatMessage = memo(function ChatMessage({
   const hasVarDependentCardContent = useMemo(() => {
     const raw = `${parsedAi.mainText || ''}\n${turn.assistant || ''}`;
     if (
-      /\{\{\s*(?:(?:get|set|add)(?:global)?var\s*::|random\s*:)/i.test(raw)
+      /\{\{\s*(?:(?:get|set|add)(?:global)?var\s*::|random\s*:|user\s*\}|char\s*\})/i.test(
+        raw,
+      )
     ) {
       return true;
     }
@@ -8483,17 +8541,41 @@ export const ChatMessage = memo(function ChatMessage({
     [stRegexVersion],
   );
 
+  const liveCardMacroNames = useMemo(() => {
+    if (!isSillyTavernCard) return undefined;
+    const snap = getLiveArkCardContextSnapshot();
+    return {
+      userName: snap?.name1 && snap.name1 !== 'Người chơi' ? snap.name1 : undefined,
+      charName: snap?.name2 || undefined,
+    };
+  }, [isSillyTavernCard, effectiveVarsVersion, turn.id]);
+
   const regexFilteredMainText = useMemo(() => {
     if (showRawTags) return parsedAi.mainText;
     const baseText = hasVarDependentCardContent
-      ? substituteDisplayCardMacros(parsedAi.mainText, readStoredTavernHelperVars())
+      ? substituteDisplayCardMacros(
+          parsedAi.mainText,
+          readStoredTavernHelperVars(),
+          liveCardMacroNames,
+        )
       : parsedAi.mainText;
     const regexApplied = applySillyTavernRegexRules(baseText, 'display');
     const resolved = hasVarDependentCardContent
-      ? substituteDisplayCardMacros(regexApplied, readStoredTavernHelperVars())
+      ? substituteDisplayCardMacros(
+          regexApplied,
+          readStoredTavernHelperVars(),
+          liveCardMacroNames,
+        )
       : regexApplied;
     return sanitizeLeakedDisplayMarkers(resolved, true);
-  }, [parsedAi.mainText, showRawTags, stRegexVersion, hasVarDependentCardContent, effectiveVarsVersion]);
+  }, [
+    parsedAi.mainText,
+    showRawTags,
+    stRegexVersion,
+    hasVarDependentCardContent,
+    effectiveVarsVersion,
+    liveCardMacroNames,
+  ]);
 
   const charMatcher = useMemo(
     () => buildCharacterMatcher(knownCharacterKeys, mcNameKey),
@@ -8503,35 +8585,60 @@ export const ChatMessage = memo(function ChatMessage({
   const interactiveCardIframeHtml = useMemo<string | null>(() => {
     if (showRawTags || isEditingAi || isStreamingCurrentPage) return null;
 
-    // When an active Character Card has scoped regexRules, run display regexes on the full raw
-    // turn.assistant FIRST (before parseStoryTurnStream strips/moves card-owned XML/tag blocks)
-    // so markers alongside `<div data-fv="hud"></div>` always get transformed into startup HTML.
-    if (turn.assistant && getActiveCardRegexRules().length > 0) {
+    // For SillyTavern Character Cards (especially Page 1 first_mes / Setup UIs) OR whenever
+    // card-scoped regex rules are active, run display macros & display regexes directly on the
+    // raw turn.assistant FIRST (before parseStoryTurnStream strips/alters any HTML/<style>/<script>).
+    if (
+      turn.assistant &&
+      (isSillyTavernCard || getActiveCardRegexRules().length > 0)
+    ) {
       const rawVarSub = hasVarDependentCardContent
-        ? substituteDisplayCardMacros(turn.assistant, readStoredTavernHelperVars())
+        ? substituteDisplayCardMacros(
+            turn.assistant,
+            readStoredTavernHelperVars(),
+            liveCardMacroNames,
+          )
         : turn.assistant;
       const rawRegexApplied = applySillyTavernRegexRules(rawVarSub, 'display');
       const rawFinal = hasVarDependentCardContent
-        ? substituteDisplayCardMacros(rawRegexApplied, readStoredTavernHelperVars())
+        ? substituteDisplayCardMacros(
+            rawRegexApplied,
+            readStoredTavernHelperVars(),
+            liveCardMacroNames,
+          )
         : rawRegexApplied;
       if (hasInteractiveCardMarkup(rawFinal, isSillyTavernCard)) {
-        return prepareInteractiveCardHtmlForIframe(rawFinal);
+        return prepareInteractiveCardHtmlForIframe(rawFinal, isSillyTavernCard);
       }
     }
 
     if (hasInteractiveCardMarkup(regexFilteredMainText, isSillyTavernCard)) {
-      return prepareInteractiveCardHtmlForIframe(regexFilteredMainText);
+      return prepareInteractiveCardHtmlForIframe(
+        regexFilteredMainText,
+        isSillyTavernCard,
+      );
     }
     if (turn.assistant) {
       const varSub = hasVarDependentCardContent
-        ? substituteDisplayCardMacros(turn.assistant, readStoredTavernHelperVars())
+        ? substituteDisplayCardMacros(
+            turn.assistant,
+            readStoredTavernHelperVars(),
+            liveCardMacroNames,
+          )
         : turn.assistant;
       const regexFallback = applySillyTavernRegexRules(varSub, 'display');
       const finalFallback = hasVarDependentCardContent
-        ? substituteDisplayCardMacros(regexFallback, readStoredTavernHelperVars())
+        ? substituteDisplayCardMacros(
+            regexFallback,
+            readStoredTavernHelperVars(),
+            liveCardMacroNames,
+          )
         : regexFallback;
       if (hasInteractiveCardMarkup(finalFallback, isSillyTavernCard)) {
-        return prepareInteractiveCardHtmlForIframe(finalFallback);
+        return prepareInteractiveCardHtmlForIframe(
+          finalFallback,
+          isSillyTavernCard,
+        );
       }
     }
     return null;
@@ -8545,6 +8652,7 @@ export const ChatMessage = memo(function ChatMessage({
     effectiveVarsVersion,
     stRegexVersion,
     isSillyTavernCard,
+    liveCardMacroNames,
   ]);
 
   useEffect(() => {

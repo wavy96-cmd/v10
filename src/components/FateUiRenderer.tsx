@@ -116,13 +116,59 @@ export function stripTechnicalAiTags(raw: string): string {
   return out.replace(/\n{3,}/g, '\n\n').trim();
 }
 
+const KNOWN_TRIPLE_COLON_TYPES_RE_SRC =
+  'wechat|notification|notify|system|alert|notice|bank|contract|document|forum|lkn|long_khong|weibo|dashboard|stats|backend|hau_dai|tangyuan|thangyuan|thang|thang_vien|zhagao|cao|banh_ran|news|novel|novel_chapter|manuscript|chat|qq|sms|call|email|moments|qzone|trending|breaking|newspaper|schedule|grade|medical|order|meeting|fate_ui|card';
+
+const TRIPLE_COLON_OPEN_INLINE_RE = new RegExp(
+  `([^\\n])[ \\t]*((?<!:):::(?!:)(?:${KNOWN_TRIPLE_COLON_TYPES_RE_SRC})\\b)`,
+  'gi',
+);
+const TRIPLE_COLON_OPEN_WITH_TEXT_RE = new RegExp(
+  `^([ \\t]*(?<!:):::(?!:)(?:${KNOWN_TRIPLE_COLON_TYPES_RE_SRC})\\b)[ \\t]+(.+)$`,
+  'gim',
+);
+const TRIPLE_COLON_CLOSE_INLINE_RE = new RegExp(
+  `([^\\n])[ \\t]*(?<!:):::(?!:)(?![ \\t]*(?:${KNOWN_TRIPLE_COLON_TYPES_RE_SRC})\\b)[ \\t]*`,
+  'gi',
+);
+const TRIPLE_COLON_CLOSE_LEADING_TEXT_RE =
+  /^([ \t]*)(?<!:):::(?!:)[ \t]+(?!notification\b|system\b)(.+)$/gim;
+
+export function normalizeTripleColonBoundaries(input: string): string {
+  if (!input || !input.includes(':::')) return input;
+  let out = input
+    // Tự động xuống dòng trước `::: system` / `:::system` nếu dính liền cuối câu & chuẩn hóa khoảng trắng sau `:::`
+    .replace(/([^\n])[ \t]*(?<!:):::(?!:)[ \t]*(system)\b/gi, '$1\n:::$2')
+    .replace(/^([ \t]*)(?<!:):::(?!:)[ \t]+(system)\b/gim, '$1:::$2')
+    // Giữ nguyên tách dòng cho các khối mở `:::type` (bao gồm `:::notification`)
+    .replace(TRIPLE_COLON_OPEN_INLINE_RE, '$1\n$2')
+    .replace(TRIPLE_COLON_OPEN_WITH_TEXT_RE, '$1\n$2');
+
+  // Tự động xuống dòng trước và sau dấu đóng `:::` nếu dính liền cuối câu hoặc dính câu tiếp theo
+  out = out
+    .replace(
+      TRIPLE_COLON_CLOSE_INLINE_RE,
+      (match: string, prev: string, offset: number, full: string) => {
+        const nextIdx = offset + match.length;
+        const nextChar = nextIdx < full.length ? full[nextIdx] : '';
+        const needAfter =
+          nextChar !== '' && nextChar !== '\n' && nextChar !== '\r';
+        return `${prev}\n:::${needAfter ? '\n' : ''}`;
+      },
+    )
+    .replace(TRIPLE_COLON_CLOSE_LEADING_TEXT_RE, '$1:::\n$2');
+
+  return out;
+}
+
 export function hasFateUiMarkup(raw: string): boolean {
   if (!raw) return false;
   if (
     /<\/?(?:fate_ui|novel_chapter)\b/i.test(raw) ||
     /(?:^|\n)[ \t]*:::(?:wechat|notification|notify|bank|contract|forum|lkn|weibo|dashboard|tangyuan|thangyuan|zhagao|novel|novel_chapter|manuscript)\b/i.test(
       raw,
-    )
+    ) ||
+    /(?<!:):::(?!:)[ \t]*system\b/i.test(raw)
   ) {
     return true;
   }
@@ -150,12 +196,7 @@ function normalizeFateUiBoundaries(input: string): string {
       .replace(/(<\/novel_chapter\s*>)/gi, '\n$1\n');
   }
   if (out.includes(':::')) {
-    out = out
-      .replace(/([^\n])[ \t]*(:::[a-zA-Z0-9_-]+)/g, '$1\n$2')
-      .replace(/^([ \t]*:::[a-zA-Z0-9_-]+)[ \t]+(.+)$/gm, '$1\n$2')
-      .replace(/^(.+?)[ \t]*:::[ \t]*$/gm, (_m, before: string) =>
-        before.trim() ? `${before}\n:::` : ':::',
-      );
+    out = normalizeTripleColonBoundaries(out);
   }
   return out;
 }

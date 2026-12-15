@@ -4207,15 +4207,42 @@ export function writeStoredTavernHelperVars(vars: Record<string, unknown>): void
   writeStoredTavernVars(vars);
 }
 
+export function extractMacroInitializedVars(
+  text: string,
+  baseVars?: Record<string, unknown>,
+): Record<string, unknown> {
+  const input = String(text || '');
+  const cloned = deepCloneCardVars(baseVars);
+  if (
+    !input ||
+    !/\{\{\s*(?:set|add)(?:global)?var\s*::/i.test(input)
+  ) {
+    return cloned;
+  }
+  const varMap = createMacroVarMapFromRecord(cloned);
+  evaluateVariableMacrosPass(input, varMap, 'execute');
+  for (const [k, v] of varMap.entries()) {
+    if (!k) continue;
+    if (k.includes('.') || k.startsWith('/')) {
+      setCardVarAtPath(cloned, k, v, { preferFlatIfPresent: true });
+    } else {
+      cloned[k] = v;
+    }
+  }
+  return cloned;
+}
+
 export function substituteDisplayCardMacros(
   text: string,
   vars?: Record<string, unknown>,
+  macroNames?: { userName?: string; charName?: string },
 ): string {
   const input = String(text || '');
-  if (
-    !input ||
-    !/\{\{\s*(?:(?:get|set|add)(?:global)?var\s*::|random\s*:)/i.test(input)
-  ) {
+  const hasVarMacro = /\{\{\s*(?:(?:get|set|add)(?:global)?var\s*::|random\s*:)/i.test(
+    input,
+  );
+  const hasNameMacro = /\{\{\s*(?:user|char)\s*\}\}|<(?:USER|BOT)>/i.test(input);
+  if (!input || (!hasVarMacro && !hasNameMacro)) {
     return input;
   }
   const sourceVars = vars ?? readStoredTavernVars();
@@ -4229,11 +4256,22 @@ export function substituteDisplayCardMacros(
       return `\uE007ARKSCR_${idx}\uE008`;
     },
   );
-  const varMap = createMacroVarMapFromRecord(sourceVars);
-  const pass1 = evaluateVariableMacrosPass(masked, varMap, 'execute');
-  const resolved = evaluateVariableMacrosPass(pass1, varMap, 'resolve_only');
-  if (scriptBlocks.length === 0) return resolved;
-  return resolved.replace(
+  let working = masked;
+  const trimmedChar = (macroNames?.charName || '').trim();
+  const trimmedUser = (macroNames?.userName || '').trim();
+  if (trimmedChar) {
+    working = working.replace(/\{\{\s*char\s*\}\}|<BOT>/gi, trimmedChar);
+  }
+  if (trimmedUser) {
+    working = working.replace(/\{\{\s*user\s*\}\}|<USER>/gi, trimmedUser);
+  }
+  if (hasVarMacro) {
+    const varMap = createMacroVarMapFromRecord(sourceVars);
+    const pass1 = evaluateVariableMacrosPass(working, varMap, 'execute');
+    working = evaluateVariableMacrosPass(pass1, varMap, 'resolve_only');
+  }
+  if (scriptBlocks.length === 0) return working;
+  return working.replace(
     /\uE007ARKSCR_(\d+)\uE008/g,
     (_m, idxStr: string) => scriptBlocks[Number(idxStr)] ?? '',
   );
@@ -5796,6 +5834,79 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
 
   const getTavernHelperVersion = () => '4.0.0';
 
+  const winRecord = win as unknown as Record<string, unknown>;
+  const registeredMvuSchemas: unknown[] = Array.isArray(
+    winRecord.__arkRegisteredMvuSchemas,
+  )
+    ? (winRecord.__arkRegisteredMvuSchemas as unknown[])
+    : [];
+  winRecord.__arkRegisteredMvuSchemas = registeredMvuSchemas;
+
+  const registerMvuSchema = (schema: unknown, _options?: unknown) => {
+    if (schema !== undefined && schema !== null) {
+      winRecord.__arkActiveMvuSchema = schema;
+      if (!registeredMvuSchemas.includes(schema)) {
+        registeredMvuSchemas.push(schema);
+      }
+      // If schema is a Zod schema with .safeParse, try seeding any missing defaults into stat_data non-destructively
+      try {
+        const schemaObj = schema as {
+          safeParse?: (v: unknown) => { success: boolean; data?: unknown };
+        };
+        if (typeof schemaObj.safeParse === 'function') {
+          const cur = readStoredTavernVars();
+          const currentSd = isPlainVarRecord(cur.stat_data) ? cur.stat_data : {};
+          const parsed = schemaObj.safeParse(currentSd);
+          if (parsed && parsed.success && isPlainVarRecord(parsed.data)) {
+            writeStoredTavernVars({
+              ...cur,
+              stat_data: {
+                ...deepCloneCardVars(parsed.data),
+                ...currentSd,
+              },
+            });
+          }
+        }
+      } catch {
+        // Ignore schema parse errors for partial initial states
+      }
+    }
+    return Promise.resolve(schema);
+  };
+
+  const unregisterMvuSchema = (schema?: unknown) => {
+    if (!schema) {
+      registeredMvuSchemas.length = 0;
+      winRecord.__arkActiveMvuSchema = undefined;
+      return;
+    }
+    const idx = registeredMvuSchemas.indexOf(schema);
+    if (idx !== -1) registeredMvuSchemas.splice(idx, 1);
+    if (winRecord.__arkActiveMvuSchema === schema) {
+      winRecord.__arkActiveMvuSchema =
+        registeredMvuSchemas[registeredMvuSchemas.length - 1];
+    }
+  };
+
+  const getMvuSchema = () => winRecord.__arkActiveMvuSchema ?? null;
+
+  const errorCatched = <T extends (...args: unknown[]) => unknown>(fn: T): T =>
+    ((...args: unknown[]) => {
+      try {
+        const res = fn(...args);
+        if (res && typeof (res as Promise<unknown>).catch === 'function') {
+          return (res as Promise<unknown>).catch((err) => {
+            console.warn('[TavernHelper errorCatched]', err);
+            return undefined;
+          });
+        }
+        return res;
+      } catch (err) {
+        console.warn('[TavernHelper errorCatched]', err);
+        return undefined;
+      }
+    }) as T;
+
   const mvuStub: Record<string, unknown> = {
     version: '1.0.0',
     ready: true,
@@ -5809,6 +5920,9 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
       VARIABLE_INITIALIZED: 'mag_variable_initialized',
       COMMAND_PARSED: 'mag_command_parsed',
     },
+    registerMvuSchema,
+    unregisterMvuSchema,
+    getMvuSchema,
     getMvuData: getMvuDataRaw,
     replaceMvuData: async (
       mvuData: Record<string, unknown>,
@@ -5921,9 +6035,35 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
   }
   if (!win.triggerSlash) win.triggerSlash = triggerSlash;
   if (!win.st_echo) win.st_echo = stEcho;
-  const winRecord = win as unknown as Record<string, unknown>;
   if (!winRecord.Mvu || (winRecord.Mvu as Record<string, unknown>).isArkCompatStub) {
     winRecord.Mvu = createSafeStCompatProxy(mvuStub, 'Mvu');
+  }
+  if (!winRecord.registerMvuSchema) {
+    winRecord.registerMvuSchema = registerMvuSchema;
+  }
+  if (!winRecord.unregisterMvuSchema) {
+    winRecord.unregisterMvuSchema = unregisterMvuSchema;
+  }
+  if (!winRecord.getMvuSchema) {
+    winRecord.getMvuSchema = getMvuSchema;
+  }
+  if (!winRecord.getMvuData) {
+    winRecord.getMvuData = mvuStub.getMvuData;
+  }
+  if (!winRecord.replaceMvuData) {
+    winRecord.replaceMvuData = mvuStub.replaceMvuData;
+  }
+  if (!winRecord.getMvuVariable) {
+    winRecord.getMvuVariable = mvuStub.getMvuVariable;
+  }
+  if (!winRecord.setMvuVariable) {
+    winRecord.setMvuVariable = mvuStub.setMvuVariable;
+  }
+  if (!winRecord.getRecordFromMvuData) {
+    winRecord.getRecordFromMvuData = mvuStub.getRecordFromMvuData;
+  }
+  if (!winRecord.errorCatched) {
+    winRecord.errorCatched = errorCatched;
   }
   if (!winRecord.getTavernHelperVersion) {
     winRecord.getTavernHelperVersion = getTavernHelperVersion;
@@ -5983,7 +6123,10 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
       applySillyTavernRegexRules(String(text || ''), 'display'),
     setExtensionPrompt,
     getExtensionPrompt,
-    errorCatched: <T extends (...args: unknown[]) => unknown>(fn: T): T => fn,
+    errorCatched,
+    registerMvuSchema,
+    unregisterMvuSchema,
+    getMvuSchema,
     substitudeMacros: (text: string) => getContext().substituteParams(text),
     substituteMacros: (text: string) => getContext().substituteParams(text),
     substituteParams: (text: string) => getContext().substituteParams(text),

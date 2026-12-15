@@ -257,12 +257,16 @@ import {
 import type { CharacterCardImportConfirmPayload } from './components/ImportCharacterCardModal';
 import {
   applyCharacterCardTemplateMacros,
+  detectInteractiveCardHtmlMarkup,
   parseSillyTavernCharacterCardFile,
+  repairCardInteractiveHtml,
+  resolveCharxAssetReferences,
   type ParsedSillyTavernCharacterCard,
 } from './utils/sillyTavernCard';
 import {
   ensureSillyTavernMainWindowPolyfills,
   executeTavernHelperScriptNow,
+  extractMacroInitializedVars,
   hydrateTavernHelperStorage,
   installFloatingScriptWidgetsDraggableObserver,
   mergeTavernHelperScripts,
@@ -1806,7 +1810,11 @@ export default function App() {
       return {
         turns: cur.turns || [],
         playerName: cur.player?.name || 'User',
-        charName: cur.world?.name || 'Character',
+        charName:
+          cur.world?.characterCard?.nickname ||
+          cur.world?.characterCard?.cardName ||
+          cur.world?.name ||
+          'Character',
         personaDescription: cur.world?.setting || '',
         onNotify: showBanner,
       };
@@ -9163,15 +9171,19 @@ export default function App() {
         ? formatCardCurrencyAmount(payload.startingFundsAmount!, startingFundsUnit)
         : '';
 
-      const baseResolvedFirstMes = applyCharacterCardTemplateMacros(
-        fallbackGreeting,
-        {
-          userName: payload.userName,
-          charName: card.name,
-        },
-      );
+      const baseResolvedFirstMes = repairCardInteractiveHtml(
+        applyCharacterCardTemplateMacros(
+          resolveCharxAssetReferences(fallbackGreeting, card.charxAssets),
+          {
+            userName: payload.userName,
+            charName: card.name,
+            nickname: card.nickname,
+          },
+        ),
+      ).html;
       const isInteractiveFirstMes = Boolean(
         card.hasInteractiveHtml ||
+          detectInteractiveCardHtmlMarkup(baseResolvedFirstMes) ||
           /<!doctype|<html|<script\b/i.test(baseResolvedFirstMes),
       );
       const resolvedFirstMes =
@@ -9235,19 +9247,43 @@ export default function App() {
           : {}),
         characterCard: {
           cardName: card.name,
+          ...(card.nickname ? { nickname: card.nickname } : {}),
           roleMode: payload.roleMode,
           ...(card.description ? { description: card.description } : {}),
           ...(card.personality ? { personality: card.personality } : {}),
           ...(scenarioWithFunds ? { scenario: scenarioWithFunds } : {}),
+          ...(card.mesExample ? { mesExample: card.mesExample } : {}),
+          ...(card.creatorNotes ? { creatorNotes: card.creatorNotes } : {}),
           ...(card.systemPrompt ? { systemPrompt: card.systemPrompt } : {}),
           ...(card.postHistoryInstructions
             ? { postHistoryInstructions: card.postHistoryInstructions }
+            : {}),
+          ...(card.firstMes ? { firstMes: card.firstMes } : {}),
+          ...(card.alternateGreetings.length > 0
+            ? { alternateGreetings: [...card.alternateGreetings] }
+            : {}),
+          ...(card.groupOnlyGreetings.length > 0
+            ? { groupOnlyGreetings: [...card.groupOnlyGreetings] }
+            : {}),
+          activeGreetingIndex: payload.greetingIndex,
+          ...(card.initialVariables && Object.keys(card.initialVariables).length > 0
+            ? { initialVariables: deepCloneSafe(card.initialVariables) }
+            : {}),
+          ...(hasCustomStartingFunds
+            ? {
+                startingFundsAmount: payload.startingFundsAmount,
+                startingFundsUnit,
+              }
+            : {}),
+          ...(card.charxAssets && Object.keys(card.charxAssets).length > 0
+            ? { charxAssets: { ...card.charxAssets } }
             : {}),
           ...(card.avatarDataUrl ? { avatarDataUrl: card.avatarDataUrl } : {}),
           ...(card.regexRules.length > 0
             ? { regexRules: deepCloneSafe(card.regexRules) }
             : {}),
           specVersion: card.specVersion,
+          sourceFormat: card.sourceFormat,
           lorebookCount: card.lorebookEntries.length,
           regexCount: card.regexRules.length,
           importedAt: Date.now(),
@@ -9256,11 +9292,20 @@ export default function App() {
 
       const mergedRegexCount = card.regexRules.length;
       const embeddedScriptCount = card.embeddedScripts?.length || 0;
-      const parsedRawCardVars = parseAndApplyCardVariableUpdates(
-        [card.systemPrompt, card.postHistoryInstructions, baseResolvedFirstMes]
-          .filter(Boolean)
-          .join('\n'),
+      const cardVarSeedText = [
+        card.systemPrompt,
+        card.postHistoryInstructions,
+        baseResolvedFirstMes,
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const macroSeededCardVars = extractMacroInitializedVars(
+        cardVarSeedText,
         card.initialVariables ? deepCloneSafe(card.initialVariables) : {},
+      );
+      const parsedRawCardVars = parseAndApplyCardVariableUpdates(
+        cardVarSeedText,
+        macroSeededCardVars,
       ).nextVars;
       let initialCardVars = hasCustomStartingFunds
         ? applyCardCurrencyOverride(
@@ -9498,6 +9543,146 @@ export default function App() {
       showBanner,
       syncCardSessionStores,
     ],
+  );
+
+  const handleSwitchCardGreeting = useCallback(
+    (targetGreetingIndex: number) => {
+      const cur = stateRef.current;
+      const cardMeta = cur.world?.characterCard;
+      if (!cardMeta || !Array.isArray(cur.turns) || cur.turns.length !== 1) return;
+
+      const altList = Array.isArray(cardMeta.alternateGreetings)
+        ? cardMeta.alternateGreetings
+        : [];
+      const totalGreetings = 1 + altList.length;
+      if (totalGreetings <= 1) return;
+
+      const safeIdx = Math.max(0, Math.min(totalGreetings - 1, targetGreetingIndex));
+      const rawGreeting =
+        safeIdx === 0 ? cardMeta.firstMes || '' : altList[safeIdx - 1] || '';
+      if (!rawGreeting) return;
+
+      const hasCustomFunds =
+        typeof cardMeta.startingFundsAmount === 'number' &&
+        Number.isFinite(cardMeta.startingFundsAmount) &&
+        cardMeta.startingFundsAmount > 0;
+      const fundsUnit = (cardMeta.startingFundsUnit || 'NDT').trim() || 'NDT';
+      const formattedFunds = hasCustomFunds
+        ? formatCardCurrencyAmount(cardMeta.startingFundsAmount!, fundsUnit)
+        : '';
+
+      const baseResolved = repairCardInteractiveHtml(
+        applyCharacterCardTemplateMacros(
+          resolveCharxAssetReferences(rawGreeting, cardMeta.charxAssets),
+          {
+            userName: cur.player?.name || '',
+            charName: cardMeta.cardName || cur.world?.name || '',
+            nickname: cardMeta.nickname,
+          },
+        ),
+      ).html;
+
+      const isInteractive = Boolean(
+        detectInteractiveCardHtmlMarkup(baseResolved) ||
+          /<!doctype|<html|<script\b/i.test(baseResolved),
+      );
+      const resolvedGreeting =
+        formattedFunds && !isInteractive
+          ? `${baseResolved.trimEnd()}\n\n> 💰 **Vốn khởi điểm do người chơi thiết lập:** ${formattedFunds}`
+          : baseResolved;
+
+      const seedText = [
+        cardMeta.systemPrompt || '',
+        cardMeta.postHistoryInstructions || '',
+        baseResolved,
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const macroVars = extractMacroInitializedVars(
+        seedText,
+        cardMeta.initialVariables ? deepCloneSafe(cardMeta.initialVariables) : {},
+      );
+      let nextVars = parseAndApplyCardVariableUpdates(seedText, macroVars).nextVars;
+      if (hasCustomFunds) {
+        nextVars = applyCardCurrencyOverride(
+          nextVars,
+          cardMeta.startingFundsAmount!,
+          fundsUnit,
+        );
+      }
+
+      const nextMvu = extractMvuStateFromText(seedText, {
+        flavor: 'sillytavern_card',
+        mcName: cur.player?.name || cardMeta.cardName || cur.world?.name || '',
+        cardVars: nextVars,
+      });
+
+      const nextTurn: Turn = {
+        ...cur.turns[0],
+        id: `turn_stcard_${Date.now()}_g${safeIdx}`,
+        assistant: resolvedGreeting,
+        ...(nextMvu
+          ? { mvuState: nextMvu }
+          : Object.keys(nextVars).length > 0
+            ? {
+                mvuState: {
+                  destiny: {
+                    name: cur.player?.name || cardMeta.cardName || '',
+                    title: cur.player?.role || '',
+                    realm: '',
+                    aptitude: '',
+                    fortune: '',
+                    location: cur.world?.region || '',
+                  },
+                  techniques: [],
+                  inventory: [],
+                  relations: [],
+                  statData: deepCloneSafe(nextVars),
+                },
+              }
+            : {}),
+      };
+
+      const nextWorld: WorldInfo = {
+        ...cur.world,
+        characterCard: {
+          ...cardMeta,
+          activeGreetingIndex: safeIdx,
+        },
+      };
+
+      const nextSlots = (cur.slots || []).map((slot) =>
+        slot.id === cur.activeSlotId
+          ? {
+              ...slot,
+              savedAt: new Date().toISOString(),
+              turns: deepCloneSafe([nextTurn]),
+              world: deepCloneSafe(nextWorld),
+              cardVars: deepCloneSafe(nextVars),
+            }
+          : slot,
+      );
+
+      const nextState: ArkState = {
+        ...cur,
+        world: nextWorld,
+        turns: [nextTurn],
+        cardVars: nextVars,
+        slots: nextSlots,
+        currentPage: 0,
+      };
+
+      syncCardSessionStores(nextWorld, nextVars);
+      stateRef.current = nextState;
+      setState(nextState);
+      flushPersistNow(nextState, 'switch_card_greeting');
+      showBanner(
+        safeIdx === 0
+          ? 'Đã chuyển sang Lời mở đầu gốc (#0).'
+          : `Đã chuyển sang Lời mở đầu #${safeIdx} / ${totalGreetings - 1}.`,
+      );
+    },
+    [flushPersistNow, showBanner, syncCardSessionStores],
   );
 
   const handleStartConfiguredWorld = useCallback(
@@ -13619,7 +13804,7 @@ export default function App() {
       <input
         ref={characterCardInputRef}
         type="file"
-        accept=".png,.json,image/png,application/json"
+        accept=".png,.json,.charx,image/png,application/json,application/zip"
         className="hidden"
         onChange={handleCharacterCardFileChange}
       />
@@ -13907,6 +14092,7 @@ export default function App() {
                   memoryBackfillProgress={memoryBackfillProgress}
                   onStartMemoryBackfill={handleStartMemoryBackfill}
                   onStopMemoryBackfill={handleStopMemoryBackfill}
+                  onSwitchCardGreeting={handleSwitchCardGreeting}
                 />
             )}
 

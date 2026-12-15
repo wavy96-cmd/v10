@@ -70,6 +70,7 @@ import {
   stripLegacyParallelWorldBlock,
   type SillyTavernMacroContext,
 } from './sillyTavernPreset';
+import { stripLargeBase64FromPromptText } from './sillyTavernCard';
 import { mergeWithOnePieceBuiltInLorebook } from '../data/onePieceBuiltInLorebook';
 import { mergeWithTuTienBuiltInLorebook } from '../data/tuTienBuiltInLorebook';
 import { mergeWithPokemonBuiltInLorebook } from '../data/pokemonBuiltInLorebook';
@@ -2538,8 +2539,12 @@ export function buildMessagesPayload(
     (activeComp?.mc?.name || pInfo?.name || '').trim() || 'Nhân vật chính';
   const stMacroWorldName =
     (activeComp?.name || wInfo?.name || '').trim() || 'Thế giới nhập vai';
-  const stMacroCharName =
-    (cardMeta?.cardName || stMacroWorldName || 'Người dẫn chuyện').trim();
+  const stMacroCharName = (
+    cardMeta?.nickname ||
+    cardMeta?.cardName ||
+    stMacroWorldName ||
+    'Người dẫn chuyện'
+  ).trim();
   const stMacroPersona = [
     pInfo?.role || activeComp?.mc?.originRole || '',
     pInfo?.description || activeComp?.mc?.personality || '',
@@ -2586,21 +2591,25 @@ export function buildMessagesPayload(
 
   // Inject SillyTavern Character Card (World / Simulator Mode or Single Character Mode)
   if (cardMeta) {
-    const cardCharName = (cardMeta.cardName || wInfo?.name || '').trim() || 'Thế giới';
-    const resolveCardText = (raw?: string) =>
-      raw?.trim()
-        ? resolveSillyTavernMacros(raw.trim(), stMacroCtx, sharedCardMacroVars)
-        : '';
+    const cardCharName =
+      (cardMeta.nickname || cardMeta.cardName || wInfo?.name || '').trim() ||
+      'Thế giới';
+    const resolveCardText = (raw?: string) => {
+      if (!raw?.trim()) return '';
+      const stripped = stripLargeBase64FromPromptText(raw.trim()).text;
+      return resolveSillyTavernMacros(stripped, stMacroCtx, sharedCardMacroVars);
+    };
 
     const cardSystemPrompt = resolveCardText(cardMeta.systemPrompt);
     const cardDesc = resolveCardText(cardMeta.description);
     const cardPersonality = resolveCardText(cardMeta.personality);
     const cardScenario = resolveCardText(cardMeta.scenario);
+    const cardMesExample = resolveCardText(cardMeta.mesExample);
 
     const cardPromptBlocks: string[] = [];
     if (cardMeta.roleMode === 'world') {
       cardPromptBlocks.push(
-        `[QUY TẮC WORLD CARD BẮT BUỘC: "${cardCharName}" là tên CỦA THẾ GIỚI / HỆ THỐNG MÔ PHỎNG, TUYỆT ĐỐI KHÔNG phải tên một nhân vật cụ thể. Cấm biến "${cardCharName}" thành NPC hay người bạn đồng hành đi theo nhân vật chính.]`,
+        `[QUY TẮC WORLD CARD BẮT BUỘC: "${cardMeta.cardName || cardCharName}" là tên CỦA THẾ GIỚI / HỆ THỐNG MÔ PHỎNG, TUYỆT ĐỐI KHÔNG phải tên một nhân vật cụ thể. Cấm biến "${cardMeta.cardName || cardCharName}" thành NPC hay người bạn đồng hành đi theo nhân vật chính.]`,
       );
       if (cardSystemPrompt) {
         cardPromptBlocks.push(`[CHỈ THỊ HỆ THỐNG CỦA CARD]:\n${cardSystemPrompt}`);
@@ -2618,8 +2627,17 @@ export function buildMessagesPayload(
       if (cardScenario) {
         cardPromptBlocks.push(`[KỊCH BẢN & TÌNH HUỐNG MỞ ĐẦU]:\n${cardScenario}`);
       }
+      if (cardMesExample) {
+        cardPromptBlocks.push(`[VÍ DỤ ĐỐI THOẠI / PHONG CÁCH MẪU]:\n${cardMesExample}`);
+      }
     } else {
-      cardPromptBlocks.push(`[HỒ SƠ CHARACTER CARD: "${cardCharName}"]`);
+      cardPromptBlocks.push(
+        `[HỒ SƠ CHARACTER CARD: "${cardCharName}"${
+          cardMeta.nickname && cardMeta.cardName && cardMeta.nickname !== cardMeta.cardName
+            ? ` (${cardMeta.cardName})`
+            : ''
+        }]`,
+      );
       if (cardSystemPrompt) {
         cardPromptBlocks.push(`[CHỈ THỊ HỆ THỐNG CỦA CARD]:\n${cardSystemPrompt}`);
       }
@@ -2631,6 +2649,9 @@ export function buildMessagesPayload(
       }
       if (cardScenario) {
         cardPromptBlocks.push(`[KỊCH BẢN & BỐI CẢNH]:\n${cardScenario}`);
+      }
+      if (cardMesExample) {
+        cardPromptBlocks.push(`[VÍ DỤ ĐỐI THOẠI MẪU]:\n${cardMesExample}`);
       }
     }
 
@@ -3952,7 +3973,8 @@ export function buildMessagesPayload(
   );
   const cardPostHistoryText = cardMeta?.postHistoryInstructions?.trim()
     ? resolveSillyTavernMacros(
-        cardMeta.postHistoryInstructions.trim(),
+        stripLargeBase64FromPromptText(cardMeta.postHistoryInstructions.trim())
+          .text,
         stMacroCtx,
         sharedCardMacroVars,
       )
@@ -4096,11 +4118,14 @@ export function buildMessagesPayload(
           const macroResolvedAssistant = resolveOutgoingStMacros(
             scrubbedAssistantContent,
           );
-          const assistantContent = applySillyTavernRegexRules(
+          const regexAssistant = applySillyTavernRegexRules(
             macroResolvedAssistant,
             'prompt',
             effectivePromptRegexRules,
           );
+          const assistantContent = stripLargeBase64FromPromptText(
+            regexAssistant,
+          ).text;
           historyMsgEntries.push({
             msgIdx: msgs.length,
             turnIdx: i,

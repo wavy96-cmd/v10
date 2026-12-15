@@ -2,13 +2,16 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
+  CheckCircle2,
   Code2,
   Coins,
   FolderOpen,
   Globe2,
+  Image as ImageIcon,
   Link2,
   Loader2,
   Play,
+  ShieldCheck,
   Sparkles,
   User,
   UserPlus,
@@ -163,7 +166,7 @@ export const ImportCharacterCardModal: React.FC<ImportCharacterCardModalProps> =
   const handleFetchCardFromUrl = async () => {
     const trimmed = cardUrlInput.trim();
     if (!trimmed) {
-      setUrlError('Vui lòng dán đường dẫn URL ảnh Card (.png) hoặc file .json.');
+      setUrlError('Vui lòng dán đường dẫn URL ảnh Card (.png), gói .charx hoặc file .json.');
       return;
     }
     setUrlError(null);
@@ -233,14 +236,16 @@ export const ImportCharacterCardModal: React.FC<ImportCharacterCardModalProps> =
               <div className="min-w-0">
                 <span className="inline-block rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
                   {card
-                    ? `SillyTavern Card ${card.specVersion}`
-                    : 'Import SillyTavern Card'}
+                    ? `SillyTavern Card ${card.specVersion} · ${card.compatibilityReport.sourceLabel}`
+                    : 'Import SillyTavern Card V2 / V3'}
                 </span>
                 <h2
                   id="import-st-card-title"
                   className="mt-1 truncate text-base font-bold text-white"
                 >
-                  {card ? card.name : 'Chọn tệp .png/.json hoặc dán URL ảnh Card'}
+                  {card
+                    ? `${card.name}${card.nickname && card.nickname !== card.name ? ` (${card.nickname})` : ''}`
+                    : 'Chọn tệp .png / .json / .charx hoặc dán URL'}
                 </h2>
               </div>
               <button
@@ -269,6 +274,12 @@ export const ImportCharacterCardModal: React.FC<ImportCharacterCardModalProps> =
                     {card.embeddedScripts.length} Script
                   </span>
                 )}
+                {card.compatibilityReport.charxAssetCount > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-cyan-200">
+                    <ImageIcon className="h-3 w-3" />
+                    {card.compatibilityReport.charxAssetCount} Ảnh .charx
+                  </span>
+                )}
                 {card.alternateGreetings.length > 0 && (
                   <span className="inline-flex items-center rounded-md border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 text-violet-300">
                     +{card.alternateGreetings.length} Greeting phụ
@@ -281,12 +292,12 @@ export const ImportCharacterCardModal: React.FC<ImportCharacterCardModalProps> =
 
         {/* Body */}
         <div className="flex-1 space-y-4 overflow-y-auto px-4 py-3.5">
-          {/* Source Input: Pick File or Paste PNG URL */}
+          {/* Source Input: Pick File or Paste PNG/CHARX/JSON URL */}
           <section className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-900/55 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-sky-300">
                 <Link2 className="h-3.5 w-3.5" />
-                {card ? 'Đổi nguồn Card khác' : 'Nguồn Character Card (.png / .json)'}
+                {card ? 'Đổi nguồn Card khác' : 'Nguồn Character Card (.png / .json / .charx)'}
               </span>
               {onPickFile && (
                 <button
@@ -295,7 +306,7 @@ export const ImportCharacterCardModal: React.FC<ImportCharacterCardModalProps> =
                   className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-500/25"
                 >
                   <FolderOpen className="h-3.5 w-3.5 text-amber-300" />
-                  Chọn tệp từ máy (.png / .json)
+                  Chọn tệp (.png / .json / .charx)
                 </button>
               )}
             </div>
@@ -314,7 +325,7 @@ export const ImportCharacterCardModal: React.FC<ImportCharacterCardModalProps> =
                     void handleFetchCardFromUrl();
                   }
                 }}
-                placeholder="Dán URL ảnh Card (.png) hoặc link .json..."
+                placeholder="Dán URL ảnh Card (.png), gói .charx hoặc link .json..."
                 className="min-w-0 flex-1 rounded-lg border border-slate-700/80 bg-[#0b1220] px-2.5 py-2 text-xs text-white placeholder:text-slate-500 focus:border-sky-400/70 focus:outline-none"
               />
               <button
@@ -344,6 +355,55 @@ export const ImportCharacterCardModal: React.FC<ImportCharacterCardModalProps> =
 
           {card && (
             <>
+              {/* Compatibility Check Summary */}
+              <section className="space-y-2 rounded-xl border border-emerald-500/25 bg-emerald-950/20 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-300">
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    Kiểm tra tương thích Card ({card.specVersion})
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-200">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                    Chuẩn UTF-8 · Sẵn sàng
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 text-[11px] text-slate-300 sm:grid-cols-3">
+                  <div className="rounded-lg bg-slate-900/70 px-2 py-1.5">
+                    <span className="text-slate-400">Regex kích hoạt: </span>
+                    <strong className="text-sky-200 tabular-nums">
+                      {card.compatibilityReport.displayRegexCount} hiển thị /{' '}
+                      {card.compatibilityReport.promptRegexCount} prompt
+                    </strong>
+                  </div>
+                  <div className="rounded-lg bg-slate-900/70 px-2 py-1.5">
+                    <span className="text-slate-400">Biến mặc định / MVU: </span>
+                    <strong className="text-amber-200 tabular-nums">
+                      {card.compatibilityReport.initialVarKeyCount > 0
+                        ? `${card.compatibilityReport.initialVarKeyCount} nhóm biến`
+                        : 'Tự khởi tạo'}
+                    </strong>
+                  </div>
+                  <div className="rounded-lg bg-slate-900/70 px-2 py-1.5 col-span-2 sm:col-span-1">
+                    <span className="text-slate-400">Khung khởi tạo: </span>
+                    <strong className="text-emerald-200">
+                      {card.compatibilityReport.hasInteractiveSetupUi
+                        ? 'Bảo vệ HTML/JS'
+                        : 'Văn bản chuẩn'}
+                    </strong>
+                  </div>
+                </div>
+                {card.compatibilityReport.warnings.length > 0 && (
+                  <ul className="space-y-1 pt-0.5 text-[11px] leading-snug text-amber-200/90">
+                    {card.compatibilityReport.warnings.map((w, idx) => (
+                      <li key={idx} className="flex items-start gap-1.5">
+                        <span className="mt-0.5 text-amber-400">•</span>
+                        <span>{w}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
               {/* Section A: Card Role Mode */}
               <section className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/55 p-3">
                 <div className="text-xs font-bold uppercase tracking-wider text-amber-300">

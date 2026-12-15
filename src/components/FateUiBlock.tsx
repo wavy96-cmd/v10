@@ -16,6 +16,7 @@ import {
   Stethoscope,
   Users,
 } from 'lucide-react';
+import { normalizeTripleColonBoundaries } from './FateUiRenderer';
 
 interface ParsedFateModule {
   type: string;
@@ -25,7 +26,9 @@ interface ParsedFateModule {
 }
 
 function parseFateUiModules(rawContent: string): ParsedFateModule[] {
-  const cleaned = String(rawContent || '').replace(/\r\n/g, '\n').trim();
+  const cleaned = normalizeTripleColonBoundaries(
+    String(rawContent || '').replace(/\r\n/g, '\n').trim(),
+  ).trim();
   if (!cleaned) return [];
 
   const modules: ParsedFateModule[] = [];
@@ -150,6 +153,13 @@ function getModuleHeaderInfo(type: string): {
         Icon: Mail,
       };
     case 'notification':
+      return {
+        label: 'Thông báo hệ thống',
+        accent: 'text-amber-300',
+        borderAccent: 'border-l-4 border-l-amber-400',
+        Icon: Bell,
+      };
+    case 'system':
       return {
         label: 'Thông báo hệ thống',
         accent: 'text-amber-300',

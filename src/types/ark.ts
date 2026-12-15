@@ -5583,14 +5583,26 @@ export interface SillyTavernRegexRule {
 
 export interface WorldCharacterCardMeta {
   cardName: string;
+  nickname?: string;
   roleMode: SillyTavernCardRoleMode;
   description?: string;
   personality?: string;
   scenario?: string;
+  mesExample?: string;
+  creatorNotes?: string;
   systemPrompt?: string;
   postHistoryInstructions?: string;
+  firstMes?: string;
+  alternateGreetings?: string[];
+  groupOnlyGreetings?: string[];
+  activeGreetingIndex?: number;
+  initialVariables?: Record<string, unknown>;
+  startingFundsAmount?: number;
+  startingFundsUnit?: string;
+  charxAssets?: Record<string, string>;
   avatarDataUrl?: string;
   specVersion?: string;
+  sourceFormat?: 'png_ccv3' | 'png_chara' | 'charx' | 'json';
   lorebookCount?: number;
   regexCount?: number;
   regexRules?: SillyTavernRegexRule[];
