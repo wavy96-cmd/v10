@@ -1198,7 +1198,9 @@ export function buildEndpointCandidates(
       .replace(/\/models$/i, '')
       .replace(/\/+$/, '');
     if (!base) return [];
-    const m = encodeURIComponent(String(model ?? '') || DEFAULT_PROXY_MODEL);
+    const m = encodeURIComponent(
+      String(model ?? '').trim() || DEFAULT_PROXY_MODEL,
+    );
     const action = isStream ? 'streamGenerateContent?alt=sse' : 'generateContent';
     const withoutVersion = base.replace(/\/v\d+(beta)?$/i, '');
     if (/\/v\d+(beta)?$/i.test(base)) {
@@ -29404,13 +29406,17 @@ export async function generateTurnSuggestionsWithAi(options: {
   modelUsed?: string;
   usedCustomSlot?: boolean;
 }> {
+  // Manual user-triggered "AI gợi ý" button: strictly decoupled from Request Saver Mode
+  // (never blocked by state.config.requestSaverMode, never blocked by incompleteReason / missing preset choices).
   const { state, existingSuggestions = [], signal, onLog } = options;
   const baseUrl = (state.config?.proxyUrl || '').trim();
   const resolvedSuggestionModel = resolveModelForTask(
     state.config,
     'suggestions',
   );
-  const model = resolvedSuggestionModel.model;
+  const model =
+    resolvedSuggestionModel.model.replace(/[\r\n\t]+/g, ' ').trim() ||
+    DEFAULT_PROXY_MODEL;
   const apiKey = (state.config?.proxyKey || '').trim();
 
   if (!baseUrl) {
@@ -29432,8 +29438,6 @@ export async function generateTurnSuggestionsWithAi(options: {
         ? options.turnIndex
         : turns.length - 1
       : -1;
-  const latestTurn = latestIdx >= 0 ? turns[latestIdx] : null;
-  const prevTurn = latestIdx > 0 ? turns[latestIdx - 1] : null;
 
   const extractFullTurnWithWaveMind = (raw: string): string => {
     const txt = String(raw || '').trim();
@@ -29454,13 +29458,37 @@ export async function generateTurnSuggestionsWithAi(options: {
       .trim();
   };
 
-  const fullLatestUser = latestTurn ? (latestTurn.user || '').trim() : '';
-  const fullLatestAi = latestTurn
-    ? extractFullTurnWithWaveMind(latestTurn.assistant || '')
-    : '';
-  const prevAiTail =
-    prevTurn && fullLatestAi.length < 400
-      ? extractTailExcerpt(extractFullTurnWithWaveMind(prevTurn.assistant || ''), 600)
+  // Include up to 3 most recent story turns (Trang N-2, N-1, N) so AI understands full immediate continuity,
+  // including when the latest turn ended early / shows "nối tiếp đoạn dở" or has no preset choices.
+  const recentTurnStartIdx = latestIdx >= 0 ? Math.max(0, latestIdx - 2) : 0;
+  const recentTurnsBlock =
+    latestIdx >= 0
+      ? turns
+          .slice(recentTurnStartIdx, latestIdx + 1)
+          .map((turn, offset) => {
+            const pageNum = recentTurnStartIdx + offset + 1;
+            const isNewest = recentTurnStartIdx + offset === latestIdx;
+            const userTxt = (turn?.user || '').trim();
+            const aiFull = extractFullTurnWithWaveMind(turn?.assistant || '');
+            const aiExcerpt = isNewest
+              ? aiFull.length > 6000
+                ? extractTailExcerpt(aiFull, 6000)
+                : aiFull
+              : aiFull.length > 2200
+                ? extractTailExcerpt(aiFull, 2200)
+                : aiFull;
+            const userExcerpt =
+              userTxt.length > 1000 ? userTxt.slice(0, 1000) : userTxt;
+            return [
+              `=== TRANG ${pageNum}${isNewest ? ' (HIỆN TẠI / GẦN NHẤT)' : ''} ===`,
+              userExcerpt ? `[Người chơi nhập]:\n${userExcerpt}` : '',
+              aiExcerpt ? `[Diễn biến truyện]:\n${aiExcerpt}` : '',
+            ]
+              .filter(Boolean)
+              .join('\n\n');
+          })
+          .filter(Boolean)
+          .join('\n\n')
       : '';
 
   const activeComp = getStoryBoundCompanionFromState(state);
@@ -29605,17 +29633,8 @@ export async function generateTurnSuggestionsWithAi(options: {
       ? `Mốc thời gian hiện tại trong truyện: ${clockFmt.fullLabel}.`
       : '',
     `--- HỒ SƠ NHÂN VẬT CHÍNH {{user}} ---\n${userProfileLines.join('\n')}`,
-    prevAiTail
-      ? `--- ĐOẠN CUỐI LƯỢT TRƯỚC (THAM KHẢO MẠCH NỐI) ---\n${prevAiTail}`
-      : '',
-    latestTurn
-      ? [
-          `--- TOÀN BỘ VĂN BẢN LƯỢT TRUYỆN GẦN NHẤT (Trang ${latestIdx + 1}, giữ nguyên chính văn và thẻ <wave_mind> nếu có) ---`,
-          fullLatestUser ? `[Lượt nhập gần nhất của {{user}}]:\n${fullLatestUser}` : '',
-          fullLatestAi ? `[Diễn biến gần nhất]:\n${fullLatestAi}` : '',
-        ]
-          .filter(Boolean)
-          .join('\n\n')
+    recentTurnsBlock
+      ? `--- 3 TRANG TRUYỆN GẦN NHẤT (ĐỌC LIỀN MẠCH ĐỂ GỢI Ý SÁT CẢNH HIỆN TẠI) ---\n${recentTurnsBlock}`
       : state.world?.openingScenario
         ? `--- TÌNH HUỐNG MỞ MÀN ---\n${state.world.openingScenario}`
         : 'Phiên truyện mới bắt đầu, chưa có lượt nào.',
@@ -29635,8 +29654,6 @@ export async function generateTurnSuggestionsWithAi(options: {
     .join('\n\n');
 
   const isGemini = detectIsGeminiProtocol(state.config);
-
-  const hasGeminiSafety = Boolean(isGemini || /gemini/i.test(model));
   const rawMessages: ChatMessage[] = [
     { role: 'system', content: systemPrompt },
     { role: 'user', content: promptParts },
@@ -29647,36 +29664,21 @@ export async function generateTurnSuggestionsWithAi(options: {
     false,
   );
 
-  // Always stream first (stream: true) so long thinking models stay alive over proxies,
-  // with non-stream JSON as fallback only if streaming fails.
-  const preferStream = true;
+  // Send 1 direct non-streaming (phi lưu thức: stream: false / generateContent) request
+  // to the configured "Slot Model — Gợi ý lượt đi" (trimmed) without non-standard fields.
   const attemptVariants: Array<{
     msgs: ChatMessage[];
     withSafety: boolean;
     useStream: boolean;
     label: string;
-  }> = [];
-
-  if (hasGeminiSafety) {
-    attemptVariants.push({
+  }> = [
+    {
       msgs: cleanNormalizedMsgs,
-      withSafety: true,
-      useStream: preferStream,
-      label: preferStream ? 'stream chuẩn' : 'chuẩn',
-    });
-  }
-  attemptVariants.push({
-    msgs: cleanNormalizedMsgs,
-    withSafety: false,
-    useStream: preferStream,
-    label: preferStream ? 'stream tương thích' : 'tương thích',
-  });
-  attemptVariants.push({
-    msgs: cleanNormalizedMsgs,
-    withSafety: false,
-    useStream: !preferStream,
-    label: !preferStream ? 'stream dự phòng' : 'JSON dự phòng',
-  });
+      withSafety: isGemini,
+      useStream: false,
+      label: 'phi lưu thức (JSON)',
+    },
+  ];
 
   const existingKeys = new Set(
     existingList.map((s) => normalizeCharacterKey(s)).filter(Boolean),
@@ -29690,7 +29692,9 @@ export async function generateTurnSuggestionsWithAi(options: {
     DEFAULT_CHAT_COMPLETIONS_MAX_TOKENS,
   );
 
-  onLog?.(`[AI Gợi ý] Đang sinh 4 gợi ý lượt đi từ ${model}...`);
+  onLog?.(
+    `[AI Gợi ý] Gửi 1 request phi lưu thức tới ${model}${resolvedSuggestionModel.isCustomSlot ? ' (Slot Gợi ý lượt đi)' : ' (Model chính)'}...`,
+  );
   let lastErr = '';
 
   const parseSuggestionsWithFallback = (rawCandidate: string): TurnSuggestionItem[] => {
@@ -29775,13 +29779,7 @@ export async function generateTurnSuggestionsWithAi(options: {
               ...(targetMaxTokens !== undefined
                 ? { max_tokens: targetMaxTokens }
                 : {}),
-              stream: variant.useStream,
-              ...(variant.withSafety && /gemini/i.test(model)
-                ? {
-                    safetySettings:
-                      state.config.safetySettings || DEFAULT_SAFETY,
-                  }
-                : {}),
+              stream: false,
             };
 
         const res = await fetchProxyTarget({
@@ -29799,7 +29797,12 @@ export async function generateTurnSuggestionsWithAi(options: {
             errTxt ? `: ${errTxt.replace(/\s+/g, ' ').trim().slice(0, 220)}` : ''
           }`;
           onLog?.(`[AI Gợi ý] ${lastErr}`);
-          continue;
+          // Only try next candidate URL when endpoint path itself is not found (404/405);
+          // avoid firing extra requests on auth/quota/model errors.
+          if (res.status === 404 || res.status === 405) {
+            continue;
+          }
+          break;
         }
 
         const extracted = await readFlexibleProxyResponse(res, {

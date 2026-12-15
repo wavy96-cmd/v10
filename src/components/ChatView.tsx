@@ -2813,8 +2813,7 @@ export const ChatView = memo(function ChatView({
   }, [memoryConfig, storyClockState.enabled, formattedStoryClock.shortDateTime]);
 
   const latestTurnId = turns[turns.length - 1]?.id || '';
-  const currentTurnAssistantText = (currentTurn?.assistant || '').trim();
-  const currentTurnSignature = `${turns.length}:${latestTurnId}:${safePage}:${currentTurn?.id || ''}:${currentTurnAssistantText.length}:${currentTurnAssistantText.slice(-64)}`;
+  const currentTurnSignature = `${turns.length}:${latestTurnId}:${safePage}:${currentTurn?.id || ''}`;
   const prevSuggestionSignatureRef = useRef<string>(currentTurnSignature);
   const latestSuggestionSigRef = useRef<string>(currentTurnSignature);
   latestSuggestionSigRef.current = currentTurnSignature;
@@ -2824,6 +2823,7 @@ export const ChatView = memo(function ChatView({
   useEffect(() => {
     if (prevSuggestionSignatureRef.current === currentTurnSignature) return;
     prevSuggestionSignatureRef.current = currentTurnSignature;
+    aiSuggestLockRef.current = false;
     onCancelAiSuggestions();
     setAiSuggestions([]);
     setAiSuggestionError(null);
@@ -2905,10 +2905,9 @@ export const ChatView = memo(function ChatView({
   }, [currentTurn?.id, safePage, embeddedLkSuggestions]);
 
   useEffect(() => {
-    if (isStChoicesActive) {
-      setSuggestionsOpen(false);
-      return;
-    }
+    // Only avoid auto-opening preset <lk_choices> drawer when SillyTavern preset already renders inline choices;
+    // NEVER force-close the drawer if the user manually opened it or requested AI gợi ý.
+    if (isStChoicesActive) return;
     if (!lkChoicesAutoKey || isUtilityScreenOpen) return;
     if (lastAutoOpenedLkKeyRef.current === lkChoicesAutoKey) return;
     lastAutoOpenedLkKeyRef.current = lkChoicesAutoKey;
@@ -2920,6 +2919,11 @@ export const ChatView = memo(function ChatView({
     return activeSuggestions;
   }, [suggestionsOpen, activeSuggestions]);
 
+  const handleCancelAiSuggestionsClick = useCallback(() => {
+    aiSuggestLockRef.current = false;
+    onCancelAiSuggestions();
+  }, [onCancelAiSuggestions]);
+
   const handleTriggerAiSuggestions = useCallback(
     async (opts?: {
       modeOverride?: 'append' | 'replace';
@@ -2927,6 +2931,8 @@ export const ChatView = memo(function ChatView({
       targetPage?: number;
       expectedSignature?: string;
     }) => {
+      // Always reveal the suggestion box right above the chat composer when manually triggered
+      setSuggestionsOpen(true);
       if (isGenerating || isGeneratingSuggestions || aiSuggestLockRef.current) {
         return;
       }
@@ -2944,7 +2950,7 @@ export const ChatView = memo(function ChatView({
       try {
         const res = await onRequestAiSuggestions(existingTexts, pageToUse);
         if (res.aborted) return;
-        // Bỏ qua kết quả trễ nếu người chơi đã chuyển trang hoặc tạo lượt mới
+        // Chỉ bỏ qua kết quả nếu người chơi đã chuyển sang trang khác hoặc tạo lượt mới
         if (latestSuggestionSigRef.current !== requestSig) return;
         if (!res.ok || !res.suggestions?.length) {
           if (mode === 'replace') {
@@ -2960,6 +2966,7 @@ export const ChatView = memo(function ChatView({
         }
         const fresh = res.suggestions.slice(0, 4);
         setAiSuggestionError(null);
+        setSuggestionsOpen(true);
         setAiSuggestions((prev) => {
           if (mode === 'replace') {
             return fresh;
@@ -6729,7 +6736,7 @@ export const ChatView = memo(function ChatView({
           displayedSuggestions={displayedSuggestions}
           aiSuggestionMode={aiSuggestionMode}
           onToggleSuggestionMode={handleToggleSuggestionMode}
-          onCancelAiSuggestions={onCancelAiSuggestions}
+          onCancelAiSuggestions={handleCancelAiSuggestionsClick}
           onTriggerAiSuggestions={handleTriggerAiSuggestionsClick}
           aiSuggestionError={aiSuggestionError}
           hasProxyConfigured={hasProxyConfigured}

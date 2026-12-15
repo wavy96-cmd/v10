@@ -413,33 +413,54 @@ const ChatInputInner = forwardRef<ChatInputHandle, ChatInputProps>(
             )}
           </div>
 
-          <button
-            type="button"
-            aria-expanded={suggestionsOpen}
-            onClick={onToggleSuggestions}
-            className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold ring-1 ring-inset transition-colors active:scale-[0.98] whitespace-nowrap ${
-              suggestionsOpen
-                ? 'bg-sky-500/18 text-sky-100 ring-sky-400/40 shadow-[0_4px_14px_-6px_rgba(56,189,248,0.45)]'
-                : 'bg-white/[0.055] text-slate-200 ring-white/[0.09] hover:bg-white/[0.10] hover:text-white'
-            }`}
-          >
+          <div className="flex shrink-0 items-center gap-1.5">
             {isGeneratingSuggestions ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-300" />
+              <button
+                type="button"
+                onClick={onCancelAiSuggestions}
+                title="Đang sinh gợi ý — bấm để hủy"
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-rose-500/16 px-3 text-xs font-semibold text-rose-200 ring-1 ring-inset ring-rose-400/35 transition-colors hover:bg-rose-500/24 active:scale-[0.98] whitespace-nowrap"
+              >
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-rose-300" />
+                <span>Đang gợi ý · Hủy</span>
+              </button>
             ) : (
-              <Lightbulb className="h-3.5 w-3.5 text-amber-300" />
+              <button
+                type="button"
+                disabled={isGenerating}
+                onClick={onTriggerAiSuggestions}
+                title={`Gọi trực tiếp Slot Model Gợi ý lượt đi (${suggestionsModelLabel})`}
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-sky-500/18 px-3 text-xs font-semibold text-sky-100 ring-1 ring-inset ring-sky-400/35 transition-colors hover:bg-sky-500/28 active:scale-[0.98] disabled:opacity-45 whitespace-nowrap"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-sky-300" />
+                <span>AI gợi ý</span>
+              </button>
             )}
-            <span>Gợi ý</span>
-            {activeSuggestionsCount > 0 && (
-              <span className="text-[11px] font-medium text-sky-200/90 tabular-nums">
-                ({activeSuggestionsCount})
-              </span>
-            )}
-            <ChevronDown
-              className={`h-3.5 w-3.5 transition-transform duration-150 ${
-                suggestionsOpen ? 'rotate-180 text-sky-300' : 'text-slate-400'
+
+            <button
+              type="button"
+              aria-expanded={suggestionsOpen}
+              onClick={onToggleSuggestions}
+              className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold ring-1 ring-inset transition-colors active:scale-[0.98] whitespace-nowrap ${
+                suggestionsOpen
+                  ? 'bg-sky-500/18 text-sky-100 ring-sky-400/40 shadow-[0_4px_14px_-6px_rgba(56,189,248,0.45)]'
+                  : 'bg-white/[0.055] text-slate-200 ring-white/[0.09] hover:bg-white/[0.10] hover:text-white'
               }`}
-            />
-          </button>
+            >
+              <Lightbulb className="h-3.5 w-3.5 text-amber-300" />
+              <span className="hidden xs:inline sm:inline">Gợi ý</span>
+              {activeSuggestionsCount > 0 && (
+                <span className="text-[11px] font-medium text-sky-200/90 tabular-nums">
+                  ({activeSuggestionsCount})
+                </span>
+              )}
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                  suggestionsOpen ? 'rotate-180 text-sky-300' : 'text-slate-400'
+                }`}
+              />
+            </button>
+          </div>
         </div>
 
         {/* AI-only Contextual Suggestions Drawer (<lk_choices> + AI Suggestions) */}
