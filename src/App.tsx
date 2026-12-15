@@ -214,6 +214,7 @@ import {
   getTurnAttachedImages,
   getTurnStoryImages,
   hasImageGeneratorConfigured,
+  isRequestSaverModeEnabled,
   MAX_PENDING_CHAT_IMAGES,
   resolveEnabledStoryImagePositions,
   STORY_IMAGE_POSITION_META,
@@ -316,6 +317,7 @@ import {
   resolveActiveSceneCharacters,
   resolveStoryBeatPromptsForTurn,
   runAiMemorySync,
+  runConsolidatedFivePageMemorySync,
   runHierarchicalJournalStep,
   runLongTermMemoryAndNpcDossierStep,
   runMemoryBackfillForOldSave,
@@ -370,9 +372,11 @@ import {
   stripNonSceneChatBlocks,
 } from './utils/characterUtils';
 import {
+  appendLyricArchiveEntries,
   compactLongTermMemory,
   deleteLongTermMemoriesFromPage,
   extractLocalLongTermMemories,
+  extractVerbatimLyricsFromUserText,
   getLongTermMemoriesBySession,
   mergeLongTermShardsWithFallback,
   mergeMemoryEntries,
@@ -4716,11 +4720,16 @@ export default function App() {
         }
       }
 
-      // Step 2: AI Proxy enrichment (synthesizes all 8 vivid fields grounded in actual story + celebrity/character knowledge + story clock, never forcing MC when absent)
+      // Step 2: AI Proxy enrichment (skip silent background calls when Request Saver Mode is ON; manual user actions always run)
       const hasProxy = Boolean((workingState.config?.proxyUrl || '').trim());
+      const allowAiPortraitEnrich =
+        hasProxy &&
+        (!silent ||
+          forceManual ||
+          !isRequestSaverModeEnabled(workingState.config));
       let aiUpdatedCount = 0;
 
-      if (hasProxy) {
+      if (allowAiPortraitEnrich) {
         const aiTargets = targetList
           .filter((p) => {
             if (p.aiAutoEnrichLocked && !forceManual) return false;
@@ -8333,7 +8342,12 @@ export default function App() {
       // Immediately persist Auto-Save to IndexedDB + localStorage as soon as a turn completes
       flushPersistNow(postTurnStateSnapshot, 'turn_complete');
 
+      const requestSaverOn = isRequestSaverModeEnabled(latest.config);
+
+      // Auto story illustration only runs if user explicitly turned OFF Request Saver Mode AND enabled Auto-Generate;
+      // manual "Sinh ảnh" button always works in both modes.
       if (
+        !requestSaverOn &&
         result.ok &&
         finalText &&
         latest.storyImage?.enabled &&
@@ -8350,8 +8364,7 @@ export default function App() {
         });
       }
 
-      // Instant local Long-Term Memory capture (promises, secrets, relationship milestones, key plot events)
-      // Works immediately & durably even offline; AI sync below upgrades matching entries when Proxy is configured.
+      // Instant local Long-Term Memory capture (0 API requests — works offline & in Request Saver Mode)
       if (
         result.ok &&
         finalText &&
@@ -8390,36 +8403,11 @@ export default function App() {
         }
       }
 
-      // Auto AI Memory, State Tracker & Rolling Summary when enabled & Proxy API is configured
-      if (
-        result.ok &&
-        finalText &&
-        latest.memory?.enabled &&
-        (latest.config.proxyUrl || '').trim()
-      ) {
-        const wantMem = Boolean(latest.memory.autoMemory);
-        const wantState = Boolean(latest.memory.autoStateTracker);
-        if (wantMem || wantState) {
-          void handleRunMemorySync(
-            resolvedTurnIndex,
-            wantMem && wantState ? 'both' : wantMem ? 'memory' : 'state',
-            true,
-            postTurnStateSnapshot,
-          );
-        }
-
-        if (latest.memory.autoRollingSummary) {
-          const historyWin = Math.max(1, latest.context?.historyTurns || 16);
-          const cutoff = Math.max(0, updatedTurnsSnapshot.length - historyWin);
-          const alreadyUpTo =
-            latest.memory.rollingSummary?.summarizedUpToTurn || 0;
-          if (cutoff > alreadyUpTo) {
-            void handleRunRollingSummary(false, true, postTurnStateSnapshot);
-          }
-        }
-      }
-
-      // Background Working Scratchpad (~150 words, every turn) & Hierarchical Rolling Journal (every 5 pages outside 5-turn window, auto-merging every 25 pages)
+      // Quota-safe post-turn memory pipeline:
+      // - NEVER fire parallel per-turn AI summary / memory / MVU-extraction streams after each page.
+      // - When Request Saver Mode is ON (default): 0 background AI requests (100% local updates; AI runs only on manual button clicks).
+      // - When Request Saver Mode is OFF: local updates on regular pages, and AT MOST 1 single consolidated AI request every 5 pages
+      //   combining 5-page journal + long-term memory shards + NPC dossiers.
       if (result.ok && finalText && latest.memory?.enabled) {
         const turnCountAtLaunch = updatedTurnsSnapshot.length;
         const targetTurnId =
@@ -8442,11 +8430,13 @@ export default function App() {
         void (async () => {
           if (isBgStale()) return;
 
+          // Working Scratchpad always updates locally (0 API requests)
           const padRes = await runWorkingScratchpadUpdate({
             state: postTurnStateSnapshot,
             completedTurnCount: turnCountAtLaunch,
             latestUserText: baseTurn.user || '',
             latestAssistantText: finalText,
+            localOnly: true,
             shouldAbort: isBgStale,
             onLog: appendProxyLog,
           }).catch(() => null);
@@ -8484,10 +8474,54 @@ export default function App() {
           const outsideWindow = Math.max(0, turnCountAtLaunch - 5);
           const alreadyJournalPage =
             postTurnStateSnapshot.memory?.journalLastSummarizedPage || 0;
-          if (outsideWindow - alreadyJournalPage >= 5) {
+          const hitFivePageMilestone = outsideWindow - alreadyJournalPage >= 5;
+
+          if (!requestSaverOn && hitFivePageMilestone) {
+            // Consolidated 5-page sync: at most 1 single AI request every 5 pages
+            const consolidated = await runConsolidatedFivePageMemorySync({
+              state: postTurnStateSnapshot,
+              completedTurnCount: turnCountAtLaunch,
+              shouldAbort: isBgStale,
+              onLog: appendProxyLog,
+            }).catch(() => null);
+
+            if (consolidated) {
+              const curState = stateRef.current;
+              const curTurnAtIdx = curState.turns?.[turnCountAtLaunch - 1];
+              if (!isBgStale()) {
+                updateMemoryWithCompanionSync((prev) => ({
+                  ...prev,
+                  microSummaries: consolidated.microSummaries,
+                  macroSummaries: consolidated.macroSummaries,
+                  journalLastSummarizedPage:
+                    consolidated.journalLastSummarizedPage,
+                  longTermShards: consolidated.longTermShards,
+                  npcDossiers: consolidated.npcDossiers,
+                }));
+              } else if (
+                isSameSession() &&
+                (curState.turns.length < turnCountAtLaunch ||
+                  (Boolean(targetTurnId) && curTurnAtIdx?.id !== targetTurnId))
+              ) {
+                void deleteLongTermMemoriesFromPage(
+                  sessionKeyAtLaunch,
+                  curState.turns.length + 1,
+                );
+                rollbackMemoryExtrasCacheToPage(
+                  sessionKeyAtLaunch,
+                  curState.turns.length,
+                );
+              }
+            }
+            return;
+          }
+
+          if (hitFivePageMilestone) {
             const journalRes = await runHierarchicalJournalStep({
               state: postTurnStateSnapshot,
               completedTurnCount: turnCountAtLaunch,
+              localOnly: true,
+              skipMacroAi: true,
               shouldAbort: isBgStale,
               onLog: appendProxyLog,
             }).catch(() => null);
@@ -8518,12 +8552,14 @@ export default function App() {
 
           if (isBgStale()) return;
 
-          // Background Long-Term Memory Shards (IndexedDB `longTermMemories`) + Dynamic NPC Dossiers
+          // Local-only Long-Term Memory Shards & Dynamic NPC Dossiers (0 AI requests, 0 embedding requests)
           const ragRes = await runLongTermMemoryAndNpcDossierStep({
             state: postTurnStateSnapshot,
             completedTurnCount: turnCountAtLaunch,
             latestUserText: baseTurn.user || '',
             latestAssistantText: finalText,
+            localOnly: true,
+            skipEmbeddings: true,
             shouldAbort: isBgStale,
             onLog: appendProxyLog,
           }).catch(() => null);
@@ -8555,8 +8591,9 @@ export default function App() {
         })();
       }
 
-      // Background auto-portrait generation for appearing characters/NPCs (non-blocking)
+      // Background auto-portrait generation only runs when Request Saver Mode is OFF
       if (
+        !requestSaverOn &&
         result.ok &&
         finalText &&
         latest.portraitBank?.autoGenerateOnAppear
@@ -8574,8 +8611,6 @@ export default function App() {
       flushPersistNow,
       handleGenerateStoryImage,
       handleRunBackgroundAutoPortraits,
-      handleRunMemorySync,
-      handleRunRollingSummary,
       showBanner,
       updateMemoryWithCompanionSync,
       updateTurnsWithCompanionSync,
@@ -8682,10 +8717,41 @@ export default function App() {
       ).turns;
       const nextIndex = prunedTurns.length - 1;
       const compKey = activeStoryCompanionIdRef.current;
+
+      // Auto-capture 100% verbatim song lyrics / compositions into permanent append-only Lyric Vault (0 API calls)
+      const detectedLyrics = extractVerbatimLyricsFromUserText(
+        userText,
+        nextIndex + 1,
+      );
+      let nextMemory = prev.memory;
+      let nextCompanionMemories = prev.companionMemories;
+      let addedLyricTitles: string[] = [];
+      if (detectedLyrics.length > 0 && prev.memory) {
+        const mergedVault = appendLyricArchiveEntries(
+          prev.memory.lyricVault,
+          detectedLyrics,
+        );
+        if (mergedVault.added.length > 0) {
+          addedLyricTitles = mergedVault.added.map((item) => item.title);
+          nextMemory = {
+            ...prev.memory,
+            lyricVault: mergedVault.entries,
+          };
+          if (compKey) {
+            nextCompanionMemories = {
+              ...(prev.companionMemories || {}),
+              [compKey]: nextMemory,
+            };
+          }
+        }
+      }
+
       const nextState: ArkState = {
         ...prev,
         turns: prunedTurns,
         currentPage: nextIndex,
+        memory: nextMemory,
+        companionMemories: nextCompanionMemories,
         companionStories: compKey
           ? { ...prev.companionStories, [compKey]: prunedTurns }
           : prev.companionStories,
@@ -8700,6 +8766,14 @@ export default function App() {
       pendingImagesRef.current = [];
       setPendingImages([]);
       setImageCaption('');
+      if (addedLyricTitles.length > 0) {
+        showBanner(
+          `Đã lưu vĩnh viễn nguyên văn ${addedLyricTitles.length} tác phẩm vào Kho Lyric: ${addedLyricTitles
+            .map((t) => `"${t}"`)
+            .join(', ')}.`,
+          'info',
+        );
+      }
       void runModelTurn(nextIndex, nextState, { forceRestart: true });
     },
     [

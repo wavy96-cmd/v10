@@ -46,7 +46,6 @@ const SUPPORTED_STANDALONE_TYPES = new Set([
   'tangyuan',
   'thangyuan',
   'zhagao',
-  'chat',
   'news',
   'novel',
   'novel_chapter',
@@ -305,8 +304,29 @@ export function splitStoryIntoFateUiSegments(raw: string): StoryFateUiSegment[] 
         i += 1;
       }
       const parsedBlocks = parseFateUiInnerBlocks(fateLines);
-      if (parsedBlocks.length > 0) {
-        segments.push({ kind: 'fate_ui', blocks: parsedBlocks });
+      const nonLegacyChatBlocks: ParsedFateUiBlock[] = [];
+      for (const blk of parsedBlocks) {
+        const blkType = blk.type.trim().toLowerCase();
+        const hasLegacyChatSyntax = blk.rawLines.some((ln) =>
+          /^\s*(?:[-*•]\s*)?(?:\*{1,2})?(?:Liên\s*hệ|Gửi|Nhận)\s*(?:\*{1,2})?\s*[:：]/i.test(
+            ln,
+          ),
+        );
+        if (blkType === 'chat' || hasLegacyChatSyntax) {
+          if (nonLegacyChatBlocks.length > 0) {
+            segments.push({ kind: 'fate_ui', blocks: [...nonLegacyChatBlocks] });
+            nonLegacyChatBlocks.length = 0;
+          }
+          const plain = blk.rawLines.join('\n').trim();
+          if (plain) {
+            segments.push({ kind: 'prose', text: plain });
+          }
+        } else {
+          nonLegacyChatBlocks.push(blk);
+        }
+      }
+      if (nonLegacyChatBlocks.length > 0) {
+        segments.push({ kind: 'fate_ui', blocks: nonLegacyChatBlocks });
       }
       continue;
     }

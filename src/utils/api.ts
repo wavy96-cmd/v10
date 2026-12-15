@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import {
   getTurnAttachedImages,
   getTurnStoryImages,
+  isRequestSaverModeEnabled,
   resolveEnabledStoryImagePositions,
   STORY_IMAGE_POSITION_META,
   type AiTaskSlotId,
@@ -292,6 +293,7 @@ import {
   buildActiveArcsPromptBlock,
   buildAutoMemoryBooksPromptBlock,
   buildCoreJournalPromptBlock,
+  buildLyricVaultPromptBlock,
   buildDynamicNpcDossierPromptBlock,
   buildHierarchicalJournalPromptBlock,
   buildHybridLongTermRagPromptBlock,
@@ -1071,6 +1073,7 @@ const prewarmInFlightKeys = new Set<string>();
  */
 export function prewarmProxyConnection(config?: Partial<AppConfig> | null): void {
   if (!config) return;
+  if (isRequestSaverModeEnabled(config)) return;
   const baseUrl = (config.proxyUrl || '').trim();
   if (!baseUrl) return;
 
@@ -4895,7 +4898,7 @@ export function buildMessagesPayload(
   // Guided UI Card auto-framing rule sent on every turn for ALL worlds
   msgs.push({
     role: 'system',
-    content: buildFateUiDisplayFrameRuleBlock(state.world?.genre),
+    content: buildFateUiDisplayFrameRuleBlock(state.world?.genre, isStPresetActive),
   });
 
   // 4-BAR LYRIC PACING HARD LOCK — MUST BE AT THE VERY END OF SYSTEM PROMPT
@@ -4961,11 +4964,14 @@ export function buildMessagesPayload(
         )
       : rawActiveArcsBlock;
 
+  const lyricVaultBlock = buildLyricVaultPromptBlock(memCfg?.lyricVault);
+
   msgs.push({
     role: 'system',
     content: [
       workingScratchpadBlock,
       coreJournalBlock,
+      lyricVaultBlock,
       activeArcsBlock,
       '[ĐIỀU LUẬT THÉP VỀ NHÂN CHỨNG (WITNESSES) & NGHI THỨC KIỂM TRA TRƯỚC KHI VIẾT <scene_audit>]',
       '- ĐIỀU LUẬT THÉP VỀ NHÂN CHỨNG: Trước khi để bất kỳ NPC nào đặt câu hỏi, ngạc nhiên hoặc tỏ ra không biết về một sự kiện/giao dịch/vật phẩm, BẮT BUỘC kiểm tra danh sách `witnesses` của sự kiện đó trong Active Arcs Memory. Nếu tên NPC nằm trong mục `witnesses`, người đó ĐÃ CHỨNG KIẾN và BIẾT RÕ sự việc — TUYỆT ĐỐI CẤM để họ hỏi lại như người ngoài cuộc.',
@@ -5684,23 +5690,35 @@ function buildEidolonNoAutoCurrencyConversionRule(): string {
   ].join('\n');
 }
 
-function buildFateUiDisplayFrameRuleBlock(genre?: string): string {
+function buildFateUiDisplayFrameRuleBlock(
+  genre?: string,
+  isStPresetActive = false,
+): string {
+  if (isStPresetActive) {
+    return [
+      '[QUY TẮC KHUNG HỘI THOẠI TIN NHẮN / WECHAT KHI BẬT PRESET KÍNH GIỚI]',
+      '- TUYỆT ĐỐI KHÔNG sử dụng khối `:::chat` hoặc cú pháp rời `Liên hệ:` / `Gửi:` / `Nhận:` để tạo khung chat mặc định của app.',
+      '- Mọi đoạn hội thoại tin nhắn điện thoại, SMS, WeChat, chat nhóm đều BẮT BUỘC dùng duy nhất thẻ `<lk_paper type="sms">...</lk_paper>` đúng chuẩn định dạng của Preset Kính Giới.',
+      '- Với thông báo hệ thống / bản tin đặc biệt (nếu Preset không có thẻ riêng), chỉ dùng `:::system`, `:::news` hoặc `:::dashboard`; tuyệt đối không bọc chính văn hay thẻ Kính Giới (`<lk_stamp>`, `<lk_status>`, `<lk_parallel>`, `<lk_paper>`).',
+    ].join('\n');
+  }
+
   const wuxiaOrGenericHint =
     genre === 'wuxia'
-      ? '- Gợi ý khung cho Võ Hiệp / Giang Hồ: dùng `:::chat` cho mật tín bồ câu / truyền âm nội lực / thư tay, `:::system` cho bảng giám định võ công · thần binh · danh hiệu giang hồ, `:::news` cho cáo thị môn phái / bảng xếp hạng cao thủ / tin đồn giang hồ.'
+      ? '- Gợi ý khung cho Võ Hiệp / Giang Hồ: dùng `:::system` cho bảng giám định võ công · thần binh · danh hiệu giang hồ, `:::news` cho cáo thị môn phái / bảng xếp hạng cao thủ / tin đồn giang hồ.'
       : genre === 'urban' || genre === 'custom' || genre === 'fantasy'
-        ? '- Gợi ý khung bổ sung: dùng `:::chat` cho tin nhắn / truyền âm, `:::system` cho thông báo hệ thống / bảng giám định, `:::news` cho bản tin / diễn đàn / bảng xếp hạng, `:::dashboard` cho bảng số liệu / giao dịch.'
+        ? '- Gợi ý khung bổ sung: dùng `:::system` cho thông báo hệ thống / bảng giám định, `:::news` cho bản tin / diễn đàn / bảng xếp hạng, `:::dashboard` cho bảng số liệu / giao dịch.'
         : '';
 
   return [
     '[QUY TẮC TỰ ĐỘNG ĐÓNG KHUNG UI — ÁP DỤNG CHO MỌI THẾ GIỚI]',
-    '- Trong mỗi lượt kể chuyện, bất cứ khi nào xuất hiện thông tin giao diện tương tác, thông báo hoặc dữ liệu ngoài lời kể thuần túy, BẮT BUỘC bọc gọn nội dung đó vào khối `:::[loại_khung]` ... `:::` để giao diện tự động vẽ thẻ UI Card nổi bật:',
+    '- Trong mỗi lượt kể chuyện, bất cứ khi nào xuất hiện thông tin giao diện tương tác, thông báo hoặc dữ liệu ngoài lời kể thuần túy, bọc gọn nội dung đó vào khối `:::[loại_khung]` ... `:::` để giao diện vẽ thẻ UI Card nổi bật:',
     '  + `:::system` — Dùng cho thông báo hệ thống game, bảng giám định vật phẩm/công pháp/kỹ năng, bảng nhiệm vụ, cảnh báo cảnh giới/trạng thái.',
-    '  + `:::chat` — Dùng cho tin nhắn điện thoại, WeChat, ngọc giản truyền âm, cửa sổ chat nhóm hoặc hội thoại với trợ lý ảo.',
     '  + `:::news` — Dùng cho tin tức mạng xã hội, Hot Search, bảng xếp hạng, thông cáo tông môn/giang hồ hoặc bình luận độc giả.',
     '  + `:::dashboard` — Dùng cho bảng thông số hậu đài, bảng giao dịch, đấu giá hoặc báo cáo tổng hợp.',
     wuxiaOrGenericHint,
-    '- Chỉ bọc phần thông báo/tin nhắn/bảng tin vào khung `:::type ... :::`, tuyệt đối không bọc toàn bộ đoạn văn kể chuyện chính văn, bảng HUD tổng kết cuối lượt hay các thẻ `<mvu_state>` / `<lk_choices>` vào khung.',
+    '- TUYỆT ĐỐI KHÔNG dùng `:::chat` hay cú pháp `Liên hệ:` / `Gửi:` / `Nhận:` để tạo khung chat mặc định. Nếu cần trình bày tin nhắn điện thoại / WeChat, viết theo thẻ `<lk_paper type="sms">` (khi dùng Preset Kính Giới) hoặc kể tự nhiên trong mạch truyện.',
+    '- Chỉ bọc phần thông báo/bảng tin vào khung `:::type ... :::`, tuyệt đối không bọc toàn bộ đoạn văn kể chuyện chính văn, bảng HUD tổng kết cuối lượt hay các thẻ `<mvu_state>` / `<lk_choices>` vào khung.',
     '- Trong lời thoại của trợ lý/nhân vật (nếu dùng Trợ lý Bánh Rán / Thang Viên ở Preset), dùng trực tiếp tên **Bánh Rán:** hoặc **Thang Viên:**, tuyệt đối không xuất các ký tự biến thô như `{Cao|}` hay `{Thang|}`.',
   ]
     .filter(Boolean)
@@ -5897,8 +5915,14 @@ function buildContinueFragmentMessages(
     detectSongLyricsCue(curTurn?.user || '', false)
       ? ['', buildFourBarLyricPacingBlock(detectSongLyricsCue(curTurn?.user || '', false))]
       : []),
+    ...(state.memory?.lyricVault?.length
+      ? ['', buildLyricVaultPromptBlock(state.memory.lyricVault)]
+      : []),
     '',
-    buildFateUiDisplayFrameRuleBlock(state.world?.genre),
+    buildFateUiDisplayFrameRuleBlock(
+      state.world?.genre,
+      Boolean(state.tawaPreset?.activeSillyTavernPresetId),
+    ),
     ...(state.world?.characterCard?.roleMode === 'world'
       ? [
           `[QUY TẮC WORLD CARD BẮT BUỘC: "${state.world.characterCard.cardName}" là tên CỦA THẾ GIỚI / HỆ THỐNG MÔ PHỎNG, TUYỆT ĐỐI KHÔNG phải tên một nhân vật cụ thể. Cấm biến "${state.world.characterCard.cardName}" thành NPC hay người bạn đồng hành đi theo nhân vật chính.]`,
@@ -6217,7 +6241,10 @@ function buildSeamlessAutoResumeMessages(options: {
       ? `${keepExpandedResumeDepth ? '4' : '3'}. Sau khi hoàn tất trọn vẹn chính văn (hoặc đóng phần thẻ đang dở), BẮT BUỘC ${missingTags.join(' rồi ')} và DỪNG NGAY lập tức.`
       : `${keepExpandedResumeDepth ? '4' : '3'}. Hoàn tất trọn vẹn phần kết của lượt truyện rồi DỪNG NGAY lập tức.`,
     '',
-    buildFateUiDisplayFrameRuleBlock(state.world?.genre),
+    buildFateUiDisplayFrameRuleBlock(
+      state.world?.genre,
+      Boolean(state.tawaPreset?.activeSillyTavernPresetId),
+    ),
   ];
 
   // If <UpdateVariable> or <mvu_state> is still missing, attach the MVU directive so the schema stays 100% accurate
@@ -7547,15 +7574,20 @@ export async function executeModelTurn(options: {
             }
 
             // SEAMLESS AUTO-RESUME STREAM (up to 3 silent retries, 600ms delay)
-            // Disabled automatically when user sets Response Length > 9,000 tokens (or unlimited 0)
-            // so high-budget turns complete cleanly in a single API call without auto-resume loops.
+            // Strictly disabled when Request Saver Mode is ON (1 turn = 1 API call)
+            // OR when Response Length > 9,000 tokens (or unlimited 0) so no extra API calls fire silently.
             const configuredOutTokensForResume = resolveEffectiveResponseLength(
               state.config,
             );
             const disableAutoResumeForHighBudget =
               configuredOutTokensForResume === 0 ||
               configuredOutTokensForResume > 9_000;
-            const maxAutoResumeRetries = disableAutoResumeForHighBudget
+            const disableAutoResumeForSaver = isRequestSaverModeEnabled(
+              state.config,
+            );
+            const disableAutoResume =
+              disableAutoResumeForHighBudget || disableAutoResumeForSaver;
+            const maxAutoResumeRetries = disableAutoResume
               ? 0
               : STREAM_AUTO_RESUME_MAX_RETRIES;
             let resumeAttempt = 0;
@@ -7733,9 +7765,11 @@ export async function executeModelTurn(options: {
             if (completion.needsResume) {
               const isLen = completion.hitLengthCap && !lastPrematureErr;
               onLog(
-                disableAutoResumeForHighBudget
-                  ? `[Stream] Response Length > 9.000 tokens đã tắt tự động gọi API nối đuôi (${completion.reason}) — giữ nguyên toàn bộ ${accRawText.length} ký tự đã nhận.`
-                  : `[Stream] Sau ${resumeAttempt} lần nối tiếp tự động vẫn chưa đóng trọn vẹn (${completion.reason}) — giữ nguyên toàn bộ ${accRawText.length} ký tự đã nhận.`,
+                disableAutoResumeForSaver
+                  ? `[Stream] Chế độ Tiết kiệm Request (1 lượt = 1 API call) đã tắt tự động gọi AI viết tiếp (${completion.reason}) — giữ nguyên toàn bộ ${accRawText.length} ký tự đã nhận.`
+                  : disableAutoResumeForHighBudget
+                    ? `[Stream] Response Length > 9.000 tokens đã tắt tự động gọi API nối đuôi (${completion.reason}) — giữ nguyên toàn bộ ${accRawText.length} ký tự đã nhận.`
+                    : `[Stream] Sau ${resumeAttempt} lần nối tiếp tự động vẫn chưa đóng trọn vẹn (${completion.reason}) — giữ nguyên toàn bộ ${accRawText.length} ký tự đã nhận.`,
               );
               return {
                 ok: true,
@@ -7746,9 +7780,11 @@ export async function executeModelTurn(options: {
                 incompleteReason: isLen ? 'length' : 'interrupted',
                 statusLabel: isLen
                   ? 'Đã chạm giới hạn độ dài — bấm Nối tiếp để viết phần còn lại'
-                  : disableAutoResumeForHighBudget
-                    ? 'Luồng kết thúc trước thẻ cuối (đã tắt tự động nối đuôi ở mức > 9.000 tokens) — bấm "Nối tiếp" nếu muốn viết thêm'
-                    : `Luồng bị ngắt sau ${STREAM_AUTO_RESUME_MAX_RETRIES} lần nối tiếp tự động — đã giữ nguyên phần đã viết, bấm "Nối tiếp đoạn dở" để viết tiếp`,
+                  : disableAutoResumeForSaver
+                    ? 'Hoàn tất 1 request (đã tắt tự động viết tiếp ngầm) — bấm "Nối tiếp" nếu muốn AI viết thêm'
+                    : disableAutoResumeForHighBudget
+                      ? 'Luồng kết thúc trước thẻ cuối (đã tắt tự động nối đuôi ở mức > 9.000 tokens) — bấm "Nối tiếp" nếu muốn viết thêm'
+                      : `Luồng bị ngắt sau ${STREAM_AUTO_RESUME_MAX_RETRIES} lần nối tiếp tự động — đã giữ nguyên phần đã viết, bấm "Nối tiếp đoạn dở" để viết tiếp`,
               };
             }
 
@@ -9675,6 +9711,7 @@ export function maybeScheduleAutoChronicleUpdate(
   completedTurnCount: number,
   onLog?: (line: string) => void,
 ): void {
+  if (isRequestSaverModeEnabled(state.config)) return;
   if (!(state.config?.proxyUrl || '').trim()) return;
   if (completedTurnCount < CHRONICLE_TURN_INTERVAL) return;
   const milestone =
@@ -9921,9 +9958,11 @@ export async function retrieveHybridLongTermMemoriesForTurn(options: {
     );
     if (!eligibleOutsideWindow.length) return [];
 
-    const hasVectors = eligibleOutsideWindow.some(
-      (s) => Array.isArray(s.vector) && s.vector.length > 0,
-    );
+    const hasVectors =
+      !isRequestSaverModeEnabled(state.config) &&
+      eligibleOutsideWindow.some(
+        (s) => Array.isArray(s.vector) && s.vector.length > 0,
+      );
     const queryVector = hasVectors
       ? await fetchEmbeddingVector(state, queryText, signal).catch(() => null)
       : null;
@@ -10001,9 +10040,11 @@ export async function retrieveTopVectorMemoriesForTurn(options: {
     const candidateRecords = Array.from(recordMap.values());
     if (!candidateRecords.length) return [];
 
-    const hasStoredVectors = candidateRecords.some(
-      (r) => Array.isArray(r.vector) && r.vector.length > 0,
-    );
+    const hasStoredVectors =
+      !isRequestSaverModeEnabled(state.config) &&
+      candidateRecords.some(
+        (r) => Array.isArray(r.vector) && r.vector.length > 0,
+      );
     const queryVector = hasStoredVectors
       ? await fetchEmbeddingVector(state, queryText, signal)
       : null;
@@ -10398,8 +10439,16 @@ export function maybeScheduleBackgroundMemoryPipeline(
   latestAssistantText: string,
   onLog?: (line: string) => void,
 ): void {
+  // Strictly disabled in Request Saver Mode (1 turn = 1 API call) and superseded
+  // by the consolidated 5-page sync in App.tsx so executeModelTurn NEVER fires
+  // hidden parallel ReMemory / AutoMemoryBooks / VectorRAG API calls after a turn.
+  if (isRequestSaverModeEnabled(state.config)) return;
   if (!state.memory?.enabled) return;
   if (completedTurnCount < 2) return;
+  // Prevent hidden background AI fan-out; auxiliary memory AI runs only on explicit user click or consolidated 5-page sync
+  void latestAssistantText;
+  void onLog;
+  return;
   const sessionKey = getMemorySessionKey(state);
   setLastActiveMemorySessionKey(sessionKey);
   const launchEpoch = getMemorySessionEpoch(sessionKey);
@@ -10597,6 +10646,7 @@ export async function runWorkingScratchpadUpdate(options: {
   completedTurnCount: number;
   latestUserText: string;
   latestAssistantText: string;
+  localOnly?: boolean;
   onLog?: (line: string) => void;
   shouldAbort?: () => boolean;
 }): Promise<{
@@ -10608,10 +10658,14 @@ export async function runWorkingScratchpadUpdate(options: {
     completedTurnCount,
     latestUserText,
     latestAssistantText,
+    localOnly,
     onLog,
     shouldAbort,
   } = options;
   if (!state.memory?.enabled || completedTurnCount <= 0) return null;
+  const effectiveLocalOnly = Boolean(
+    localOnly || isRequestSaverModeEnabled(state.config),
+  );
 
   const sessionKey = getMemorySessionKey(state);
   const launchEpoch = getMemorySessionEpoch(sessionKey);
@@ -10714,7 +10768,11 @@ export async function runWorkingScratchpadUpdate(options: {
   });
 
   let nextPad: WorkingScratchpadState | null = null;
-  if ((state.config?.proxyUrl || '').trim() && (cleanUser || cleanAssistant)) {
+  if (
+    !effectiveLocalOnly &&
+    (state.config?.proxyUrl || '').trim() &&
+    (cleanUser || cleanAssistant)
+  ) {
     const prevPayloadBase: Record<string, unknown> = {
       mc_location_status:
         (hasWorkingScratchpadContent(prevPad) ? prevPad?.mcLocationAndStatus : '') ||
@@ -10922,6 +10980,8 @@ export async function runWorkingScratchpadUpdate(options: {
 export async function runHierarchicalJournalStep(options: {
   state: ArkState;
   completedTurnCount: number;
+  localOnly?: boolean;
+  skipMacroAi?: boolean;
   onLog?: (line: string) => void;
   shouldAbort?: () => boolean;
 }): Promise<{
@@ -10931,8 +10991,18 @@ export async function runHierarchicalJournalStep(options: {
   addedMicro?: MicroJournalEntry;
   addedMacro?: MacroJournalEntry;
 } | null> {
-  const { state, completedTurnCount, onLog, shouldAbort } = options;
+  const {
+    state,
+    completedTurnCount,
+    localOnly,
+    skipMacroAi,
+    onLog,
+    shouldAbort,
+  } = options;
   if (!state.memory?.enabled) return null;
+  const effectiveLocalOnly = Boolean(
+    localOnly || isRequestSaverModeEnabled(state.config),
+  );
 
   const outsideWindowUpTo = Math.max(
     0,
@@ -10992,7 +11062,11 @@ export async function runHierarchicalJournalStep(options: {
     knownNames,
     extendedVrMode,
   });
-  if (batchLines.length > 0 && (state.config?.proxyUrl || '').trim()) {
+  if (
+    !effectiveLocalOnly &&
+    batchLines.length > 0 &&
+    (state.config?.proxyUrl || '').trim()
+  ) {
     const promptText = extendedVrMode
       ? [
           `[CHẾ ĐỘ VRMMO: TRÍ NHỚ MỞ RỘNG x2 — SONG TẦNG VR & ĐỜI THỰC] Hãy tóm tắt đầy đủ diễn biến 5 trang truyện vừa rời cửa sổ gần nhất (Trang ${fromPage}–${toPage}) thành 5–8 gạch đầu dòng mạch lạc (ưu tiên mỗi trang 1 gạch đầu dòng dài ~460–640 ký tự, BẮT BUỘC bao quát đủ 3 nhịp diễn biến Đầu – Giữa – Cuối trang: (1) Đầu trang: tình huống mở đầu / hành động chính của MC -> (2) Giữa trang: cao trào / thỏa thuận / chiến đấu / tiết lộ quan trọng -> (3) Cuối trang: kết quả khép lại / chuyển đổi trạng thái).`,
@@ -11095,7 +11169,11 @@ export async function runHierarchicalJournalStep(options: {
     });
     let synthesizedMacro: MacroJournalEntry | null = null;
 
-    if ((state.config?.proxyUrl || '').trim()) {
+    if (
+      !effectiveLocalOnly &&
+      !skipMacroAi &&
+      (state.config?.proxyUrl || '').trim()
+    ) {
       const microBlockText = batch5
         .map(
           (m) =>
@@ -11207,6 +11285,8 @@ export async function runLongTermMemoryAndNpcDossierStep(options: {
   completedTurnCount: number;
   latestUserText: string;
   latestAssistantText: string;
+  localOnly?: boolean;
+  skipEmbeddings?: boolean;
   onLog?: (line: string) => void;
   shouldAbort?: () => boolean;
 }): Promise<{
@@ -11219,10 +11299,18 @@ export async function runLongTermMemoryAndNpcDossierStep(options: {
     completedTurnCount,
     latestUserText,
     latestAssistantText,
+    localOnly,
+    skipEmbeddings,
     onLog,
     shouldAbort,
   } = options;
   if (!state.memory?.enabled || completedTurnCount < 1) return null;
+  const effectiveLocalOnly = Boolean(
+    localOnly || isRequestSaverModeEnabled(state.config),
+  );
+  const effectiveSkipEmbeddings = Boolean(
+    skipEmbeddings || effectiveLocalOnly,
+  );
 
   const sessionKey = getMemorySessionKey(state);
   const launchEpoch = getMemorySessionEpoch(sessionKey);
@@ -11307,7 +11395,7 @@ export async function runLongTermMemoryAndNpcDossierStep(options: {
       ? `Trang này dài (~${pageTarget.wordCount} chữ, >= 1.500 chữ): BẮT BUỘC trích 3–4 khối ngữ cảnh liền mạch (Semantic Blocks) giàu tình tiết nhất của trang này, sắp xếp theo đúng trình tự thời gian từ trên xuống dưới của trang.`
       : `Trang này dài (~${pageTarget.wordCount} chữ): BẮT BUỘC trích ĐÚNG 3 khối ngữ cảnh liền mạch (Semantic Blocks) giàu tình tiết nhất của trang này, sắp xếp theo đúng trình tự thời gian từ trên xuống dưới của trang.`;
 
-  if ((state.config?.proxyUrl || '').trim()) {
+  if (!effectiveLocalOnly && (state.config?.proxyUrl || '').trim()) {
     const existingDossierSummary = sanitizeDynamicNpcDossierList(
       mergedMem.npcDossiers || [],
       turnDossierFilterOpts,
@@ -11586,10 +11674,14 @@ export async function runLongTermMemoryAndNpcDossierStep(options: {
     }
   }
 
-  // Generate optional embedding vector silently (rate-limit / proxy-error safe)
+  // Generate optional embedding vector silently only when allowed (skip in local/saver modes to avoid extra API requests)
   const shardsWithVectors: LongTermMemoryShard[] = [];
   for (const shard of extractedShards) {
     if (isStale()) return null;
+    if (effectiveSkipEmbeddings) {
+      shardsWithVectors.push(shard);
+      continue;
+    }
     const embedSource = [
       shard.content,
       shard.location || '',
@@ -11685,6 +11777,421 @@ export async function runLongTermMemoryAndNpcDossierStep(options: {
     longTermShards: compactShards,
     npcDossiers: nextDossiers,
     addedShards: shardsWithVectors,
+  };
+}
+
+/**
+ * Quota-optimized consolidated 5-page sync:
+ * Combines 5-page micro journal + long-term memory shards + dynamic NPC dossiers
+ * into AT MOST 1 single AI request every 5 pages (0 extra embedding requests,
+ * lossless local macro-chapter merge at 25-page boundaries).
+ * Only called when `requestSaverMode` is explicitly disabled in Config.
+ */
+export async function runConsolidatedFivePageMemorySync(options: {
+  state: ArkState;
+  completedTurnCount: number;
+  onLog?: (line: string) => void;
+  shouldAbort?: () => boolean;
+}): Promise<{
+  microSummaries: MicroJournalEntry[];
+  macroSummaries: MacroJournalEntry[];
+  journalLastSummarizedPage: number;
+  longTermShards: LongTermMemoryShard[];
+  npcDossiers: DynamicNpcDossier[];
+} | null> {
+  const { state, completedTurnCount, onLog, shouldAbort } = options;
+  if (!state.memory?.enabled || completedTurnCount < MICRO_JOURNAL_BATCH_PAGES) {
+    return null;
+  }
+
+  const outsideWindowUpTo = Math.max(
+    0,
+    completedTurnCount - SLIDING_RAW_WINDOW_MAX,
+  );
+  const sessionKey = getMemorySessionKey(state);
+  const launchEpoch = getMemorySessionEpoch(sessionKey);
+  const isStale = () =>
+    getMemorySessionEpoch(sessionKey) !== launchEpoch || Boolean(shouldAbort?.());
+  if (isStale()) return null;
+
+  setLastActiveMemorySessionKey(sessionKey);
+  const mergedMem = mergeMemoryWithExtrasCache(state.memory, sessionKey);
+  const norm = normalizeHierarchicalJournalState(mergedMem);
+
+  if (
+    outsideWindowUpTo - norm.journalLastSummarizedPage <
+    MICRO_JOURNAL_BATCH_PAGES
+  ) {
+    return null;
+  }
+
+  const fromPage = norm.journalLastSummarizedPage + 1;
+  const toPage = norm.journalLastSummarizedPage + MICRO_JOURNAL_BATCH_PAGES;
+  if (toPage > outsideWindowUpTo || toPage > (state.turns?.length || 0)) {
+    return null;
+  }
+
+  const vrMemProfile = resolveExtendedVrMemoryProfile(state.world);
+  const extendedVrMode = vrMemProfile.enabled;
+  const knownNames = collectKnownMemoryNames(state);
+  const activeComp = getStoryBoundCompanionFromState(state);
+  const mcName = (state.player?.name || activeComp?.mc?.name || '').trim();
+  const mcKey = mcName ? normalizeCharacterKey(mcName) : '';
+  const turnMvuSnap = resolveMvuSnapshotForPage({
+    turns: state.turns || [],
+    pageIndex: Math.max(0, toPage - 1),
+  }).snapshot;
+  const effectiveMcName = mcName || extractMcNameFromMvuState(turnMvuSnap) || '';
+  const lorebookCharNames = collectActiveWorldLorebookCharacterNames(
+    state,
+    effectiveMcName,
+    turnMvuSnap,
+  );
+  const trustedShortNames = [
+    ...extractNpcNamesFromMvuState(turnMvuSnap),
+    ...lorebookCharNames,
+  ];
+  const dossierFilterOpts = {
+    mcName: effectiveMcName,
+    mvuState: turnMvuSnap,
+    trustedShortNames,
+  };
+  const defaultLoc =
+    extractLocationFromMvuState(
+      turnMvuSnap,
+      state.turns?.[toPage - 1]?.assistant || '',
+    ) ||
+    sanitizeMemoryLocation(
+      mergedMem.characterStates?.find((s) => s.isMc)?.location,
+      88,
+    ) ||
+    sanitizeMemoryLocation(state.world?.name, 88) ||
+    '';
+
+  const batchLines: string[] = [];
+  for (let p = fromPage; p <= toPage; p += 1) {
+    const t = state.turns[p - 1];
+    if (!t) continue;
+    const u = trimToCleanSentence(
+      cleanNarrativePreserveParagraphs(stripStoryPlanningAndMeta(t.user || '')),
+      280,
+    );
+    const cleanedAssist = stripLeadingSceneryParagraphsForSummary(
+      stripStoryPlanningAndMeta(t.assistant || ''),
+      knownNames,
+    );
+    const a = samplePageThreeZonesForSummary(
+      cleanedAssist,
+      extendedVrMode ? 3200 : 2400,
+    );
+    if (!u && !a) continue;
+    batchLines.push(
+      `[Trang ${p}]${u ? `\nHành động: ${u}` : ''}${a ? `\nDiễn biến: ${a}` : ''}`,
+    );
+  }
+
+  const localMicroFallback = buildLocalMicroJournalEntry({
+    fromPage,
+    toPage,
+    turns: state.turns || [],
+    knownNames,
+    extendedVrMode,
+  });
+
+  let newMicro: MicroJournalEntry | null = null;
+  let extractedShards: LongTermMemoryShard[] = [];
+  let dossierUpdates: Array<{
+    name: string;
+    latestImpression?: string;
+    activeGoalOrSecret?: string;
+    resources?: string;
+    location?: string;
+    vrIdentityAndLocation?: string;
+    irlIdentityAndLocation?: string;
+  }> = [];
+
+  const allowSingleAiCall =
+    !isRequestSaverModeEnabled(state.config) &&
+    batchLines.length > 0 &&
+    Boolean((state.config?.proxyUrl || '').trim());
+
+  if (allowSingleAiCall) {
+    const promptText = [
+      `Hãy thực hiện ĐÚNG 1 lần tổng hợp gộp cho chặng 5 trang (Trang ${fromPage}–${toPage}) gồm 3 phần gọn, chính xác:`,
+      `1) "bullets": ĐÚNG 5 gạch đầu dòng (mỗi trang 1 gạch đầu dòng ~350–500 ký tự, bao quát Đầu–Giữa–Cuối trang, bỏ tả cảnh mở đầu và bỏ khối thông số/trạng thái).`,
+      `2) "shards": 3–5 mảnh ký ức dài hạn quan trọng nhất trong cả 5 trang (mỗi mảnh ~240–420 ký tự, ghi rõ "pageNumber" trong khoảng ${fromPage}..${toPage}, tên nhân vật, sự kiện/giao kèo/vật phẩm/bước ngoặt).`,
+      `3) "npcUpdates": tối đa 8 NPC thực sự xuất hiện/tương tác trong 5 trang này (KHÔNG đưa MC ${effectiveMcName || 'Main'} hay đại từ chung).`,
+      knownNames.length
+        ? `\nNhân vật đã biết: ${knownNames.slice(0, 18).join(', ')}`
+        : '',
+      '',
+      batchLines.join('\n\n'),
+      '',
+      'CHỈ trả về ĐÚNG 1 JSON hợp lệ (không markdown):',
+      '{"bullets":["Trang X: ..."],"shards":[{"pageNumber":1,"content":"...","location":"...","npcs":["Tên NPC"],"keywords":["Từ khóa"],"importance":4}],"npcUpdates":[{"name":"Tên NPC","location":"Địa điểm","latestImpression":"Quan hệ/trạng thái mới nhất","activeGoalOrSecret":"Mục tiêu/sự kiện đáng nhớ","resources":"Tài sản/vật tư nếu có"}]}',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const raw = await callAiJsonOrText(state, promptText, {
+      systemPrompt:
+        'Bạn là bộ nhớ gộp tiết kiệm request của ARK LITE: tổng hợp Nhật ký 5 trang + Ký ức dài hạn + Hồ sơ NPC trong ĐÚNG 1 phản hồi JSON hợp lệ, không markdown.',
+      maxTokens: Math.max(vrMemProfile.maxOutputTokens, 2400),
+      taskSlot: 'utility',
+      logPrefix: '[Sync Gộp 5P]',
+      onLog,
+    }).catch(() => null);
+    if (isStale()) return null;
+
+    const parsed = raw ? parseAiJsonObject(raw) : null;
+    if (parsed) {
+      if (Array.isArray(parsed.bullets)) {
+        const cleanedBullets = parsed.bullets
+          .map((b) => cleanJournalSummaryArtifactText(String(b || '')).trim())
+          .filter((b) => b.length >= 6)
+          .slice(0, vrMemProfile.microMaxBullets);
+        const expectedPages = Math.max(1, toPage - fromPage + 1);
+        if (cleanedBullets.length > 0) {
+          const mergedBullets: string[] = [];
+          for (let idx = 0; idx < expectedPages; idx += 1) {
+            const aiB = cleanedBullets[idx] || '';
+            const locB = localMicroFallback.bullets[idx] || '';
+            mergedBullets.push(aiB.length >= 160 ? aiB : locB || aiB);
+          }
+          newMicro = {
+            id: `micro_${fromPage}_${toPage}_${Date.now()}`,
+            fromPage,
+            toPage,
+            bullets: mergedBullets.filter(Boolean),
+            createdAt: Date.now(),
+          };
+        }
+      }
+
+      if (Array.isArray(parsed.shards)) {
+        const baseTs = Date.now();
+        const parsedShards: LongTermMemoryShard[] = [];
+        for (const item of (parsed.shards as Array<Record<string, unknown>>).slice(
+          0,
+          6,
+        )) {
+          if (!item || typeof item !== 'object') continue;
+          const rawPage = Number(item.pageNumber);
+          const resolvedPage =
+            Number.isFinite(rawPage) && rawPage >= fromPage && rawPage <= toPage
+              ? Math.round(rawPage)
+              : toPage;
+          const clean = sanitizeLongTermMemoryShard(
+            {
+              id: `ltm_${sessionKey.slice(-12)}_p${resolvedPage}_b${parsedShards.length}`,
+              sessionId: sessionKey,
+              pageNumber: resolvedPage,
+              content: String(item.content || '').trim(),
+              location:
+                (typeof item.location === 'string' &&
+                  sanitizeMemoryLocation(item.location, 88)) ||
+                defaultLoc ||
+                undefined,
+              npcs: Array.isArray(item.npcs)
+                ? item.npcs.map((n) => String(n || '').trim()).filter(Boolean)
+                : [],
+              keywords: Array.isArray(item.keywords)
+                ? item.keywords.map((k) => String(k || '').trim()).filter(Boolean)
+                : [],
+              importance:
+                typeof item.importance === 'number' &&
+                Number.isFinite(item.importance)
+                  ? (Math.min(5, Math.max(1, Math.round(item.importance))) as
+                      | 1
+                      | 2
+                      | 3
+                      | 4
+                      | 5)
+                  : 3,
+              createdAt: baseTs + parsedShards.length,
+              updatedAt: baseTs + parsedShards.length,
+            },
+            sessionKey,
+          );
+          if (clean) parsedShards.push(clean);
+        }
+        extractedShards = parsedShards;
+      }
+
+      if (Array.isArray(parsed.npcUpdates)) {
+        const seenKeys = new Set<string>();
+        dossierUpdates = (parsed.npcUpdates as Array<Record<string, unknown>>)
+          .map((u) => {
+            if (!u || typeof u.name !== 'string') return null;
+            const validName = validateAndCanonicalizeNpcDossierName(
+              u.name.trim(),
+              {
+                mcName: effectiveMcName,
+                mvuState: turnMvuSnap,
+                rosterNames: knownNames,
+                trustedShortNames,
+              },
+            );
+            if (!validName) return null;
+            const k = normalizeCharacterKey(validName);
+            if (!k || k === mcKey || seenKeys.has(k)) return null;
+            seenKeys.add(k);
+            return {
+              name: validName,
+              latestImpression:
+                typeof u.latestImpression === 'string'
+                  ? u.latestImpression.trim()
+                  : undefined,
+              activeGoalOrSecret:
+                typeof u.activeGoalOrSecret === 'string'
+                  ? u.activeGoalOrSecret.trim()
+                  : undefined,
+              resources:
+                typeof u.resources === 'string' ? u.resources.trim() : undefined,
+              location:
+                typeof u.location === 'string'
+                  ? sanitizeMemoryLocation(u.location, 120) || undefined
+                  : undefined,
+            };
+          })
+          .filter((item): item is NonNullable<typeof item> => Boolean(item))
+          .slice(0, 8);
+      }
+    }
+  }
+
+  if (isStale()) return null;
+  if (!newMicro) {
+    newMicro = localMicroFallback;
+  }
+
+  // Fallback local shard for the latest page in batch if AI returned none
+  if (extractedShards.length === 0) {
+    const lastTurn = state.turns[toPage - 1];
+    if (lastTurn) {
+      const localSupplement = buildLocalPageShardsFallback({
+        sessionId: sessionKey,
+        pageNumber: toPage,
+        userText: stripStoryPlanningAndMeta(lastTurn.user || ''),
+        assistantText: stripStoryPlanningAndMeta(lastTurn.assistant || ''),
+        knownNames,
+        defaultLocation: defaultLoc,
+        mvuState: turnMvuSnap,
+        extendedVrMode,
+      });
+      for (const ls of localSupplement.slice(0, 2)) {
+        if (!isDuplicateShardContentOnPage(extractedShards, ls.content)) {
+          extractedShards.push(ls);
+        }
+      }
+    }
+  }
+
+  // Level 2 Auto-Chapter Merge every 25 pages using lossless local synthesis (0 extra API calls)
+  let nextMicros = sanitizeMicroJournalList([...norm.microSummaries, newMicro]);
+  let nextMacros = [...norm.macroSummaries];
+  const nextLastSummarized = Math.max(norm.journalLastSummarizedPage, toPage);
+
+  if (nextMicros.length >= MACRO_JOURNAL_MERGE_BATCH) {
+    const batch5 = nextMicros.slice(0, MACRO_JOURNAL_MERGE_BATCH);
+    const chapterIndex = nextMacros.length + 1;
+    const localMacro = buildLocalMacroChapterSummary({
+      chapterIndex,
+      sourceMicros: batch5,
+      extendedVrMode,
+    });
+    nextMacros = sanitizeMacroJournalList([...nextMacros, localMacro]);
+    nextMicros = nextMicros.slice(MACRO_JOURNAL_MERGE_BATCH);
+  }
+
+  if (extractedShards.length > 0) {
+    await upsertLongTermMemoryShards(extractedShards).catch(() => undefined);
+  }
+  if (isStale()) return null;
+
+  const existingIdb = await getLongTermMemoriesBySession(sessionKey).catch(
+    () => [] as LongTermMemoryShard[],
+  );
+  if (isStale()) return null;
+
+  const allShards = mergeLongTermShardsWithFallback(
+    extractedShards,
+    mergeLongTermShardsWithFallback(
+      existingIdb,
+      mergedMem.longTermShards || [],
+      sessionKey,
+    ),
+    sessionKey,
+  );
+  const compactShards = stripVectorsFromLongTermShards(allShards);
+
+  const localNpcUpdates = extractLocalNpcDossierUpdatesFromTurns({
+    turns: (state.turns || []).slice(0, toPage),
+    mcName: effectiveMcName,
+    latestMvuState: turnMvuSnap,
+    knownNames,
+    lorebookCharacterNames: lorebookCharNames,
+    existingDossiers: mergedMem.npcDossiers,
+    focusPageNumber: toPage,
+  });
+  const seenUpdKeys = new Set(
+    dossierUpdates.map((u) => normalizeCharacterKey(u.name)).filter(Boolean),
+  );
+  for (const locUpd of localNpcUpdates) {
+    const lk = normalizeCharacterKey(locUpd.name);
+    if (!lk || lk === mcKey || seenUpdKeys.has(lk)) continue;
+    seenUpdKeys.add(lk);
+    dossierUpdates.push({
+      name: locUpd.name,
+      latestImpression: locUpd.latestImpression,
+      activeGoalOrSecret: locUpd.activeGoalOrSecret,
+      location: locUpd.location,
+    });
+  }
+
+  const nextDossiers =
+    dossierUpdates.length > 0
+      ? mergeUpdatedNpcDossiers(
+          mergedMem.npcDossiers,
+          dossierUpdates,
+          toPage,
+          dossierFilterOpts,
+        )
+      : sanitizeDynamicNpcDossierList(
+          mergedMem.npcDossiers || [],
+          dossierFilterOpts,
+        );
+
+  if (isStale()) return null;
+  writeMemoryExtrasCache(
+    sessionKey,
+    {
+      microSummaries: nextMicros,
+      macroSummaries: nextMacros,
+      journalLastSummarizedPage: nextLastSummarized,
+      longTermShards: compactShards,
+      npcDossiers: nextDossiers,
+    },
+    { replaceJournal: true },
+  );
+  if (state.memory) {
+    state.memory.microSummaries = nextMicros;
+    state.memory.macroSummaries = nextMacros;
+    state.memory.journalLastSummarizedPage = nextLastSummarized;
+    state.memory.longTermShards = compactShards;
+    state.memory.npcDossiers = nextDossiers;
+  }
+
+  onLog?.(
+    `[Sync Gộp 5P] Đã gộp Nhật ký + Ký ức + Hồ sơ NPC (Trang ${fromPage}–${toPage}) trong ${allowSingleAiCall ? '1 request duy nhất' : 'chế độ cục bộ (0 request)'}.`,
+  );
+
+  return {
+    microSummaries: nextMicros,
+    macroSummaries: nextMacros,
+    journalLastSummarizedPage: nextLastSummarized,
+    longTermShards: compactShards,
+    npcDossiers: nextDossiers,
   };
 }
 

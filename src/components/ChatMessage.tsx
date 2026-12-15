@@ -7447,6 +7447,18 @@ export function compileStoryTextToHtml(
       return `<div class="${theme.cardClass}"><div class="${theme.headerClass}"><div class="flex min-w-0 items-center gap-1.5"><span>${theme.icon}</span><span>${escapeHtml(theme.label)}</span></div>${subtitleHtml}</div>${metaStripHtml}${effectiveBodyHtml ? `<div class="space-y-1.5 px-3.5 py-2.5 text-[14px] leading-[1.7] text-slate-200/95">${effectiveBodyHtml}</div>` : ''}</div>`;
     };
 
+    const LEGACY_CHAT_SYNTAX_LINE_RE =
+      /^\s*(?:[-*•]\s*)?(?:\*{1,2})?(?:Liên\s*hệ|Gửi|Nhận)\s*(?:\*{1,2})?\s*[:：]|^\s*(?:\[Liên\s*hệ\||\{(?:Gửi|Nhận)\|)/i;
+
+    const isLegacyChatCardBlock = (
+      containerType: string,
+      cardLines: string[],
+    ): boolean => {
+      const norm = containerType.trim().toLowerCase();
+      if (norm === 'chat') return true;
+      return cardLines.some((ln) => LEGACY_CHAT_SYNTAX_LINE_RE.test(ln));
+    };
+
     const renderFateUiWrapperLines = (fateLines: string[]): string => {
       const subChunks: string[] = [];
       let orphanLines: string[] = [];
@@ -7455,7 +7467,11 @@ export function compileStoryTextToHtml(
       const flushOrphan = () => {
         const meaningful = orphanLines.some((l) => l.trim().length > 0);
         if (meaningful) {
-          subChunks.push(renderFateUiCardHtml('fate_ui', orphanLines));
+          subChunks.push(
+            isLegacyChatCardBlock('fate_ui', orphanLines)
+              ? compileLinesToHtml(orphanLines, false)
+              : renderFateUiCardHtml('fate_ui', orphanLines),
+          );
         }
         orphanLines = [];
       };
@@ -7480,7 +7496,11 @@ export function compileStoryTextToHtml(
             subLines.push(fateLines[idx]);
             idx += 1;
           }
-          subChunks.push(renderFateUiCardHtml(subType, subLines));
+          subChunks.push(
+            isLegacyChatCardBlock(subType, subLines)
+              ? compileLinesToHtml(subLines, false)
+              : renderFateUiCardHtml(subType, subLines),
+          );
           continue;
         }
         if (TRIPLE_COLON_CLOSE_LINE_RE.test(lt)) {
@@ -7492,7 +7512,9 @@ export function compileStoryTextToHtml(
       }
       flushOrphan();
       if (subChunks.length === 0) {
-        return renderFateUiCardHtml('fate_ui', fateLines);
+        return isLegacyChatCardBlock('fate_ui', fateLines)
+          ? compileLinesToHtml(fateLines, false)
+          : renderFateUiCardHtml('fate_ui', fateLines);
       }
       return subChunks.join('');
     };
@@ -7559,7 +7581,11 @@ export function compileStoryTextToHtml(
             cardLines.push(lines[i]);
             i += 1;
           }
-          chunks.push(renderFateUiCardHtml(containerType, cardLines));
+          chunks.push(
+            isLegacyChatCardBlock(containerType, cardLines)
+              ? compileLinesToHtml(cardLines, false)
+              : renderFateUiCardHtml(containerType, cardLines),
+          );
           continue;
         }
 

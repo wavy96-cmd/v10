@@ -5,6 +5,7 @@ import type {
   DynamicNpcDossier,
   LongTermMemoryShard,
   LongTermShardImportance,
+  LyricArchiveEntry,
   MacroJournalEntry,
   MemoryArcStatus,
   MemoryEntry,
@@ -2505,6 +2506,428 @@ export function buildCoreJournalPromptBlock(
     );
   }
   return parts.join('\n');
+}
+
+// ============================================================================
+// LAYER 1C: PERMANENT VERBATIM LYRIC & MUSIC COMPOSITION VAULT
+// Strictly append-only, 100% verbatim lyrics, zero summarization / zero overwrite
+// ============================================================================
+
+function normalizeVerbatimLyricsPreserveLines(raw: string): string {
+  return String(raw || '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/^\n+|\n+$/g, '');
+}
+
+function normalizeLyricTitle(raw: string): string {
+  return String(raw || '')
+    .replace(/^[\s"'“”‘’«»【】\[\]()<>:*#\-–—♪♫🎵🎶]+/, '')
+    .replace(/[\s"'“”‘’«»【】\[\]()<>:*#\-–—♪♫🎵🎶]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+}
+
+export function sanitizeLyricArchiveEntry(
+  raw: Partial<LyricArchiveEntry> | null | undefined,
+  fallbackIdx = 0,
+): LyricArchiveEntry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const lyrics = normalizeVerbatimLyricsPreserveLines(String(raw.lyrics || ''));
+  if (!lyrics) return null;
+  const title =
+    normalizeLyricTitle(String(raw.title || '')) || `Sáng tác #${fallbackIdx + 1}`;
+  const genreOrNote = String(raw.genreOrNote || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 140);
+  const now = Date.now();
+  return {
+    id:
+      typeof raw.id === 'string' && raw.id.trim()
+        ? raw.id.trim()
+        : `lyric_${now}_${fallbackIdx}_${Math.random().toString(36).slice(2, 6)}`,
+    title,
+    lyrics,
+    ...(genreOrNote ? { genreOrNote } : {}),
+    ...(typeof raw.sourcePage === 'number' &&
+    Number.isFinite(raw.sourcePage) &&
+    raw.sourcePage > 0
+      ? { sourcePage: Math.floor(raw.sourcePage) }
+      : {}),
+    source: raw.source === 'manual' ? 'manual' : 'user_turn',
+    createdAt:
+      typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt)
+        ? raw.createdAt
+        : now,
+    updatedAt:
+      typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt)
+        ? raw.updatedAt
+        : now,
+  };
+}
+
+export function sanitizeLyricArchiveList(raw: unknown): LyricArchiveEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: LyricArchiveEntry[] = [];
+  const seenExact = new Set<string>();
+  for (let i = 0; i < raw.length; i++) {
+    const clean = sanitizeLyricArchiveEntry(
+      raw[i] as Partial<LyricArchiveEntry>,
+      i,
+    );
+    if (!clean) continue;
+    const exactKey = `${normalizeMemoryTextKey(clean.title)}::${normalizeMemoryTextKey(clean.lyrics)}`;
+    if (seenExact.has(exactKey)) continue;
+    seenExact.add(exactKey);
+    out.push(clean);
+  }
+  return out;
+}
+
+/**
+ * Append-only merge into Lyric Vault.
+ * NEVER overwrites or deletes any previous song.
+ * - Exact duplicate (same normalized title + same normalized lyrics): skipped.
+ * - Same lyrics under a new title or same title with different lyrics: appended safely (adding "(Bản N)" if title collides).
+ */
+export function appendLyricArchiveEntries(
+  existing: LyricArchiveEntry[] | null | undefined,
+  incoming: Array<Partial<LyricArchiveEntry>>,
+): { entries: LyricArchiveEntry[]; added: LyricArchiveEntry[] } {
+  const base = sanitizeLyricArchiveList(existing || []);
+  const out = [...base];
+  const added: LyricArchiveEntry[] = [];
+
+  for (let i = 0; i < incoming.length; i++) {
+    const clean = sanitizeLyricArchiveEntry(incoming[i], out.length + i);
+    if (!clean) continue;
+
+    const lyricsKey = normalizeMemoryTextKey(clean.lyrics);
+    const titleKey = normalizeMemoryTextKey(clean.title);
+
+    // Skip if identical verbatim lyrics are already stored in the vault
+    const alreadyExactLyrics = out.some(
+      (item) => normalizeMemoryTextKey(item.lyrics) === lyricsKey,
+    );
+    if (alreadyExactLyrics) continue;
+
+    // Never overwrite older song with the same title — append with version suffix instead
+    let finalTitle = clean.title;
+    if (
+      titleKey &&
+      out.some((item) => normalizeMemoryTextKey(item.title) === titleKey)
+    ) {
+      let version = 2;
+      while (
+        out.some(
+          (item) =>
+            normalizeMemoryTextKey(item.title) ===
+            normalizeMemoryTextKey(`${clean.title} (Bản ${version})`),
+        )
+      ) {
+        version += 1;
+      }
+      finalTitle = `${clean.title} (Bản ${version})`;
+    }
+
+    const entryToSave: LyricArchiveEntry = {
+      ...clean,
+      title: finalTitle,
+    };
+    out.push(entryToSave);
+    added.push(entryToSave);
+  }
+
+  return { entries: out, added };
+}
+
+const EXPLICIT_LYRIC_TAG_RE =
+  /<(lyric|lyrics|song|poem|tho)\b([^>]*)>([\s\S]*?)<\/\1\s*>/gi;
+
+const LYRIC_SECTION_HEADER_RE =
+  /^\s*(?:\[(?:intro|verse(?:\s*\d+)?|pre-?chorus(?:\s*\d+)?|chorus(?:\s*\d+)?|hook(?:\s*\d+)?|bridge(?:\s*\d+)?|rap(?:\s*\d+)?|outro|drop|melody|vocal|điệp\s*khúc(?:\s*\d+)?|khổ(?:\s*\d+)?|đoạn(?:\s*\d+)?|lời(?:\s*\d+)?|nhạc\s*dạo)[^\]]*\]|(?:intro|verse(?:\s*\d+)?|pre-?chorus|chorus|hook|bridge|outro|điệp\s*khúc(?:\s*\d+)?)\s*[:：\-])\s*/i;
+
+const EXPLICIT_TITLE_LINE_RE =
+  /^\s*(?:[-*•🎵🎶♪♫🎤🎧✍️📝]+\s*)?(?:\*{1,2})?(?:tên\s*(?:bài\s*hát|ca\s*khúc|track|bài\s*rap|sáng\s*tác|bài\s*thơ)|bài\s*hát|ca\s*khúc|bài\s*rap|track|sáng\s*tác|tiêu\s*đề|title|song|bài\s*thơ)\s*(?:\*{1,2})?\s*[:：\-–—]\s*(.+)$/i;
+
+const EXPLICIT_LYRIC_LABEL_LINE_RE =
+  /^\s*(?:[-*•🎵🎶♪♫🎤🎧]+\s*)?(?:\*{1,2})?(?:lời\s*(?:bài\s*hát|ca\s*khúc|nhạc|rap)|ca\s*từ|lyrics?|bài\s*thơ|nội\s*dung\s*lời)\s*(?:\*{1,2})?\s*[:：]?\s*(.*)$/i;
+
+const INLINE_SONG_TITLE_CUE_RE =
+  /(?:sáng\s*tác|viết\s*(?:bài|ca\s*khúc|lời|lyric|rap|nhạc|thơ)|hát\s*(?:bài|ca\s*khúc)|rap\s*(?:bài|track)|biểu\s*diễn\s*(?:bài|ca\s*khúc)|thu\s*âm\s*(?:bài|ca\s*khúc)|trình\s*diễn\s*(?:bài|ca\s*khúc)|bài\s*hát|ca\s*khúc|track)\s*(?:mới\s*)?(?:mang\s*tên|có\s*tên|tựa\s*đề|tên\s*là)?\s*["“«'『【\[]([^"”»'』】\]\n]{2,90})["”»'』】\]]/i;
+
+const STRONG_MUSIC_CONTEXT_RE =
+  /(?:lời\s*bài\s*hát|ca\s*từ|lyrics?|sáng\s*tác\s*(?:nhạc|bài|ca\s*khúc|rap)|viết\s*(?:nhạc|lời|lyric|rap|ca\s*khúc|bài\s*hát)|hát\s*bài|trình\s*diễn\s*ca\s*khúc|thu\s*âm\s*(?:bài|ca\s*khúc|track)|đoạn\s*rap|bản\s*demo|điệp\s*khúc|khúc\s*nhạc|giai\s*điệu|bài\s*thơ|ngâm\s*thơ|[♪♫🎵🎶])/i;
+
+const ACTION_OR_OOC_WRAPPER_LINE_RE =
+  /^\s*(?:\([^)]{8,}\)|\[(?:hệ\s*thống|ooc|chỉ\s*đạo|lưu\s*ý)[^\]]*\]|(?:hãy|nhớ|yêu\s*cầu|lưu\s*ý|chú\s*ý|lượt\s*này|sau\s*đó\s*ai|ai\s*hãy|tiếp\s*tục\s*viết)\b)/i;
+
+function inferTitleFromFirstLyricLine(lyrics: string, fallbackIndex: number): string {
+  const lines = lyrics
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !LYRIC_SECTION_HEADER_RE.test(l));
+  const first = lines[0] || '';
+  if (!first) return `Sáng tác #${fallbackIndex}`;
+  const cleaned = normalizeLyricTitle(first.replace(/[,.;!?…]+$/, ''));
+  if (!cleaned) return `Sáng tác #${fallbackIndex}`;
+  return cleaned.length > 52 ? `${cleaned.slice(0, 50).trim()}…` : cleaned;
+}
+
+/**
+ * Local zero-API extractor that detects and captures 100% verbatim song lyrics,
+ * rap verses, music compositions, or poems submitted by the player.
+ */
+export function extractVerbatimLyricsFromUserText(
+  userText: string,
+  sourcePage?: number,
+): LyricArchiveEntry[] {
+  const raw = String(userText || '').replace(/\r\n?/g, '\n').trim();
+  if (!raw || raw.length < 24) return [];
+
+  const now = Date.now();
+  const results: LyricArchiveEntry[] = [];
+
+  // 1. Explicit XML-like tags: <lyric title="...">...</lyric>, <song>...</song>, <poem>...</poem>
+  let workingText = raw;
+  EXPLICIT_LYRIC_TAG_RE.lastIndex = 0;
+  let tagMatch: RegExpExecArray | null = null;
+  while ((tagMatch = EXPLICIT_LYRIC_TAG_RE.exec(raw)) !== null) {
+    const attrs = tagMatch[2] || '';
+    const inner = normalizeVerbatimLyricsPreserveLines(tagMatch[3] || '');
+    if (inner.length < 16) continue;
+    const attrTitleMatch =
+      /\b(?:title|name|tên)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'>]+))/i.exec(attrs);
+    const titleFromAttr = normalizeLyricTitle(
+      attrTitleMatch?.[1] || attrTitleMatch?.[2] || attrTitleMatch?.[3] || '',
+    );
+    const title =
+      titleFromAttr || inferTitleFromFirstLyricLine(inner, results.length + 1);
+    results.push({
+      id: `lyric_${now}_${results.length}_${Math.random().toString(36).slice(2, 6)}`,
+      title,
+      lyrics: inner,
+      ...(sourcePage ? { sourcePage } : {}),
+      source: 'user_turn',
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+  if (results.length > 0) {
+    workingText = raw.replace(EXPLICIT_LYRIC_TAG_RE, '').trim();
+    if (!workingText) return results;
+  }
+
+  // 2. Inspect structured / multi-line lyrics in plain text
+  const lines = workingText.split('\n');
+  let explicitTitle = '';
+  let explicitLyricStartIdx = -1;
+  let sectionHeaderCount = 0;
+  let firstSectionIdx = -1;
+  let musicSymbolLines = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+
+    if (!explicitTitle) {
+      const titleMatch = EXPLICIT_TITLE_LINE_RE.exec(line);
+      if (titleMatch?.[1]) {
+        const candidate = normalizeLyricTitle(titleMatch[1]);
+        if (candidate.length >= 2 && candidate.length <= 100) {
+          explicitTitle = candidate;
+          continue;
+        }
+      }
+    }
+
+    if (explicitLyricStartIdx < 0) {
+      const labelMatch = EXPLICIT_LYRIC_LABEL_LINE_RE.exec(line);
+      if (labelMatch) {
+        explicitLyricStartIdx = labelMatch[1]?.trim() ? i : i + 1;
+      }
+    }
+
+    if (LYRIC_SECTION_HEADER_RE.test(line)) {
+      sectionHeaderCount += 1;
+      if (firstSectionIdx < 0) firstSectionIdx = i;
+    }
+
+    if (/[♪♫]/.test(line)) {
+      musicSymbolLines += 1;
+    }
+  }
+
+  if (!explicitTitle) {
+    const inlineTitle = INLINE_SONG_TITLE_CUE_RE.exec(workingText);
+    if (inlineTitle?.[1]) {
+      explicitTitle = normalizeLyricTitle(inlineTitle[1]);
+    }
+  }
+
+  const hasMusicContext = STRONG_MUSIC_CONTEXT_RE.test(workingText);
+  const nonEmptyLines = lines.map((l) => l.trim()).filter(Boolean);
+  const shortRhythmicLineCount = nonEmptyLines.filter(
+    (l) =>
+      l.length >= 6 &&
+      l.length <= 115 &&
+      !ACTION_OR_OOC_WRAPPER_LINE_RE.test(l) &&
+      !EXPLICIT_TITLE_LINE_RE.test(l) &&
+      !EXPLICIT_LYRIC_LABEL_LINE_RE.test(l),
+  ).length;
+
+  const isDefinitelyLyrics =
+    sectionHeaderCount >= 1 ||
+    musicSymbolLines >= 2 ||
+    (explicitLyricStartIdx >= 0 && nonEmptyLines.length >= 3) ||
+    (Boolean(explicitTitle) && shortRhythmicLineCount >= 4) ||
+    (hasMusicContext && shortRhythmicLineCount >= 4);
+
+  if (!isDefinitelyLyrics) return results;
+
+  // Determine exact verbatim start line without altering any lyric wording
+  let startIdx = 0;
+  if (explicitLyricStartIdx >= 0) {
+    startIdx = explicitLyricStartIdx;
+  } else if (firstSectionIdx >= 0) {
+    startIdx = firstSectionIdx;
+  } else {
+    // Skip leading prompt/instruction/title lines before the verse begins
+    for (let i = 0; i < lines.length; i++) {
+      const t = lines[i].trim();
+      if (!t) continue;
+      if (
+        EXPLICIT_TITLE_LINE_RE.test(t) ||
+        EXPLICIT_LYRIC_LABEL_LINE_RE.test(t) ||
+        ACTION_OR_OOC_WRAPPER_LINE_RE.test(t)
+      ) {
+        startIdx = i + 1;
+        continue;
+      }
+      // If first line is a narrative intro sentence ending with ":" (e.g. "Tôi cầm mic hát bài X:"), start on next line
+      if (
+        i === 0 &&
+        /[:：]\s*$/.test(t) &&
+        !LYRIC_SECTION_HEADER_RE.test(t) &&
+        lines.slice(i + 1).filter((l) => l.trim()).length >= 3
+      ) {
+        startIdx = i + 1;
+        continue;
+      }
+      break;
+    }
+  }
+
+  // Trim trailing pure OOC parenthetical directive line only if clearly outside lyrics
+  let endIdx = lines.length;
+  while (endIdx > startIdx) {
+    const tail = lines[endIdx - 1].trim();
+    if (!tail) {
+      endIdx -= 1;
+      continue;
+    }
+    if (
+      /^\([^)]*(?:giữ\s*nguyên|nguyên\s*văn|đừng\s*đổi|phản\s*ứng|lượt\s*này|viết\s*cảnh)[^)]*\)$/i.test(
+        tail,
+      )
+    ) {
+      endIdx -= 1;
+      continue;
+    }
+    break;
+  }
+
+  const slicedLines = lines.slice(startIdx, endIdx);
+  // If startIdx points to a "Lời bài hát: <first line>" line, strip ONLY the label prefix
+  if (slicedLines.length > 0) {
+    const firstLabelMatch = EXPLICIT_LYRIC_LABEL_LINE_RE.exec(slicedLines[0]);
+    if (firstLabelMatch) {
+      slicedLines[0] = firstLabelMatch[1] || '';
+    }
+  }
+
+  const verbatimLyrics = normalizeVerbatimLyricsPreserveLines(
+    slicedLines.join('\n'),
+  );
+  const verbatimNonEmptyLines = verbatimLyrics
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  if (verbatimLyrics.length < 24 || verbatimNonEmptyLines.length < 2) {
+    return results;
+  }
+
+  const finalTitle =
+    explicitTitle || inferTitleFromFirstLyricLine(verbatimLyrics, results.length + 1);
+
+  results.push({
+    id: `lyric_${now}_${results.length}_${Math.random().toString(36).slice(2, 6)}`,
+    title: finalTitle,
+    lyrics: verbatimLyrics,
+    ...(sourcePage ? { sourcePage } : {}),
+    source: 'user_turn',
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  return results;
+}
+
+export function extractVerbatimLyricsFromTurns(
+  turns: Turn[] | null | undefined,
+): LyricArchiveEntry[] {
+  if (!Array.isArray(turns) || turns.length === 0) return [];
+  const collected: LyricArchiveEntry[] = [];
+  for (let i = 0; i < turns.length; i++) {
+    const userText = turns[i]?.user || '';
+    if (!userText.trim()) continue;
+    const extracted = extractVerbatimLyricsFromUserText(userText, i + 1);
+    if (extracted.length > 0) {
+      collected.push(...extracted);
+    }
+  }
+  return appendLyricArchiveEntries([], collected).entries;
+}
+
+/**
+ * High-priority immutable prompt block injected before EVERY turn whenever
+ * the user has at least 1 saved song in their permanent Lyric Vault.
+ */
+export function buildLyricVaultPromptBlock(
+  entries?: LyricArchiveEntry[] | null,
+): string {
+  const cleanList = sanitizeLyricArchiveList(entries || []);
+  if (cleanList.length === 0) return '';
+
+  const parts: string[] = [
+    '[KHO LƯU TRỮ LYRIC & SÁNG TÁC ÂM NHẠC VĨNH VIỄN — KHÓA NGUYÊN VĂN 100%]',
+    `Tổng số tác phẩm đã lưu vĩnh viễn: ${cleanList.length} bài (${cleanList.map((item, idx) => `${idx + 1}. "${item.title}"`).join(' · ')}).`,
+    'QUY TẮC BẤT KHẢ XÂM PHẠM:',
+    '1. TUYỆT ĐỐI CẤM tóm tắt, biên tập lại, chế lời thay thế, đổi chữ, rút gọn hay thay bằng dấu "..." khi nhân vật nhắc lại, trích dẫn, hát, rap, thu âm hoặc biểu diễn bất kỳ bài hát nào dưới đây.',
+    '2. Khi trích dẫn hoặc trình diễn bất kỳ đoạn/bài nào trong Kho Lyric này, BẮT BUỘC dùng CHÍNH XÁC 100% NGUYÊN VĂN ca từ đã lưu bên dưới.',
+    '3. Mọi bài hát mới bổ sung về sau đều cộng dồn song song — các bài cũ vẫn tồn tại đầy đủ trong gia tài âm nhạc của nhân vật.',
+    '',
+  ];
+
+  cleanList.forEach((entry, idx) => {
+    const meta = [
+      entry.genreOrNote ? entry.genreOrNote : '',
+      entry.sourcePage ? `Trang ${entry.sourcePage}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    parts.push(
+      `=== BÀI #${idx + 1}: "${entry.title}"${meta ? ` (${meta})` : ''} ===`,
+    );
+    parts.push(entry.lyrics);
+    parts.push(`=== HẾT BÀI #${idx + 1} ===`);
+    parts.push('');
+  });
+
+  return parts.join('\n').trim();
 }
 
 // ============================================================================

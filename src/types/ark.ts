@@ -6513,6 +6513,21 @@ export interface DynamicNpcDossier {
   snapshotsByPage?: NpcDossierSnapshot[];
 }
 
+export interface LyricArchiveEntry {
+  id: string;
+  /** Tên ca khúc / bài thơ / tác phẩm âm nhạc */
+  title: string;
+  /** Toàn bộ lời bài hát / ca từ lưu nguyên văn 100% — không tóm tắt, không cắt xén */
+  lyrics: string;
+  /** Ghi chú thể loại / tâm trạng / phong cách (tùy chọn) */
+  genreOrNote?: string;
+  /** Số trang (1-based) nơi người chơi nhập sáng tác */
+  sourcePage?: number;
+  source: 'user_turn' | 'manual';
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface MemoryManagerConfig {
   enabled: boolean;
   autoMemory: boolean;
@@ -6527,6 +6542,8 @@ export interface MemoryManagerConfig {
   chronicleLastSummarizedTurn?: number;
   /** Sổ tay ReMemory cốt lõi tự cập nhật định kỳ mỗi 5 lượt / chuyển cảnh */
   coreJournal?: CoreJournalState;
+  /** Kho lưu trữ Lyric & Sáng tác âm nhạc vĩnh viễn (nguyên văn 100%, không ghi đè, không tóm tắt) */
+  lyricVault?: LyricArchiveEntry[];
   /** Thẻ ký ức kích hoạt theo từ khóa từ các lượt cũ ngoài cửa sổ 10 lượt */
   memoryBooks?: AutoMemoryBookEntry[];
   /** Mốc lượt cũ nhất đã trích xuất xong sang Auto Memory Books */
@@ -6881,7 +6898,15 @@ export interface AppConfig {
   chatImageQuality?: number;
   /** Tự động xóa dữ liệu ảnh đính kèm sau khi lượt truyện nhận phản hồi xong để nhẹ máy (mặc định bật) */
   chatImageAutoClearAfterReply?: boolean;
+  /** Chế độ Tiết kiệm Request: tắt toàn bộ các cuộc gọi AI chạy ngầm sau mỗi lượt (mặc định BẬT để tiết kiệm quota) */
+  requestSaverMode?: boolean;
   safetySettings: SafetySetting[];
+}
+
+export function isRequestSaverModeEnabled(
+  config?: Partial<AppConfig> | null,
+): boolean {
+  return config?.requestSaverMode !== false;
 }
 
 export function hasImageGeneratorConfigured(

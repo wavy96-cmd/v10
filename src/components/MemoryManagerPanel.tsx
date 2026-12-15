@@ -6,10 +6,12 @@ import {
   Calendar,
   Check,
   Clock,
+  Copy,
   FileStack,
   Loader2,
   MapPin,
   Minimize2,
+  Music,
   Pencil,
   Pin,
   Plus,
@@ -27,20 +29,24 @@ import type {
   AutoMemoryBookEntry,
   CharacterStateSnapshot,
   CoreJournalState,
+  LyricArchiveEntry,
   MemoryArcStatus,
   MemoryEntry,
   MemoryEntryCategory,
   MemoryManagerConfig,
   StoryClockState,
+  Turn,
   ViewName,
 } from '../types/ark';
 import {
+  appendLyricArchiveEntries,
   closeMemoryArc,
   compactLongTermMemory,
   createEmptyCoreJournal,
   DEFAULT_MEMORY_ARC,
   estimateMemoryFootprintBytes,
   extractMemoryKeywords,
+  extractVerbatimLyricsFromTurns,
   getLastActiveMemorySessionKey,
   MAX_AUTO_MEMORY_BOOKS,
   MAX_LONG_TERM_ENTRIES,
@@ -54,6 +60,7 @@ import {
   sanitizeAutoMemoryBooks,
   sanitizeCoreJournal,
   sanitizeEntityList,
+  sanitizeLyricArchiveList,
   writeMemoryExtrasCache,
 } from '../utils/longTermMemory';
 import { matchesQuery } from '../utils/search';
@@ -70,7 +77,12 @@ import { applyClockDeltaToCultivation } from '../utils/cultivation';
 import { isInvalidNpcState } from '../utils/characterUtils';
 import { CharacterNameBadge } from './CharacterNameBadge';
 
-export type MemorySubTab = 'lorebook' | 'states' | 'rememory' | 'summary';
+export type MemorySubTab =
+  | 'lorebook'
+  | 'states'
+  | 'rememory'
+  | 'lyrics'
+  | 'summary';
 
 const CATEGORY_META: Record<
   MemoryEntryCategory,
@@ -100,6 +112,7 @@ const CATEGORY_META: Record<
 
 interface MemoryManagerPanelProps {
   memory: MemoryManagerConfig;
+  turns?: Turn[];
   turnCount: number;
   currentPage: number;
   historyTurns: number;
@@ -123,6 +136,7 @@ interface MemoryManagerPanelProps {
 
 export function MemoryManagerPanel({
   memory,
+  turns,
   turnCount,
   currentPage,
   historyTurns,
@@ -224,6 +238,100 @@ export function MemoryManagerPanel({
   const [editStateLoc, setEditStateLoc] = useState('');
   const [editStateMood, setEditStateMood] = useState('');
   const [editStateStatus, setEditStateStatus] = useState('');
+
+  // Permanent Lyric Vault local UI state
+  const [addingLyric, setAddingLyric] = useState(false);
+  const [newLyricTitle, setNewLyricTitle] = useState('');
+  const [newLyricNote, setNewLyricNote] = useState('');
+  const [newLyricBody, setNewLyricBody] = useState('');
+  const [lyricFeedback, setLyricFeedback] = useState<string | null>(null);
+  const [copiedLyricId, setCopiedLyricId] = useState<string | null>(null);
+
+  const lyricVaultList = useMemo<LyricArchiveEntry[]>(
+    () => sanitizeLyricArchiveList(memory.lyricVault || []),
+    [memory.lyricVault],
+  );
+
+  const handleAddManualLyric = () => {
+    const cleanLyrics = newLyricBody.replace(/\r\n?/g, '\n').trim();
+    if (!cleanLyrics) return;
+    const cleanTitle =
+      newLyricTitle.trim() || `Sáng tác #${lyricVaultList.length + 1}`;
+    const cleanNote = newLyricNote.trim();
+    const now = Date.now();
+    const merged = appendLyricArchiveEntries(memory.lyricVault, [
+      {
+        id: `lyric_${now}_${Math.random().toString(36).slice(2, 6)}`,
+        title: cleanTitle,
+        lyrics: cleanLyrics,
+        ...(cleanNote ? { genreOrNote: cleanNote } : {}),
+        source: 'manual',
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
+    onUpdateMemory((prev) => ({
+      ...prev,
+      lyricVault: merged.entries,
+    }));
+    setNewLyricTitle('');
+    setNewLyricNote('');
+    setNewLyricBody('');
+    setAddingLyric(false);
+    setLyricFeedback(
+      merged.added.length > 0
+        ? `Đã thêm vĩnh viễn "${merged.added[0].title}" vào Kho Lyric (giữ nguyên 100% lời bài cũ).`
+        : 'Lời bài hát nguyên văn này đã tồn tại trong Kho Lyric.',
+    );
+  };
+
+  const handleScanPastTurnsForLyrics = () => {
+    if (!Array.isArray(turns) || turns.length === 0) {
+      setLyricFeedback('Chưa có lượt truyện cũ nào để quét.');
+      return;
+    }
+    const found = extractVerbatimLyricsFromTurns(turns);
+    if (found.length === 0) {
+      setLyricFeedback(
+        'Không tìm thấy đoạn lyric/sáng tác mới nào trong các trang trước.',
+      );
+      return;
+    }
+    const merged = appendLyricArchiveEntries(memory.lyricVault, found);
+    if (merged.added.length === 0) {
+      setLyricFeedback(
+        'Tất cả các bài hát đã viết trong các trang trước đều đã nằm sẵn trong Kho Lyric.',
+      );
+      return;
+    }
+    onUpdateMemory((prev) => ({
+      ...prev,
+      lyricVault: merged.entries,
+    }));
+    setLyricFeedback(
+      `Đã quét cục bộ (0 API call) và bổ sung ${merged.added.length} tác phẩm nguyên văn vào Kho Lyric.`,
+    );
+  };
+
+  const handleCopyLyric = (entry: LyricArchiveEntry) => {
+    const payload = `${entry.title}\n\n${entry.lyrics}`;
+    try {
+      void navigator.clipboard?.writeText(payload);
+    } catch {
+      // ignore clipboard errors
+    }
+    setCopiedLyricId(entry.id);
+    window.setTimeout(() => {
+      setCopiedLyricId((prev) => (prev === entry.id ? null : prev));
+    }, 1800);
+  };
+
+  const handleDeleteLyric = (id: string) => {
+    onUpdateMemory((prev) => ({
+      ...prev,
+      lyricVault: (prev.lyricVault || []).filter((item) => item.id !== id),
+    }));
+  };
 
   // Rolling summary local draft
   const [summaryDraft, setSummaryDraft] = useState(
@@ -1087,7 +1195,7 @@ export function MemoryManagerPanel({
       )}
 
       {/* Sub-Tabs */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-xl bg-[#0e1625]/85 p-1 ring-1 ring-inset ring-white/[0.07]">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 rounded-xl bg-[#0e1625]/85 p-1 ring-1 ring-inset ring-white/[0.07]">
         {(
           [
             {
@@ -1104,6 +1212,11 @@ export function MemoryManagerPanel({
               id: 'rememory',
               label: `ReMemory (${memoryBooksList.length})`,
               icon: Sparkles,
+            },
+            {
+              id: 'lyrics',
+              label: `Kho Lyric (${lyricVaultList.length})`,
+              icon: Music,
             },
             {
               id: 'summary',
@@ -2406,6 +2519,200 @@ export function MemoryManagerPanel({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* TAB 5: PERMANENT VERBATIM LYRIC & MUSIC COMPOSITION VAULT */}
+      {activeTab === 'lyrics' && (
+        <div className="space-y-3">
+          <div className="rounded-xl border border-amber-400/22 bg-amber-500/[0.06] px-3.5 py-2.5 text-xs leading-relaxed text-amber-100/90">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-semibold text-amber-200">
+                <Music className="h-4 w-4 shrink-0 text-amber-300" />
+                <span>
+                  Kho Lyric &amp; Sáng tác Vĩnh viễn ({lyricVaultList.length} bài)
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {Array.isArray(turns) && turns.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleScanPastTurnsForLyrics}
+                    className="inline-flex min-h-[30px] items-center gap-1 rounded-lg bg-white/[0.07] px-2.5 text-[11px] font-semibold text-slate-200 ring-1 ring-inset ring-white/[0.12] transition-all hover:bg-white/[0.12]"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    <span>Quét trang cũ (0 API)</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAddingLyric((v) => !v)}
+                  className="inline-flex min-h-[30px] items-center gap-1 rounded-lg bg-amber-500/20 px-2.5 text-[11px] font-semibold text-amber-100 ring-1 ring-inset ring-amber-400/35 transition-all hover:bg-amber-500/30"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{addingLyric ? 'Đóng form' : 'Thêm bài hát'}</span>
+                </button>
+              </div>
+            </div>
+            <p className="mt-1.5 text-[11px] text-amber-100/75">
+              Mọi lời bài hát, đoạn rap hay bài thơ bạn nhập trong lượt chơi đều được tự động trích lưu{' '}
+              <strong className="text-amber-200">100% nguyên văn</strong> (cộng dồn, không tóm tắt, không ghi đè bài cũ) và tự động ghim vào bộ nhớ trước mỗi lượt để AI tuyệt đối không chế lời hay cắt xén khi nhắc lại hoặc biểu diễn.
+            </p>
+          </div>
+
+          {lyricFeedback && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 text-[11.5px] text-emerald-200">
+              <span>{lyricFeedback}</span>
+              <button
+                type="button"
+                onClick={() => setLyricFeedback(null)}
+                className="text-emerald-300/80 hover:text-emerald-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {addingLyric && (
+            <div className="space-y-2.5 rounded-xl border border-amber-400/25 bg-[#0e1625]/92 p-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-300">
+                    Tên bài hát / Sáng tác
+                  </label>
+                  <input
+                    type="text"
+                    value={newLyricTitle}
+                    onChange={(e) => setNewLyricTitle(e.target.value)}
+                    placeholder="VD: Đêm Không Ngủ, Bản Rap Phố Cũ..."
+                    className="w-full rounded-lg border border-white/[0.1] bg-[#0a101d] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-300">
+                    Thể loại / Ghi chú (tùy chọn)
+                  </label>
+                  <input
+                    type="text"
+                    value={newLyricNote}
+                    onChange={(e) => setNewLyricNote(e.target.value)}
+                    placeholder="VD: Ballad, Hip-hop, R&B, Thơ tự do..."
+                    className="w-full rounded-lg border border-white/[0.1] bg-[#0a101d] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-300">
+                  Toàn bộ lời bài hát (nguyên văn 100% — giữ nguyên xuống dòng)
+                </label>
+                <textarea
+                  rows={8}
+                  value={newLyricBody}
+                  onChange={(e) => setNewLyricBody(e.target.value)}
+                  placeholder={'[Verse 1]\nDán toàn bộ lời bài hát nguyên văn vào đây...\n\n[Chorus]\n...'}
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#0a101d] p-3 font-mono text-xs leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-amber-400/60 focus:outline-none"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAddingLyric(false)}
+                  className="min-h-[32px] rounded-lg px-3 text-xs font-medium text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  disabled={!newLyricBody.trim()}
+                  onClick={handleAddManualLyric}
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg bg-amber-500/22 px-3.5 text-xs font-semibold text-amber-100 ring-1 ring-inset ring-amber-400/40 transition-all hover:bg-amber-500/32 disabled:opacity-40"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  <span>Lưu vĩnh viễn vào Kho Lyric</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {lyricVaultList.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-white/[0.12] bg-[#0d1422]/65 px-4 py-8 text-center">
+              <Music className="mx-auto h-7 w-7 text-amber-300/60" />
+              <p className="mt-2 text-xs font-semibold text-slate-200">
+                Kho Lyric đang trống
+              </p>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+                Khi bạn gửi lời bài hát, bài rap hoặc sáng tác thơ trong khung chat (hoặc bấm &ldquo;Thêm bài hát&rdquo; ở trên), ARK LITE sẽ tự động lưu nguyên văn 100% vào đây mà không tốn API request nào.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {lyricVaultList.map((entry, idx) => (
+                <div
+                  key={entry.id}
+                  className="overflow-hidden rounded-xl border border-amber-400/20 bg-[#0d1524]/92 shadow-sm"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-amber-500/[0.06] px-3.5 py-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <span className="inline-flex h-5 items-center rounded bg-amber-500/20 px-1.5 text-[10.5px] font-bold text-amber-200 ring-1 ring-inset ring-amber-400/30">
+                        #{idx + 1}
+                      </span>
+                      <span className="truncate text-xs font-bold text-slate-100">
+                        {entry.title}
+                      </span>
+                      {entry.genreOrNote && (
+                        <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+                          {entry.genreOrNote}
+                        </span>
+                      )}
+                      {typeof entry.sourcePage === 'number' && entry.sourcePage > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onJumpToPage?.(entry.sourcePage! - 1)}
+                          className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200 ring-1 ring-inset ring-sky-400/25 hover:bg-sky-500/25"
+                        >
+                          Trang {entry.sourcePage}
+                        </button>
+                      )}
+                      <span className="text-[10px] text-slate-400">
+                        {entry.lyrics.split('\n').filter((l) => l.trim()).length} dòng · nguyên văn
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyLyric(entry)}
+                        className="inline-flex min-h-[26px] items-center gap-1 rounded-md bg-white/[0.06] px-2 text-[10.5px] font-medium text-slate-200 hover:bg-white/[0.12]"
+                        title="Sao chép toàn bộ lời bài hát nguyên văn"
+                      >
+                        {copiedLyricId === entry.id ? (
+                          <>
+                            <Check className="h-3 w-3 text-emerald-300" />
+                            <span className="text-emerald-200">Đã chép</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" />
+                            <span>Chép</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteLyric(entry.id)}
+                        className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-md text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
+                        title="Xóa bài hát khỏi Kho Lyric"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <pre className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words px-3.5 py-3 font-sans text-[12.5px] leading-[1.7] text-slate-200/95">
+                    {entry.lyrics}
+                  </pre>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

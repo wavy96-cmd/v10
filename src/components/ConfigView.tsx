@@ -261,6 +261,9 @@ export const ConfigView = memo(function ConfigView({
   );
   const [chatImageAutoClearAfterReply, setChatImageAutoClearAfterReply] =
     useState<boolean>(config.chatImageAutoClearAfterReply !== false);
+  const [requestSaverMode, setRequestSaverMode] = useState<boolean>(
+    config.requestSaverMode !== false,
+  );
   const [proxyQuickSwitchHint, setProxyQuickSwitchHint] = useState<
     'switch_direct' | 'switch_server_proxy' | null
   >(null);
@@ -445,6 +448,7 @@ export const ConfigView = memo(function ConfigView({
     setChatImageAutoClearAfterReply(
       config.chatImageAutoClearAfterReply !== false,
     );
+    setRequestSaverMode(config.requestSaverMode !== false);
     setImageProvider(
       config.imageProvider === 'comfyui'
         ? 'comfyui'
@@ -586,6 +590,7 @@ export const ConfigView = memo(function ConfigView({
     chatImageMaxDimension?: number;
     chatImageQuality?: number;
     chatImageAutoClearAfterReply?: boolean;
+    requestSaverMode?: boolean;
     imageProvider?: ImageProvider;
     customImageUseServerProxy?: boolean;
     customImageFormatMode?: CustomImageFormatMode;
@@ -703,6 +708,7 @@ export const ConfigView = memo(function ConfigView({
         chatImageAutoClearAfterReply:
           overrides?.chatImageAutoClearAfterReply ??
           chatImageAutoClearAfterReply,
+        requestSaverMode: overrides?.requestSaverMode ?? requestSaverMode,
         imageProvider: overrides?.imageProvider ?? imageProvider,
         seedreamUrl: seedreamUrl.trim(),
         seedreamApiKey: seedreamApiKey.trim(),
@@ -2183,8 +2189,65 @@ export const ConfigView = memo(function ConfigView({
           </div>
         </div>
 
+        {/* Request Saver Mode Toggle (Default ON to conserve API quota) */}
+        <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-emerald-400/20 bg-emerald-500/[0.06] px-3 py-2.5">
+          <div className="flex min-w-0 items-start gap-2.5">
+            <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-300 ring-1 ring-inset ring-emerald-400/25">
+              <Zap className="h-3.5 w-3.5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-slate-100">
+                  Tiết kiệm Request (1 lượt = 1 API call)
+                </span>
+                <span
+                  className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${
+                    requestSaverMode
+                      ? 'bg-emerald-500/15 text-emerald-200 ring-emerald-400/30'
+                      : 'bg-amber-500/15 text-amber-200 ring-amber-400/30'
+                  }`}
+                >
+                  {requestSaverMode ? 'Đang bật (Mặc định)' : 'Đã tắt (≤1 req / 5 trang)'}
+                </span>
+              </div>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
+                {requestSaverMode
+                  ? 'Bật mặc định: mỗi lượt chơi chỉ gọi đúng 1 API request duy nhất tới Model Chính. Tắt toàn bộ AI chạy ngầm sau phản hồi (không tự viết tiếp/mở rộng cảnh, không tự trích xuất MVU khi đã có thẻ Kính Giới, không tự tóm tắt/ghi sổ ký ức mỗi lượt, không tự sinh gợi ý hay ảnh nền). Model phụ ở Slot Model chỉ chạy khi bạn chủ động bấm nút ("Gợi ý", "Tóm tắt", "Tạo ảnh"...).'
+                  : 'Khi tắt, hệ thống vẫn chặn fan-out nhiều luồng song song — toàn bộ cập nhật Nhật ký + Ký ức + Hồ sơ NPC được gộp vào tối đa 1 request duy nhất mỗi 5 trang.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={requestSaverMode}
+            aria-label="Tiết kiệm Request (1 lượt = 1 API call)"
+            onClick={() => {
+              const next = !requestSaverMode;
+              setRequestSaverMode(next);
+              onSaveConfig(buildCurrentPayload({ requestSaverMode: next }));
+              onNotify(
+                next
+                  ? 'Đã bật Tiết kiệm Request (1 lượt = 1 API call) — tắt toàn bộ AI chạy ngầm sau phản hồi.'
+                  : 'Đã tắt Tiết kiệm Request — gộp cập nhật Nhật ký & Ký ức tối đa 1 request mỗi 5 trang.',
+              );
+            }}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-400/40 ${
+              requestSaverMode
+                ? 'bg-emerald-500 ring-1 ring-inset ring-emerald-300/40'
+                : 'bg-slate-700/90 ring-1 ring-inset ring-white/[0.12]'
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                requestSaverMode ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+
         {/* Mobile Tactile Haptic Toggle */}
-        <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0e1625]/70 px-3 py-2.5">
+        <div className="mt-2.5 flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0e1625]/70 px-3 py-2.5">
           <div className="flex min-w-0 items-start gap-2.5">
             <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-300 ring-1 ring-inset ring-sky-400/25">
               <Smartphone className="h-3.5 w-3.5" />

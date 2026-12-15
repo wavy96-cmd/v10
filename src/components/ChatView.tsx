@@ -3829,6 +3829,7 @@ export const ChatView = memo(function ChatView({
           {activeUtility === 'memory' && (
             <MemoryManagerPanel
               memory={memoryConfig}
+              turns={turns}
               turnCount={turns.length}
               currentPage={safePage}
               historyTurns={historyTurns}

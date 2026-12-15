@@ -413,6 +413,7 @@ import {
   sanitizeCoreJournal,
   sanitizeDynamicNpcDossierList,
   sanitizeLongTermShardList,
+  sanitizeLyricArchiveList,
   sanitizeMemoryEntry,
   stripVectorsFromLongTermShards,
 } from './longTermMemory';
@@ -776,6 +777,7 @@ export function createDefaultMemoryConfig(
     journalLastSummarizedPage: 0,
     longTermShards: [],
     npcDossiers: [],
+    lyricVault: [],
     ...(normalizedCultivation ? { cultivation: normalizedCultivation } : {}),
   };
 }
@@ -908,6 +910,9 @@ export function normalizeMemoryConfig(raw: unknown): MemoryManagerConfig {
   const normalizedNpcDossiers = Array.isArray(rec.npcDossiers)
     ? sanitizeDynamicNpcDossierList(rec.npcDossiers)
     : undefined;
+  const normalizedLyricVault = Array.isArray(rec.lyricVault)
+    ? sanitizeLyricArchiveList(rec.lyricVault)
+    : [];
 
   const normalized: MemoryManagerConfig = {
     enabled: typeof rec.enabled === 'boolean' ? rec.enabled : base.enabled,
@@ -949,6 +954,7 @@ export function normalizeMemoryConfig(raw: unknown): MemoryManagerConfig {
       (normalizedCoreJournal.lastUpdatedTurn || 0) > 0)
       ? { coreJournal: normalizedCoreJournal }
       : {}),
+    lyricVault: normalizedLyricVault,
     ...(normalizedBooks?.length ? { memoryBooks: normalizedBooks } : {}),
     ...(typeof normalizedBooksLastTurn === 'number' && normalizedBooksLastTurn > 0
       ? { memoryBooksLastTurn: normalizedBooksLastTurn }
@@ -3900,6 +3906,7 @@ export function createInitialState(): ArkState {
       chatImageMaxDimension: DEFAULT_CHAT_IMAGE_MAX_DIMENSION,
       chatImageQuality: DEFAULT_CHAT_IMAGE_QUALITY,
       chatImageAutoClearAfterReply: true,
+      requestSaverMode: true,
       safetySettings: DEFAULT_SAFETY.map((s) => ({ ...s })),
     },
     tawaPreset: {
@@ -4497,6 +4504,10 @@ export function hydrateArkStateFromPayload(
         chatImageAutoClearAfterReply:
           typeof parsedConfig.chatImageAutoClearAfterReply === 'boolean'
             ? parsedConfig.chatImageAutoClearAfterReply
+            : true,
+        requestSaverMode:
+          typeof parsedConfig.requestSaverMode === 'boolean'
+            ? parsedConfig.requestSaverMode
             : true,
         taskModels: sanitizeTaskModels(parsedConfig.taskModels),
         showbizPhoneConfig: sanitizeShowbizPhoneApiConfig(
