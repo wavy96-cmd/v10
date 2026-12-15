@@ -1413,17 +1413,30 @@ export function compileSillyTavernRegex(
         : {}),
     };
   } catch (err) {
-    // Retry once after translating PCRE \A / \Z / \z anchors if initial compile failed
-    try {
-      const pcreFallback = pattern
-        .replace(/(^|[^\\])\\A/g, '$1^')
-        .replace(/(^|[^\\])\\[Zz]/g, '$1$');
-      const fallbackRegex = new RegExp(pcreFallback, normalizedFlags);
+    // Retry after stripping JS-incompatible 'u' flag escapes (e.g. /\<tag\>/gsu) and translating PCRE \A / \Z / \z anchors
+    const pcreFallback = pattern
+      .replace(/(^|[^\\])\\A/g, '$1^')
+      .replace(/(^|[^\\])\\[Zz]/g, '$1$');
+    const flagCandidates = normalizedFlags.includes('u')
+      ? [normalizedFlags, normalizedFlags.replace(/u/g, '')]
+      : [normalizedFlags];
+    let compiledFallback: RegExp | null = null;
+    let chosenFlags = normalizedFlags;
+    for (const candidateFlags of flagCandidates) {
+      try {
+        compiledFallback = new RegExp(pcreFallback, candidateFlags);
+        chosenFlags = candidateFlags;
+        break;
+      } catch {
+        // Try next candidate
+      }
+    }
+    if (compiledFallback) {
       result = {
-        regex: fallbackRegex,
-        normalizedFlags,
+        regex: compiledFallback,
+        normalizedFlags: chosenFlags,
       };
-    } catch {
+    } else {
       result = {
         regex: null,
         error:
@@ -1480,9 +1493,39 @@ function normalizeSingleRegexRule(
         .filter((s) => s.length > 0)
     : [];
 
+  const normalizePlacementValue = (rawVal: unknown): number => {
+    if (typeof rawVal === 'number' && Number.isFinite(rawVal)) return rawVal;
+    if (typeof rawVal === 'string') {
+      const trimmed = rawVal.trim().toLowerCase();
+      if (/^\d+$/.test(trimmed)) return Number(trimmed);
+      if (
+        trimmed === 'ai_output' ||
+        trimmed === 'ai' ||
+        trimmed === 'output' ||
+        trimmed === 'display' ||
+        trimmed === 'markdown' ||
+        trimmed === 'render'
+      ) {
+        return 2;
+      }
+      if (
+        trimmed === 'user_input' ||
+        trimmed === 'user' ||
+        trimmed === 'input' ||
+        trimmed === 'prompt'
+      ) {
+        return 1;
+      }
+      if (trimmed === 'slash' || trimmed === 'slash_command') return 3;
+      if (trimmed === 'world_info' || trimmed === 'lorebook') return 5;
+      if (trimmed === 'reasoning' || trimmed === 'thinking') return 6;
+    }
+    return Number.NaN;
+  };
+
   const placement = Array.isArray(rec.placement)
     ? rec.placement
-        .map((n) => (typeof n === 'number' ? n : Number(n)))
+        .map(normalizePlacementValue)
         .filter((n) => Number.isFinite(n))
     : [];
 
@@ -1914,12 +1957,50 @@ export function getActiveCardRegexRules(): SillyTavernRegexRule[] {
   return activeCardRegexRules;
 }
 
+/**
+ * Auto-activate character-card regex rules whose placement includes Display / AI Output (2)
+ * or markdownOnly, ensuring V3 cards (e.g. `<Tạo nhân vật khởi đầu>` Setup UI placeholders)
+ * render their intended HTML/CSS UI immediately on import & reload.
+ */
+export function activateCardDisplayRegexRules(
+  rules?: SillyTavernRegexRule[] | null,
+): SillyTavernRegexRule[] {
+  if (!Array.isArray(rules) || rules.length === 0) return [];
+  const normalized = extractEmbeddedSillyTavernRegexRules(rules);
+  return normalized.map((rule) => {
+    const placement = Array.isArray(rule.placement) ? rule.placement : [];
+    const hasDisplayPlacement =
+      placement.includes(2) ||
+      Boolean(rule.markdownOnly) ||
+      rule.scope === 'display' ||
+      rule.scope === 'both';
+    const isStrictlyPromptOnly = Boolean(rule.promptOnly) && !rule.markdownOnly;
+
+    if (hasDisplayPlacement && !isStrictlyPromptOnly) {
+      const nextScope: SillyTavernRegexScope =
+        rule.scope === 'prompt'
+          ? 'both'
+          : rule.scope === 'both' || placement.includes(1)
+            ? 'both'
+            : 'display';
+      return {
+        ...rule,
+        enabled: true,
+        scope: nextScope,
+        placement: placement.includes(2) ? placement : [...placement, 2],
+      };
+    }
+    return rule;
+  });
+}
+
 export function setActiveCardRegexRules(
   rules?: SillyTavernRegexRule[] | null,
 ): void {
-  const normalized = Array.isArray(rules) && rules.length > 0
-    ? extractEmbeddedSillyTavernRegexRules(rules)
-    : [];
+  const normalized =
+    Array.isArray(rules) && rules.length > 0
+      ? activateCardDisplayRegexRules(rules)
+      : [];
   const prevSig = JSON.stringify(activeCardRegexRules);
   const nextSig = JSON.stringify(normalized);
   if (prevSig === nextSig) return;
@@ -2214,6 +2295,64 @@ function applyRuleListInOrder(
   return out;
 }
 
+const CARD_REGEX_GENERATED_HTML_UI_RE =
+  /<!DOCTYPE\b|<html[\s>]|<body[\s>]|<style\b|<script\b|<iframe\b[^>]*\bsrcdoc\s*=|<(?:div|section|article|main|form|button|input|select|textarea|table|dialog|details|fieldset)\b[^>]*>|\bonclick\s*=|\bonchange\s*=|\bonsubmit\s*=|\bdata-(?:modal|popup|tab|toggle|open|target|command|slash|send|step|fv)\s*=|```(?:html?|htm)\b/i;
+
+export function applyCardDisplayRegexFirst(
+  text: string,
+  cardRulesOverride?: SillyTavernRegexRule[] | null,
+): { text: string; transformedByCardRegex: boolean } {
+  const input = String(text || '');
+  if (!input) return { text: input, transformedByCardRegex: false };
+
+  const effectiveCardRules =
+    Array.isArray(cardRulesOverride) && cardRulesOverride.length > 0
+      ? activateCardDisplayRegexRules(cardRulesOverride)
+      : activeCardRegexRules;
+
+  if (effectiveCardRules.length === 0) {
+    return {
+      text: applySillyTavernRegexRules(input, 'display'),
+      transformedByCardRegex: false,
+    };
+  }
+
+  const afterCardRules = applyRuleListInOrder(
+    input,
+    'display',
+    effectiveCardRules,
+  );
+  const transformedByCardRegex = afterCardRules !== input;
+  const cardGeneratedHtmlUi =
+    transformedByCardRegex && CARD_REGEX_GENERATED_HTML_UI_RE.test(afterCardRules);
+
+  const globalRules = readStoredSillyTavernRegexRules();
+  if (globalRules.length === 0) {
+    return { text: afterCardRules, transformedByCardRegex };
+  }
+
+  const cardIds = new Set(effectiveCardRules.map((r) => r.id));
+  const remainingGlobals = globalRules.filter((r) => {
+    if (cardIds.has(r.id)) return false;
+    if (cardGeneratedHtmlUi && isLkpProseDisplayRule(r)) {
+      return false;
+    }
+    return true;
+  });
+  if (remainingGlobals.length === 0) {
+    return { text: afterCardRules, transformedByCardRegex };
+  }
+
+  const orderedGlobals = [
+    ...remainingGlobals.filter((r) => r.id !== 'st_regex_kg_display_clean_hidden'),
+    ...remainingGlobals.filter((r) => r.id === 'st_regex_kg_display_clean_hidden'),
+  ];
+  return {
+    text: applyRuleListInOrder(afterCardRules, 'display', orderedGlobals),
+    transformedByCardRegex,
+  };
+}
+
 export function applySillyTavernRegexRules(
   text: string,
   target: 'display' | 'prompt',
@@ -2226,40 +2365,7 @@ export function applySillyTavernRegexRules(
   // run the card's scoped regexRules FIRST so global preset rules (e.g. Kính Giới prose wrappers)
   // never clobber card markup before the card's own rules match.
   if (!customRules && target === 'display' && activeCardRegexRules.length > 0) {
-    const afterCardRules = applyRuleListInOrder(
-      input,
-      'display',
-      activeCardRegexRules,
-    );
-    // Only skip global Kính Giới prose wrappers when the Card's own regex generated a
-    // standalone full-page HTML document / interactive creator wizard (<!DOCTYPE>, <html>, or interactive HTML app),
-    // NOT on normal story turns that merely include a HUD container or <StatusPlaceHolderV300/>.
-    const cardGeneratedStandaloneHtmlApp =
-      afterCardRules !== input &&
-      (/<!DOCTYPE\b|<html[\s>]|<body[\s>]/i.test(afterCardRules) ||
-        ((/<script\b|<style\b|\bonclick\s*=|\bdata-(?:modal|popup|tab|toggle|open|target|command|send)\s*=/i.test(
-          afterCardRules,
-        )) &&
-          /<(?:button|form|input|select|dialog)\b/i.test(afterCardRules)));
-
-    const globalRules = readStoredSillyTavernRegexRules();
-    if (globalRules.length === 0) return afterCardRules;
-
-    const cardIds = new Set(activeCardRegexRules.map((r) => r.id));
-    const remainingGlobals = globalRules.filter((r) => {
-      if (cardIds.has(r.id)) return false;
-      if (cardGeneratedStandaloneHtmlApp && isLkpProseDisplayRule(r)) {
-        return false;
-      }
-      return true;
-    });
-    if (remainingGlobals.length === 0) return afterCardRules;
-
-    const orderedGlobals = [
-      ...remainingGlobals.filter((r) => r.id !== 'st_regex_kg_display_clean_hidden'),
-      ...remainingGlobals.filter((r) => r.id === 'st_regex_kg_display_clean_hidden'),
-    ];
-    return applyRuleListInOrder(afterCardRules, 'display', orderedGlobals);
+    return applyCardDisplayRegexFirst(input).text;
   }
 
   const rules = getEffectiveSillyTavernRegexRules(customRules);

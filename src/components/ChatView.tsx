@@ -6758,6 +6758,7 @@ export const ChatView = memo(function ChatView({
             Boolean(appState.world?.characterCard) ||
             /sillytavern/i.test(appState.world?.genreLabel || '')
           }
+          cardRegexRules={appState.world?.characterCard?.regexRules}
         />
       )}
       </div>

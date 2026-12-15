@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import type { WorldLorebookEntry } from '../types/ark';
 import { extractCharacterCardLorebookEntries } from './lorebook';
 import {
+  activateCardDisplayRegexRules,
   applySillyTavernRegexRules,
   extractEmbeddedSillyTavernRegexRules,
   extractTavernHelperScriptsFromParsed,
@@ -111,7 +112,17 @@ function isSafeZipEntryPath(rawPath: string): boolean {
 
 export function detectInteractiveCardHtmlMarkup(text: string): boolean {
   if (!text || !text.includes('<')) return false;
-  const withoutCodeFences = text.replace(/```[\s\S]*?```/g, '');
+  // Unwrap fenced ```html ... ``` blocks (standard SillyTavern TavernHelper / JS-Slash-Runner output)
+  const unwrappedHtmlFences = text.replace(
+    /```(?:html?|htm|xml)?[ \t]*(?:\r?\n)?([\s\S]*?)```/gi,
+    (full, inner: string) =>
+      /<(?:!DOCTYPE|html|body|style|script|div|section|form|button|input|select|table|iframe)\b/i.test(
+        inner,
+      )
+        ? `\n${inner}\n`
+        : full,
+  );
+  const withoutCodeFences = unwrappedHtmlFences.replace(/```[\s\S]*?```/g, '');
   if (
     /<(?:style|script|button|form|input|select|textarea|fieldset|dialog)\b[^>]*>/i.test(
       withoutCodeFences,
@@ -1270,7 +1281,9 @@ function normalizeParsedCardObject(
     raw.scripts ? { scripts: raw.scripts } : undefined,
   ].filter(Boolean);
 
-  const regexRules = extractEmbeddedSillyTavernRegexRules(extractExtensionSources);
+  const regexRules = activateCardDisplayRegexRules(
+    extractEmbeddedSillyTavernRegexRules(extractExtensionSources),
+  );
   const embeddedScripts = extractTavernHelperScriptsFromParsed(
     extractExtensionSources,
     sourceFileName,

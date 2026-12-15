@@ -41,6 +41,7 @@ import {
   stripHiddenSceneAuditTags,
 } from '../utils/saveParser';
 import {
+  applyCardDisplayRegexFirst,
   applySillyTavernRegexRules,
   ensureSillyTavernMainWindowPolyfills,
   getActiveCardRegexRules,
@@ -58,6 +59,7 @@ import {
   TAVERN_HELPER_VARS_STORAGE_KEY,
   writeStoredTavernHelperVars,
   type KinhGioiSkinId,
+  type SillyTavernRegexRule,
 } from '../utils/sillyTavernPreset';
 import { StoryBeatImageCard } from './StoryBeatImageCard';
 import { repairCardInteractiveHtml } from '../utils/sillyTavernCard';
@@ -706,8 +708,8 @@ const CARD_FENCE_HTML_RE =
 
 function unwrapFencedCardHtml(text: string): string {
   if (!text || !text.includes('```')) return text;
-  return text.replace(
-    /```(?:html?|htm|xml)?[ \t]*\r?\n([\s\S]*?)```/gi,
+  let out = text.replace(
+    /```(?:html?|htm|xml)?[ \t]*(?:\r?\n)?([\s\S]*?)```/gi,
     (full, inner: string) => {
       if (CARD_FENCE_HTML_RE.test(inner)) {
         return `\n${inner}\n`;
@@ -715,11 +717,23 @@ function unwrapFencedCardHtml(text: string): string {
       return full;
     },
   );
+  // Also handle unclosed trailing ```html fence produced by a regex or truncated greeting
+  out = out.replace(
+    /```(?:html?|htm|xml)[ \t]*(?:\r?\n)?([\s\S]+)$/i,
+    (full, inner: string) => {
+      if (CARD_FENCE_HTML_RE.test(inner)) {
+        return `\n${inner}\n`;
+      }
+      return full;
+    },
+  );
+  return out;
 }
 
 function hasInteractiveCardMarkup(
   text: string,
   isSillyTavernCard = false,
+  transformedByCardRegex = false,
 ): boolean {
   if (!text || !text.includes('<')) return false;
   const unwrapped = unwrapFencedCardHtml(text);
@@ -737,6 +751,16 @@ function hasInteractiveCardMarkup(
     /\bdata-(?:command|slash|send|step)\s*=/i.test(scrubbed) ||
     /\brole\s*=\s*["']?button["']?/i.test(scrubbed) ||
     /<!DOCTYPE\b|<html\b/i.test(scrubbed)
+  ) {
+    return true;
+  }
+  // When a Character Card's own display regex expanded a custom placeholder tag (e.g. <Tạo nhân vật khởi đầu>)
+  // into HTML/CSS UI blocks, always honor it for iframe rendering.
+  if (
+    transformedByCardRegex &&
+    /<(?:style|div|section|article|main|header|footer|aside|nav|fieldset|details|table|dialog|body|button)\b/i.test(
+      scrubbed,
+    )
   ) {
     return true;
   }
@@ -8343,6 +8367,7 @@ export interface ChatMessageProps {
   onContinueCurrent?: () => void;
   onCardUpdateMessage?: (nextAssistant: string) => void;
   isSillyTavernCard?: boolean;
+  cardRegexRules?: SillyTavernRegexRule[];
 }
 
 function areBeatMapsEqual(
@@ -8398,6 +8423,7 @@ function areChatMessagePropsEqual(
     prev.activeTargetSummary === next.activeTargetSummary &&
     prev.verifyingStoryBeatKey === next.verifyingStoryBeatKey &&
     prev.isSillyTavernCard === next.isSillyTavernCard &&
+    prev.cardRegexRules === next.cardRegexRules &&
     (!next.isStreamingCurrentPage || prev.isDraftExpanded === next.isDraftExpanded) &&
     prev.currentAttachKey === next.currentAttachKey &&
     areStringArraysEqual(
@@ -8465,6 +8491,7 @@ export const ChatMessage = memo(function ChatMessage({
   onContinueCurrent,
   onCardUpdateMessage,
   isSillyTavernCard = false,
+  cardRegexRules,
 }: ChatMessageProps) {
   // Keep turn-editing drafts & collapsible panel states strictly local inside ChatMessage
   // so tapping [Thế giới song song], [Xem nháp], or mobile actions never re-renders ChatView or App
@@ -8552,21 +8579,26 @@ export const ChatMessage = memo(function ChatMessage({
 
   const regexFilteredMainText = useMemo(() => {
     if (showRawTags) return parsedAi.mainText;
-    const baseText = hasVarDependentCardContent
-      ? substituteDisplayCardMacros(
-          parsedAi.mainText,
-          readStoredTavernHelperVars(),
-          liveCardMacroNames,
-        )
-      : parsedAi.mainText;
-    const regexApplied = applySillyTavernRegexRules(baseText, 'display');
-    const resolved = hasVarDependentCardContent
-      ? substituteDisplayCardMacros(
-          regexApplied,
-          readStoredTavernHelperVars(),
-          liveCardMacroNames,
-        )
-      : regexApplied;
+    const baseText =
+      hasVarDependentCardContent || parsedAi.mainText.includes('{{')
+        ? substituteDisplayCardMacros(
+            parsedAi.mainText,
+            readStoredTavernHelperVars(),
+            liveCardMacroNames,
+          )
+        : parsedAi.mainText;
+    const { text: regexApplied } = applyCardDisplayRegexFirst(
+      baseText,
+      cardRegexRules,
+    );
+    const resolved =
+      hasVarDependentCardContent || regexApplied.includes('{{')
+        ? substituteDisplayCardMacros(
+            regexApplied,
+            readStoredTavernHelperVars(),
+            liveCardMacroNames,
+          )
+        : regexApplied;
     return sanitizeLeakedDisplayMarkers(resolved, true);
   }, [
     parsedAi.mainText,
@@ -8575,6 +8607,7 @@ export const ChatMessage = memo(function ChatMessage({
     hasVarDependentCardContent,
     effectiveVarsVersion,
     liveCardMacroNames,
+    cardRegexRules,
   ]);
 
   const charMatcher = useMemo(
@@ -8585,29 +8618,40 @@ export const ChatMessage = memo(function ChatMessage({
   const interactiveCardIframeHtml = useMemo<string | null>(() => {
     if (showRawTags || isEditingAi || isStreamingCurrentPage) return null;
 
-    // For SillyTavern Character Cards (especially Page 1 first_mes / Setup UIs) OR whenever
-    // card-scoped regex rules are active, run display macros & display regexes directly on the
-    // raw turn.assistant FIRST (before parseStoryTurnStream strips/alters any HTML/<style>/<script>).
-    if (
-      turn.assistant &&
-      (isSillyTavernCard || getActiveCardRegexRules().length > 0)
-    ) {
-      const rawVarSub = hasVarDependentCardContent
-        ? substituteDisplayCardMacros(
-            turn.assistant,
-            readStoredTavernHelperVars(),
-            liveCardMacroNames,
-          )
-        : turn.assistant;
-      const rawRegexApplied = applySillyTavernRegexRules(rawVarSub, 'display');
-      const rawFinal = hasVarDependentCardContent
-        ? substituteDisplayCardMacros(
-            rawRegexApplied,
-            readStoredTavernHelperVars(),
-            liveCardMacroNames,
-          )
-        : rawRegexApplied;
-      if (hasInteractiveCardMarkup(rawFinal, isSillyTavernCard)) {
+    const hasCardRules =
+      (Array.isArray(cardRegexRules) && cardRegexRules.length > 0) ||
+      getActiveCardRegexRules().length > 0;
+
+    // Mandatory order for SillyTavern Character Cards (Page 1 first_mes, alternate_greetings, & AI turns):
+    // ALWAYS run the card's Display Regex rules directly on raw turn.assistant BEFORE any HTML sanitization,
+    // Markdown parsing, or iframe wrapping so custom placeholders (e.g. <Tạo nhân vật khởi đầu>) expand into
+    // full HTML/CSS/JS UI first.
+    if (turn.assistant && (isSillyTavernCard || hasCardRules)) {
+      const rawVarSub =
+        hasVarDependentCardContent || turn.assistant.includes('{{')
+          ? substituteDisplayCardMacros(
+              turn.assistant,
+              readStoredTavernHelperVars(),
+              liveCardMacroNames,
+            )
+          : turn.assistant;
+      const { text: rawRegexApplied, transformedByCardRegex } =
+        applyCardDisplayRegexFirst(rawVarSub, cardRegexRules);
+      const rawFinal =
+        hasVarDependentCardContent || rawRegexApplied.includes('{{')
+          ? substituteDisplayCardMacros(
+              rawRegexApplied,
+              readStoredTavernHelperVars(),
+              liveCardMacroNames,
+            )
+          : rawRegexApplied;
+      if (
+        hasInteractiveCardMarkup(
+          rawFinal,
+          isSillyTavernCard,
+          transformedByCardRegex,
+        )
+      ) {
         return prepareInteractiveCardHtmlForIframe(rawFinal, isSillyTavernCard);
       }
     }
@@ -8619,22 +8663,31 @@ export const ChatMessage = memo(function ChatMessage({
       );
     }
     if (turn.assistant) {
-      const varSub = hasVarDependentCardContent
-        ? substituteDisplayCardMacros(
-            turn.assistant,
-            readStoredTavernHelperVars(),
-            liveCardMacroNames,
-          )
-        : turn.assistant;
-      const regexFallback = applySillyTavernRegexRules(varSub, 'display');
-      const finalFallback = hasVarDependentCardContent
-        ? substituteDisplayCardMacros(
-            regexFallback,
-            readStoredTavernHelperVars(),
-            liveCardMacroNames,
-          )
-        : regexFallback;
-      if (hasInteractiveCardMarkup(finalFallback, isSillyTavernCard)) {
+      const varSub =
+        hasVarDependentCardContent || turn.assistant.includes('{{')
+          ? substituteDisplayCardMacros(
+              turn.assistant,
+              readStoredTavernHelperVars(),
+              liveCardMacroNames,
+            )
+          : turn.assistant;
+      const { text: regexFallback, transformedByCardRegex } =
+        applyCardDisplayRegexFirst(varSub, cardRegexRules);
+      const finalFallback =
+        hasVarDependentCardContent || regexFallback.includes('{{')
+          ? substituteDisplayCardMacros(
+              regexFallback,
+              readStoredTavernHelperVars(),
+              liveCardMacroNames,
+            )
+          : regexFallback;
+      if (
+        hasInteractiveCardMarkup(
+          finalFallback,
+          isSillyTavernCard,
+          transformedByCardRegex,
+        )
+      ) {
         return prepareInteractiveCardHtmlForIframe(
           finalFallback,
           isSillyTavernCard,
@@ -8653,6 +8706,7 @@ export const ChatMessage = memo(function ChatMessage({
     stRegexVersion,
     isSillyTavernCard,
     liveCardMacroNames,
+    cardRegexRules,
   ]);
 
   useEffect(() => {

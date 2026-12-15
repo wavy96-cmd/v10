@@ -131,8 +131,10 @@ const TRIPLE_COLON_CLOSE_INLINE_RE = new RegExp(
   `([^\\n])[ \\t]*(?<!:):::(?!:)(?![ \\t]*(?:${KNOWN_TRIPLE_COLON_TYPES_RE_SRC})\\b)[ \\t]*`,
   'gi',
 );
-const TRIPLE_COLON_CLOSE_LEADING_TEXT_RE =
-  /^([ \t]*)(?<!:):::(?!:)[ \t]+(?!notification\b|system\b)(.+)$/gim;
+const TRIPLE_COLON_CLOSE_LEADING_TEXT_RE = new RegExp(
+  `^([ \\t]*)(?<!:):::(?!:)(?![ \\t]*(?:${KNOWN_TRIPLE_COLON_TYPES_RE_SRC})\\b)(?![a-zA-Z0-9_-]+[ \\t]*$)[ \\t]*([^\\n]+)$`,
+  'gim',
+);
 
 export function normalizeTripleColonBoundaries(input: string): string {
   if (!input || !input.includes(':::')) return input;
@@ -1803,10 +1805,38 @@ export const FateUiRenderer = memo(function FateUiRenderer({
         if (t === 'wechat' || t === 'chat') {
           return <WeChatCard key={idx} lines={block.rawLines} />;
         }
+        if (t === 'system') {
+          const formattedSystemLines = block.rawLines.map((rawLine) => {
+            const trimmed = rawLine.trim();
+            if (
+              trimmed.startsWith('[') &&
+              trimmed.endsWith(']') &&
+              trimmed.length > 2
+            ) {
+              const inner = trimmed.slice(1, -1).trim();
+              if (inner.includes('|')) {
+                const formatted = inner
+                  .replace(/\s*\|\s*/g, ': ')
+                  .replace(/:\s*$/, '')
+                  .trim();
+                return formatted ? `- ${formatted}` : rawLine;
+              }
+              const colonIdx = inner.search(/[:：]/);
+              if (colonIdx > 0) {
+                const left = inner.slice(0, colonIdx).trim();
+                const right = inner.slice(colonIdx + 1).trim();
+                if (left) {
+                  return right ? `- ${left}: ${right}` : `- ${left}`;
+                }
+              }
+            }
+            return rawLine;
+          });
+          return <NotificationCard key={idx} lines={formattedSystemLines} />;
+        }
         if (
           t === 'notification' ||
           t === 'notify' ||
-          t === 'system' ||
           t === 'alert' ||
           t === 'notice'
         ) {

@@ -264,6 +264,7 @@ import {
   type ParsedSillyTavernCharacterCard,
 } from './utils/sillyTavernCard';
 import {
+  applySillyTavernRegexRules,
   ensureSillyTavernMainWindowPolyfills,
   executeTavernHelperScriptNow,
   extractMacroInitializedVars,
@@ -9582,9 +9583,18 @@ export default function App() {
         ),
       ).html;
 
+      const previewAfterCardRegex =
+        cardMeta.regexRules && cardMeta.regexRules.length > 0
+          ? applySillyTavernRegexRules(
+              baseResolved,
+              'display',
+              cardMeta.regexRules,
+            )
+          : baseResolved;
       const isInteractive = Boolean(
         detectInteractiveCardHtmlMarkup(baseResolved) ||
-          /<!doctype|<html|<script\b/i.test(baseResolved),
+          detectInteractiveCardHtmlMarkup(previewAfterCardRegex) ||
+          /<!doctype|<html|<script\b/i.test(previewAfterCardRegex),
       );
       const resolvedGreeting =
         formattedFunds && !isInteractive
