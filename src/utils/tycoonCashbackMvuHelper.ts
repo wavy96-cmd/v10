@@ -422,6 +422,28 @@ function sanitizeQuestStatus(
   return 'active';
 }
 
+function dedupeTycoonQuestsByIdKeepLatest(
+  list: MvuTycoonCashbackQuestItem[],
+): MvuTycoonCashbackQuestItem[] {
+  const byIdIdx = new Map<string, number>();
+  const out: MvuTycoonCashbackQuestItem[] = [];
+  for (const q of list) {
+    const idKey = String(q.id || '').trim().toLowerCase();
+    if (idKey && byIdIdx.has(idKey)) {
+      const idx = byIdIdx.get(idKey)!;
+      const prev = out[idx];
+      out[idx] = {
+        ...q,
+        status: prev.status === 'claimed' ? 'claimed' : q.status,
+      };
+    } else {
+      if (idKey) byIdIdx.set(idKey, out.length);
+      out.push(q);
+    }
+  }
+  return out.slice(0, 12);
+}
+
 function sanitizeQuests(
   raw: unknown,
   defaultRule: string,
@@ -481,7 +503,7 @@ function sanitizeQuests(
       status,
     });
   }
-  return out.slice(0, 12);
+  return dedupeTycoonQuestsByIdKeepLatest(out);
 }
 
 function normalizeMessageSender(raw: unknown): MvuTycoonCashbackMessageSender {
@@ -746,35 +768,48 @@ export function mergeMvuTycoonCashbackMeta(
   const systemType = prev.systemType || incoming.systemType;
   const branch = getTycoonCashbackBranchRules(systemType);
 
-  // Merge quests preserving locally claimed statuses and quest identity
+  // Merge quests preserving locally claimed statuses and deduplicating by id & title (keep latest)
   const prevQuestByKey = new Map<string, MvuTycoonCashbackQuestItem>();
   for (const q of prev.activeQuests || []) {
-    prevQuestByKey.set(q.id.toLowerCase(), q);
-    prevQuestByKey.set(q.title.trim().toLowerCase(), q);
+    const idKey = q.id.trim().toLowerCase();
+    const titleKey = q.title.trim().toLowerCase();
+    if (idKey) prevQuestByKey.set(idKey, q);
+    if (titleKey) prevQuestByKey.set(titleKey, q);
   }
 
   const mergedQuests: MvuTycoonCashbackQuestItem[] = [];
+  const seenQuestIds = new Set<string>();
   const seenQuestTitle = new Set<string>();
   for (const q of incoming.activeQuests || []) {
+    const idKey = q.id.trim().toLowerCase();
     const titleKey = q.title.trim().toLowerCase();
     const matchedPrev =
-      prevQuestByKey.get(q.id.toLowerCase()) || prevQuestByKey.get(titleKey);
+      (idKey ? prevQuestByKey.get(idKey) : undefined) ||
+      (titleKey ? prevQuestByKey.get(titleKey) : undefined);
     const finalStatus: MvuTycoonCashbackQuestStatus =
       matchedPrev?.status === 'claimed' ? 'claimed' : q.status;
     mergedQuests.push({
       ...q,
       status: finalStatus,
     });
-    seenQuestTitle.add(titleKey);
+    if (idKey) seenQuestIds.add(idKey);
+    if (titleKey) seenQuestTitle.add(titleKey);
   }
-  // Keep still-active quests from prev if incoming omitted them transiently
+  // Keep still-active quests from prev if incoming omitted them transiently (skip same id OR title)
   for (const pq of prev.activeQuests || []) {
+    const idKey = pq.id.trim().toLowerCase();
     const titleKey = pq.title.trim().toLowerCase();
-    if (!seenQuestTitle.has(titleKey) && pq.status === 'active') {
+    if (
+      !(idKey && seenQuestIds.has(idKey)) &&
+      !seenQuestTitle.has(titleKey) &&
+      pq.status === 'active'
+    ) {
       mergedQuests.push(pq);
-      seenQuestTitle.add(titleKey);
+      if (idKey) seenQuestIds.add(idKey);
+      if (titleKey) seenQuestTitle.add(titleKey);
     }
   }
+  const dedupedMergedQuests = dedupeTycoonQuestsByIdKeepLatest(mergedQuests);
 
   // Merge system messages chronologically without duplicating recent content
   const mergedMessages: MvuTycoonCashbackMessageItem[] = [
@@ -857,7 +892,7 @@ export function mergeMvuTycoonCashbackMeta(
         }
       : {}),
     assets: mergedAssets,
-    activeQuests: mergedQuests.slice(0, 12),
+    activeQuests: dedupedMergedQuests,
     systemMessages: mergedMessages.slice(-30),
     relationships: Array.from(relMap.values()).slice(0, 20),
     ...(incoming.headline || prev.headline

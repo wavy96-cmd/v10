@@ -6104,15 +6104,31 @@ export function sanitizeMvuSnapshot(raw: unknown): MvuSnapshot | null {
             : /fail|thất\s*bại|that\s*bai|hủy/.test(rawStatus)
               ? 'failed'
               : 'active';
-        quests.push({
-          id: pickStr(q, ['id'], 48) || undefined,
+        const rawId = pickStr(q, ['id'], 48) || undefined;
+        const candidateQuest: MvuSystemQuestItem = {
+          id: rawId,
           title,
           ...(kind ? { kind } : {}),
           ...(condition ? { condition } : {}),
           ...(reward ? { reward } : {}),
           ...(choices && choices.length > 0 ? { choices } : {}),
           status,
-        });
+        };
+        const dupIdx = rawId
+          ? quests.findIndex(
+              (existing) =>
+                existing.id &&
+                existing.id.trim().toLowerCase() === rawId.trim().toLowerCase(),
+            )
+          : quests.findIndex(
+              (existing) =>
+                existing.title.trim().toLowerCase() === title.trim().toLowerCase(),
+            );
+        if (dupIdx >= 0) {
+          quests[dupIdx] = candidateQuest;
+        } else {
+          quests.push(candidateQuest);
+        }
         if (quests.length >= 8) break;
       }
 
@@ -11521,10 +11537,25 @@ export function mergeMvuSnapshotPreservingHistory(options: {
                       ? incSp.gachaTickets
                       : prevSp?.gachaTickets,
                   hostNote: incSp?.hostNote || prevSp?.hostNote,
-                  quests:
-                    incSp?.quests && incSp.quests.length > 0
-                      ? incSp.quests
-                      : prevSp?.quests,
+                  quests: (() => {
+                    const source =
+                      incSp?.quests && incSp.quests.length > 0
+                        ? incSp.quests
+                        : prevSp?.quests;
+                    if (!source) return undefined;
+                    const byKey = new Map<string, number>();
+                    const out: typeof source = [];
+                    for (const q of source) {
+                      const k = (q.id || q.title || '').trim().toLowerCase();
+                      if (k && byKey.has(k)) {
+                        out[byKey.get(k)!] = q;
+                      } else {
+                        if (k) byKey.set(k, out.length);
+                        out.push(q);
+                      }
+                    }
+                    return out;
+                  })(),
                   shop:
                     incSp?.shop && incSp.shop.length > 0
                       ? incSp.shop

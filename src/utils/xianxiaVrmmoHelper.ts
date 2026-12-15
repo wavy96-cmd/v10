@@ -865,7 +865,7 @@ export function sanitizeXianxiaVrmmoMeta(
     .slice(0, 40);
 
   const rawQuests = Array.isArray(rec.quests) ? rec.quests : base.quests;
-  const quests: EidolonQuestItem[] = rawQuests
+  const parsedXianxiaQuests: EidolonQuestItem[] = rawQuests
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
     .map((item) => {
       const rankStr = String(item.rank || 'E').trim().toUpperCase();
@@ -897,8 +897,21 @@ export function sanitizeXianxiaVrmmoMeta(
             : undefined,
       };
     })
-    .filter((q) => q.title.length > 0)
-    .slice(0, 16);
+    .filter((q) => q.title.length > 0);
+  const quests: EidolonQuestItem[] = (() => {
+    const byKey = new Map<string, number>();
+    const out: EidolonQuestItem[] = [];
+    for (const q of parsedXianxiaQuests) {
+      const k = q.title.trim().toLowerCase();
+      if (byKey.has(k)) {
+        out[byKey.get(k)!] = q;
+      } else {
+        byKey.set(k, out.length);
+        out.push(q);
+      }
+    }
+    return out.slice(0, 16);
+  })();
 
   const rawParty = Array.isArray(rec.partyAndRelationships)
     ? (rec.partyAndRelationships as EidolonPartyRelationItem[])

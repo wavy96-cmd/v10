@@ -53,6 +53,8 @@ import {
 } from 'lucide-react';
 import type {
   ApocalypseSubMode,
+  CanonFactsState,
+  CanonNpcKnowledgeGroup,
   CharacterPortrait,
   CharacterStateSnapshot,
   CompanionNpc,
@@ -87,17 +89,23 @@ import type {
   WorldLorebookEntry,
 } from '../types/ark';
 import {
+  computeElapsedDaysFromDateLabel,
   computeJournalLastSummarizedPage,
   computeMemoryBackfillPlan,
+  createEmptyCanonFacts,
   deleteLongTermMemoryShardById,
+  estimateManualBackfillPlanSummary,
   EXTENDED_VR_MEMORY_BADGE_LABEL,
   getLongTermMemoriesBySession,
+  hasCanonFactsContent,
   hasWorkingScratchpadContent,
   isExtendedVrMemoryWorld,
+  MANUAL_BACKFILL_BATCH_PAGES,
   mergeLongTermShardsWithFallback,
   mergeMemoryWithExtrasCache,
   normalizeHierarchicalJournalState,
   normalizeMemoryTextKey,
+  sanitizeCanonFacts,
   sanitizeDynamicNpcDossierList,
   sanitizeLongTermMemoryShard,
   sanitizeMacroJournalList,
@@ -234,6 +242,7 @@ interface MvuPanelModalProps {
   memoryBackfillProgress?: MemoryBackfillProgress | null;
   onStartMemoryBackfill?: (options?: { forceOverwrite?: boolean }) => void;
   onStopMemoryBackfill?: () => void;
+  hasProxyForMemory?: boolean;
   cardVars?: Record<string, unknown> | null;
 }
 
@@ -2243,7 +2252,20 @@ function TycoonCashbackStatusModal({
 
             {meta.activeQuests.length > 0 ? (
               <div className="flex min-w-0 flex-col gap-2.5">
-                {meta.activeQuests.map((quest) => {
+                {(() => {
+                  const dedupedQuests: typeof meta.activeQuests = [];
+                  const seenIds = new Set<string>();
+                  for (let i = meta.activeQuests.length - 1; i >= 0; i -= 1) {
+                    const q = meta.activeQuests[i];
+                    const key = (q.id || q.title || '')
+                      .trim()
+                      .toLowerCase();
+                    if (key && seenIds.has(key)) continue;
+                    if (key) seenIds.add(key);
+                    dedupedQuests.unshift(q);
+                  }
+                  return dedupedQuests;
+                })().map((quest, qIdx) => {
                   const pct = Math.min(
                     100,
                     Math.max(
@@ -2263,7 +2285,7 @@ function TycoonCashbackStatusModal({
 
                   return (
                     <div
-                      key={quest.id}
+                      key={`${quest.id || quest.title}-${qIdx}`}
                       className={`flex min-w-0 flex-col gap-2.5 rounded-2xl border p-3.5 ${
                         isReadyToClaim
                           ? 'border-emerald-400/40 bg-emerald-950/20'
@@ -2573,6 +2595,7 @@ export function MvuPanelModal({
   memoryBackfillProgress = null,
   onStartMemoryBackfill,
   onStopMemoryBackfill,
+  hasProxyForMemory = false,
   cardVars,
 }: MvuPanelModalProps) {
   const [activeTab, setActiveTab] = useState<MvuTabId>('destiny');
@@ -2601,7 +2624,7 @@ export function MvuPanelModal({
   const [microBulletsDraft, setMicroBulletsDraft] = useState('');
   const [journalSearchQuery, setJournalSearchQuery] = useState('');
   const [journalSectionTab, setJournalSectionTab] = useState<
-    'all' | 'journal' | 'shards' | 'npcs'
+    'all' | 'canon' | 'journal' | 'shards' | 'npcs'
   >('all');
   const [idbShards, setIdbShards] = useState<LongTermMemoryShard[]>([]);
   const [editingShardId, setEditingShardId] = useState<string | null>(null);
@@ -2612,12 +2635,29 @@ export function MvuPanelModal({
   const [shardImportanceDraft, setShardImportanceDraft] =
     useState<LongTermShardImportance>(3);
   const [editingDossierId, setEditingDossierId] = useState<string | null>(null);
+  const [dossierIdentityDraft, setDossierIdentityDraft] = useState('');
+  const [dossierPersonalityDraft, setDossierPersonalityDraft] = useState('');
+  const [dossierRelationshipDraft, setDossierRelationshipDraft] = useState('');
+  const [dossierFirstEncounterDraft, setDossierFirstEncounterDraft] =
+    useState('');
+  const [dossierTimelineDraft, setDossierTimelineDraft] = useState('');
   const [dossierImpressionDraft, setDossierImpressionDraft] = useState('');
   const [dossierGoalDraft, setDossierGoalDraft] = useState('');
   const [dossierResourcesDraft, setDossierResourcesDraft] = useState('');
   const [dossierLocationDraft, setDossierLocationDraft] = useState('');
   const [dossierVrDraft, setDossierVrDraft] = useState('');
   const [dossierIrlDraft, setDossierIrlDraft] = useState('');
+  const [editingCanonFacts, setEditingCanonFacts] = useState(false);
+  const [canonAssetsDraft, setCanonAssetsDraft] = useState('');
+  const [canonStudyStatusDraft, setCanonStudyStatusDraft] = useState('');
+  const [canonStudyDateDraft, setCanonStudyDateDraft] = useState('');
+  const [canonAdditionalDraft, setCanonAdditionalDraft] = useState('');
+  const [canonGroupsDraft, setCanonGroupsDraft] = useState<
+    CanonNpcKnowledgeGroup[]
+  >([]);
+  const [pendingBackfillConfirm, setPendingBackfillConfirm] = useState<{
+    forceOverwrite: boolean;
+  } | null>(null);
 
   const isExtendedVrMode = useMemo(
     () => isExtendedVrMemoryWorld(world),
@@ -2667,8 +2707,30 @@ export function MvuPanelModal({
         totalPages: turns?.length || 0,
         memory: effectiveMemory,
         shards: mergedLongTermShards,
+        batchSize: MANUAL_BACKFILL_BATCH_PAGES,
       }),
     [turns?.length, effectiveMemory, mergedLongTermShards],
+  );
+  const confirmBackfillSummary = useMemo(() => {
+    if (!pendingBackfillConfirm) return null;
+    return estimateManualBackfillPlanSummary({
+      totalPages: turns?.length || 0,
+      memory: effectiveMemory,
+      shards: mergedLongTermShards,
+      forceOverwrite: pendingBackfillConfirm.forceOverwrite,
+      hasProxy: hasProxyForMemory,
+      batchSize: MANUAL_BACKFILL_BATCH_PAGES,
+    });
+  }, [
+    pendingBackfillConfirm,
+    turns?.length,
+    effectiveMemory,
+    mergedLongTermShards,
+    hasProxyForMemory,
+  ]);
+  const canonFacts = useMemo(
+    () => sanitizeCanonFacts(effectiveMemory?.canonFacts),
+    [effectiveMemory?.canonFacts],
   );
 
   useEffect(() => {
@@ -2696,6 +2758,8 @@ export function MvuPanelModal({
     if (!open) {
       setJournalOpen(false);
       setEditingPad(false);
+      setEditingCanonFacts(false);
+      setPendingBackfillConfirm(null);
       setEditingMacroId(null);
       setEditingMicroId(null);
       setEditingShardId(null);
@@ -3167,8 +3231,57 @@ export function MvuPanelModal({
     if (editingShardId === shardId) setEditingShardId(null);
   };
 
+  const handleStartEditCanonFacts = () => {
+    const base = canonFacts || createEmptyCanonFacts();
+    setCanonAssetsDraft(base.assetsAndResidence || '');
+    setCanonStudyStatusDraft(base.studyWorkStatus || '');
+    setCanonStudyDateDraft(base.studyWorkSinceDate || '');
+    setCanonAdditionalDraft(base.additionalFacts || '');
+    setCanonGroupsDraft(
+      (base.npcKnowledgeGroups || []).map((g) => ({ ...g })),
+    );
+    setEditingCanonFacts(true);
+  };
+
+  const handleSaveCanonFacts = () => {
+    const nextCanon: CanonFactsState = sanitizeCanonFacts({
+      ...(canonFacts || createEmptyCanonFacts()),
+      assetsAndResidence: canonAssetsDraft,
+      studyWorkStatus: canonStudyStatusDraft,
+      studyWorkSinceDate: canonStudyDateDraft,
+      studyWorkSincePage:
+        canonFacts?.studyWorkSincePage ||
+        Math.max(1, (currentPageIndex ?? 0) + 1),
+      additionalFacts: canonAdditionalDraft,
+      npcKnowledgeGroups: canonGroupsDraft,
+      lastUpdatedTurn: Math.max(
+        canonFacts?.lastUpdatedTurn || 0,
+        (currentPageIndex ?? 0) + 1,
+      ),
+      updatedAt: Date.now(),
+    });
+    if (onUpdateMemory) {
+      onUpdateMemory((prev) => ({ ...prev, canonFacts: nextCanon }));
+    }
+    if (memorySessionKey) {
+      writeMemoryExtrasCache(
+        memorySessionKey,
+        { canonFacts: nextCanon },
+        { replaceJournal: false },
+      );
+    }
+    setEditingCanonFacts(false);
+  };
+
   const handleStartEditDossier = (dossier: DynamicNpcDossier) => {
     setEditingDossierId(dossier.id);
+    setDossierIdentityDraft(dossier.identity || '');
+    setDossierPersonalityDraft(dossier.personality || '');
+    setDossierRelationshipDraft(dossier.relationship || '');
+    setDossierFirstEncounterDraft(dossier.firstEncounter || '');
+    setDossierTimelineDraft(
+      (dossier.chronologicalTimeline || []).join('\n'),
+    );
     setDossierImpressionDraft(dossier.latestImpression || '');
     setDossierGoalDraft(dossier.activeGoalOrSecret || '');
     setDossierResourcesDraft(dossier.resources || '');
@@ -3182,11 +3295,21 @@ export function MvuPanelModal({
     const cleanLocation = dossierLocationDraft.trim();
     const cleanVr = dossierVrDraft.trim();
     const cleanIrl = dossierIrlDraft.trim();
+    const cleanTimeline = dossierTimelineDraft
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
     const nextDossiers = sanitizeDynamicNpcDossierList(
       dynamicNpcDossiers.map((d) =>
         d.id === dossierId
           ? {
               ...d,
+              identity: dossierIdentityDraft.trim() || undefined,
+              personality: dossierPersonalityDraft.trim() || undefined,
+              relationship: dossierRelationshipDraft.trim() || undefined,
+              firstEncounter: dossierFirstEncounterDraft.trim() || undefined,
+              chronologicalTimeline:
+                cleanTimeline.length > 0 ? cleanTimeline : undefined,
               latestImpression: dossierImpressionDraft.trim(),
               activeGoalOrSecret: dossierGoalDraft.trim(),
               resources: cleanResources || undefined,
@@ -3261,6 +3384,12 @@ export function MvuPanelModal({
     const filteredDossiers = dynamicNpcDossiers.filter((d) =>
       matchesSearch(
         d.name,
+        d.identity,
+        d.personality,
+        d.relationship,
+        d.firstEncounter,
+        ...(d.chronologicalTimeline || []),
+        d.keyEvents,
         d.location,
         d.vrIdentityAndLocation,
         d.irlIdentityAndLocation,
@@ -3272,12 +3401,20 @@ export function MvuPanelModal({
     );
     const showDualVrIrlLayers =
       isExtendedVrMode || Boolean(pad.vrLayer || pad.irlLayer);
+    const showCanonSection =
+      journalSectionTab === 'all' || journalSectionTab === 'canon';
     const showJournalSections =
       journalSectionTab === 'all' || journalSectionTab === 'journal';
     const showShardsSection =
       journalSectionTab === 'all' || journalSectionTab === 'shards';
     const showNpcsSection =
       journalSectionTab === 'all' || journalSectionTab === 'npcs';
+    const studyElapsedInfo = computeElapsedDaysFromDateLabel(
+      canonFacts.studyWorkSinceDate,
+      effectiveMemory?.storyClock,
+      canonFacts.studyWorkSincePage,
+      (currentPageIndex ?? 0) + 1,
+    );
 
     return createPortal(
       <div
@@ -3344,8 +3481,10 @@ export function MvuPanelModal({
                       <button
                         type="button"
                         disabled={isLiveStream}
-                        onClick={() => onStartMemoryBackfill({ forceOverwrite: false })}
-                        title="Trích xuất nhật ký, ký ức dài hạn và hồ sơ NPC cho các trang chưa đồng bộ"
+                        onClick={() =>
+                          setPendingBackfillConfirm({ forceOverwrite: false })
+                        }
+                        title="Trích xuất nhật ký, ký ức dài hạn và hồ sơ NPC cho các trang chưa đồng bộ (gộp 10 trang/lô)"
                         className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-400/15 px-2.5 py-1.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-400/25 disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         <RefreshCw className="h-3.5 w-3.5" />
@@ -3359,8 +3498,10 @@ export function MvuPanelModal({
                         <button
                           type="button"
                           disabled={isLiveStream}
-                          onClick={() => onStartMemoryBackfill({ forceOverwrite: true })}
-                          title="Ghi đè và tái trích xuất lại toàn bộ ký ức, tài sản và vị trí địa lý NPC cho mọi trang cũ"
+                          onClick={() =>
+                            setPendingBackfillConfirm({ forceOverwrite: true })
+                          }
+                          title="Ghi đè và tái trích xuất lại toàn bộ ký ức theo lô 10 trang/lượt gọi"
                           className="inline-flex items-center gap-1 rounded-xl border border-cyan-400/30 bg-cyan-500/12 px-2 py-1.5 text-[11px] font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/22 disabled:cursor-not-allowed disabled:opacity-45"
                         >
                           <span className="hidden sm:inline">Đồng bộ lại</span>
@@ -3372,8 +3513,10 @@ export function MvuPanelModal({
                     <button
                       type="button"
                       disabled={isLiveStream}
-                      onClick={() => onStartMemoryBackfill({ forceOverwrite: true })}
-                      title="Ghi đè và tái trích xuất lại toàn bộ ký ức, tài sản và vị trí địa lý NPC cho mọi trang cũ"
+                      onClick={() =>
+                        setPendingBackfillConfirm({ forceOverwrite: true })
+                      }
+                      title="Ghi đè và tái trích xuất lại toàn bộ ký ức theo lô 10 trang/lượt gọi"
                       className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-400/15 px-2.5 py-1.5 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-400/25 disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
@@ -3455,6 +3598,10 @@ export function MvuPanelModal({
                 [
                   { id: 'all', label: 'Tất cả' },
                   {
+                    id: 'canon',
+                    label: `Sự thật cốt lõi (${canonFacts.npcKnowledgeGroups.length})`,
+                  },
+                  {
                     id: 'journal',
                     label: `Nhật ký (${journalSnapshot.macroSummaries.length + journalSnapshot.microSummaries.length})`,
                   },
@@ -3484,7 +3631,434 @@ export function MvuPanelModal({
             </div>
           </div>
 
+          {pendingBackfillConfirm && confirmBackfillSummary && (
+            <div className="border-b border-cyan-400/25 bg-[#111929] px-4 py-3 sm:px-5">
+              <div className="rounded-2xl border border-cyan-400/35 bg-cyan-950/25 p-3.5 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-cyan-200">
+                      {pendingBackfillConfirm.forceOverwrite
+                        ? 'Xác nhận Đồng bộ lại toàn bộ ký ức'
+                        : 'Xác nhận Đồng bộ các trang cũ'}
+                    </h3>
+                    <p className="mt-1 text-xs text-slate-200 leading-relaxed">
+                      Hệ thống sẽ lọc sạch thẻ giao diện (
+                      <code className="text-amber-200">&lt;lk_*&gt;</code>,{' '}
+                      <code className="text-amber-200">&lt;UpdateVariable&gt;</code>,{' '}
+                      <code className="text-amber-200">&lt;thinking&gt;</code>) và
+                      gom lô{' '}
+                      <strong className="text-white">
+                        {confirmBackfillSummary.batchSize} trang / 1 lượt gọi API
+                      </strong>{' '}
+                      để trích xuất Nhật ký, Ký ức dài hạn, Hồ sơ NPC &amp; Sự thật
+                      cốt lõi.
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-black/35 p-2.5 text-[11px] sm:grid-cols-3">
+                  <div>
+                    <div className="text-slate-400">Số trang xử lý</div>
+                    <div className="font-bold text-white tabular-nums">
+                      {confirmBackfillSummary.targetPagesCount} /{' '}
+                      {turns?.length || 0} trang
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">Kích thước lô gộp</div>
+                    <div className="font-bold text-cyan-200 tabular-nums">
+                      {confirmBackfillSummary.batchSize} trang / lô
+                    </div>
+                  </div>
+                  <div className="col-span-2 sm:col-span-1">
+                    <div className="text-slate-400">Dự kiến lượt gọi API</div>
+                    <div className="font-bold text-amber-200 tabular-nums">
+                      {hasProxyForMemory
+                        ? `${confirmBackfillSummary.estimatedTotalRequests} request (${confirmBackfillSummary.batchRequestCount} lô${confirmBackfillSummary.scratchpadRequestCount > 0 ? ' + 1 Nháp' : ''})`
+                        : '0 request (Chế độ cục bộ)'}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPendingBackfillConfirm(null)}
+                    className="rounded-xl border border-white/12 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-white/[0.09]"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const opts = pendingBackfillConfirm;
+                      setPendingBackfillConfirm(null);
+                      onStartMemoryBackfill?.({
+                        forceOverwrite: opts.forceOverwrite,
+                      });
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-400 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-300"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>
+                      {hasProxyForMemory
+                        ? `Chạy ngay (${confirmBackfillSummary.estimatedTotalRequests} request)`
+                        : 'Chạy đồng bộ cục bộ'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-5">
+            {showCanonSection && (
+              <section className="rounded-2xl border border-amber-400/35 bg-gradient-to-br from-amber-950/25 via-[#131a29] to-indigo-950/20 p-3.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-300">
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                      <span>Sự Thật Cốt Lõi &amp; Dòng Thời Gian (Ghim Đầu Ngữ Cảnh)</span>
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-slate-400">
+                      Luôn ghim cố định ở đầu Prompt mọi lượt chơi · Không bao giờ bị
+                      Sliding Window cắt bỏ
+                    </p>
+                  </div>
+                  {canEdit && !editingCanonFacts && (
+                    <button
+                      type="button"
+                      onClick={handleStartEditCanonFacts}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-amber-400/35 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 transition-colors hover:bg-amber-500/25"
+                    >
+                      <Edit3 className="h-3 w-3" />
+                      <span>Chỉnh sửa</span>
+                    </button>
+                  )}
+                </div>
+
+                {editingCanonFacts ? (
+                  <div className="mt-3 space-y-3">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-amber-200">
+                        1. Tài sản &amp; Nơi ở thực tế của nhân vật chính
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={canonAssetsDraft}
+                        onChange={(e) => setCanonAssetsDraft(e.target.value)}
+                        placeholder="VD: Sở hữu căn hộ cao cấp Riverside P1208 và xe Mercedes (giấu kín ngoài mặt, đang lấy vỏ bọc ở trọ bình dân)..."
+                        className="w-full rounded-xl border border-white/15 bg-black/45 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-400/60 focus:outline-none"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-amber-200">
+                          2. Trạng thái học tập / công việc hiện tại
+                        </label>
+                        <input
+                          type="text"
+                          value={canonStudyStatusDraft}
+                          onChange={(e) =>
+                            setCanonStudyStatusDraft(e.target.value)
+                          }
+                          placeholder="VD: Đã làm thủ tục bảo lưu đại học 1 năm"
+                          className="w-full rounded-xl border border-white/15 bg-black/45 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-400/60 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-semibold text-amber-200">
+                          Mốc ngày/thời gian chính xác bắt đầu
+                        </label>
+                        <input
+                          type="text"
+                          value={canonStudyDateDraft}
+                          onChange={(e) => setCanonStudyDateDraft(e.target.value)}
+                          placeholder="VD: 15/09/2026 (để tự đếm số ngày trôi qua)"
+                          className="w-full rounded-xl border border-white/15 bg-black/45 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-400/60 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 rounded-xl border border-white/10 bg-black/30 p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-amber-200">
+                          3. Mức độ hiểu biết &amp; vỏ bọc theo từng nhóm NPC
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCanonGroupsDraft((prev) => [
+                              ...prev,
+                              {
+                                id: `ckg_${Date.now()}_${prev.length}`,
+                                groupName: '',
+                                knowsRealTruth: false,
+                                visitedRealHome: false,
+                                knownFacts: '',
+                                coverStory: '',
+                              },
+                            ])
+                          }
+                          className="rounded-lg border border-amber-400/35 bg-amber-500/15 px-2 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                        >
+                          + Thêm nhóm NPC
+                        </button>
+                      </div>
+                      {canonGroupsDraft.length === 0 ? (
+                        <p className="text-[11px] text-slate-400">
+                          Chưa có nhóm NPC nào. Nhấn &quot;+ Thêm nhóm NPC&quot; để
+                          quy định ai đã tới nhà thật hay còn tin vỏ bọc.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {canonGroupsDraft.map((grp, idx) => (
+                            <div
+                              key={grp.id || idx}
+                              className="space-y-2 rounded-xl border border-white/10 bg-[#0d1320] p-2.5"
+                            >
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="text"
+                                  value={grp.groupName}
+                                  onChange={(e) =>
+                                    setCanonGroupsDraft((prev) =>
+                                      prev.map((item, j) =>
+                                        j === idx
+                                          ? { ...item, groupName: e.target.value }
+                                          : item,
+                                      ),
+                                    )
+                                  }
+                                  placeholder="Tên nhóm / NPC (VD: Nhóm bạn thân, Gia đình, Bạn học...)"
+                                  className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/45 px-2.5 py-1.5 text-xs text-white focus:border-amber-400/60 focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCanonGroupsDraft((prev) =>
+                                      prev.filter((_, j) => j !== idx),
+                                    )
+                                  }
+                                  className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-300"
+                                  aria-label="Xóa nhóm NPC"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                              <div className="flex flex-wrap gap-3 text-[11px] text-slate-200">
+                                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(grp.knowsRealTruth)}
+                                    onChange={(e) =>
+                                      setCanonGroupsDraft((prev) =>
+                                        prev.map((item, j) =>
+                                          j === idx
+                                            ? {
+                                                ...item,
+                                                knowsRealTruth: e.target.checked,
+                                              }
+                                            : item,
+                                        ),
+                                      )
+                                    }
+                                    className="rounded border-white/25 bg-black/50 text-amber-400"
+                                  />
+                                  <span>Đã biết sự thật tài sản/thân phận</span>
+                                </label>
+                                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(grp.visitedRealHome)}
+                                    onChange={(e) =>
+                                      setCanonGroupsDraft((prev) =>
+                                        prev.map((item, j) =>
+                                          j === idx
+                                            ? {
+                                                ...item,
+                                                visitedRealHome: e.target.checked,
+                                              }
+                                            : item,
+                                        ),
+                                      )
+                                    }
+                                    className="rounded border-white/25 bg-black/50 text-cyan-400"
+                                  />
+                                  <span>Đã từng tới căn hộ / nhà thật</span>
+                                </label>
+                              </div>
+                              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                <input
+                                  type="text"
+                                  value={grp.knownFacts}
+                                  onChange={(e) =>
+                                    setCanonGroupsDraft((prev) =>
+                                      prev.map((item, j) =>
+                                        j === idx
+                                          ? { ...item, knownFacts: e.target.value }
+                                          : item,
+                                      ),
+                                    )
+                                  }
+                                  placeholder="Nhóm này thực sự biết gì?"
+                                  className="rounded-lg border border-white/15 bg-black/45 px-2.5 py-1.5 text-xs text-white focus:border-amber-400/60 focus:outline-none"
+                                />
+                                <input
+                                  type="text"
+                                  value={grp.coverStory}
+                                  onChange={(e) =>
+                                    setCanonGroupsDraft((prev) =>
+                                      prev.map((item, j) =>
+                                        j === idx
+                                          ? { ...item, coverStory: e.target.value }
+                                          : item,
+                                      ),
+                                    )
+                                  }
+                                  placeholder="Vỏ bọc MC đang dùng với nhóm này"
+                                  className="rounded-lg border border-white/15 bg-black/45 px-2.5 py-1.5 text-xs text-white focus:border-amber-400/60 focus:outline-none"
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-amber-200">
+                        4. Sự thật cốt lõi bất biến khác
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={canonAdditionalDraft}
+                        onChange={(e) => setCanonAdditionalDraft(e.target.value)}
+                        placeholder="Ghi chú thêm các sự thật cố định không được phép mâu thuẫn..."
+                        className="w-full rounded-xl border border-white/15 bg-black/45 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-400/60 focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingCanonFacts(false)}
+                        className="rounded-xl border border-white/12 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-white/[0.09]"
+                      >
+                        Hủy
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSaveCanonFacts}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-300"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        <span>Lưu sự thật cốt lõi</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : hasCanonFactsContent(canonFacts) ? (
+                  <div className="mt-2.5 space-y-2.5 text-xs leading-relaxed">
+                    {canonFacts.assetsAndResidence && (
+                      <div className="rounded-xl border border-white/10 bg-black/30 p-2.5">
+                        <div className="font-semibold text-amber-200">
+                          Tài sản &amp; Nơi ở thực tế:
+                        </div>
+                        <p className="mt-0.5 whitespace-pre-line text-slate-200">
+                          {canonFacts.assetsAndResidence}
+                        </p>
+                      </div>
+                    )}
+                    {(canonFacts.studyWorkStatus || canonFacts.studyWorkSinceDate) && (
+                      <div className="rounded-xl border border-white/10 bg-black/30 p-2.5">
+                        <div className="font-semibold text-cyan-200">
+                          Trạng thái học tập / công việc:
+                        </div>
+                        <p className="mt-0.5 text-slate-200">
+                          {canonFacts.studyWorkStatus || 'Chưa ghi nhận'}
+                        </p>
+                        {(studyElapsedInfo.reminderLabel ||
+                          canonFacts.studyWorkSinceDate) && (
+                          <p className="mt-1 text-[11px] font-medium text-amber-300">
+                            {studyElapsedInfo.reminderLabel ||
+                              `Mốc bắt đầu: ${canonFacts.studyWorkSinceDate}`}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    {canonFacts.npcKnowledgeGroups.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="font-semibold text-amber-200">
+                          Hiểu biết &amp; vỏ bọc theo nhóm NPC:
+                        </div>
+                        {canonFacts.npcKnowledgeGroups.map((g, gIdx) => (
+                          <div
+                            key={`${g.id}-${gIdx}`}
+                            className="rounded-xl border border-white/10 bg-black/30 p-2.5"
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-bold text-white">
+                                {g.groupName}
+                              </span>
+                              <span
+                                className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                                  g.knowsRealTruth
+                                    ? 'bg-emerald-500/15 text-emerald-200'
+                                    : 'bg-amber-500/15 text-amber-200'
+                                }`}
+                              >
+                                {g.knowsRealTruth
+                                  ? 'Đã biết sự thật'
+                                  : 'Chưa biết (Tin vỏ bọc)'}
+                              </span>
+                              <span
+                                className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                                  g.visitedRealHome
+                                    ? 'bg-cyan-500/15 text-cyan-200'
+                                    : 'bg-slate-500/20 text-slate-300'
+                                }`}
+                              >
+                                {g.visitedRealHome
+                                  ? 'Đã tới nhà thật'
+                                  : 'Chưa tới nhà thật'}
+                              </span>
+                            </div>
+                            {g.knownFacts && (
+                              <p className="mt-1 text-[11px] text-slate-300">
+                                <span className="text-slate-400">Biết gì: </span>
+                                {g.knownFacts}
+                              </p>
+                            )}
+                            {g.coverStory && (
+                              <p className="mt-0.5 text-[11px] text-slate-300">
+                                <span className="text-slate-400">Vỏ bọc: </span>
+                                {g.coverStory}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {canonFacts.additionalFacts && (
+                      <div className="rounded-xl border border-white/10 bg-black/30 p-2.5">
+                        <div className="font-semibold text-indigo-200">
+                          Sự thật cốt lõi khác:
+                        </div>
+                        <p className="mt-0.5 whitespace-pre-line text-slate-200">
+                          {canonFacts.additionalFacts}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-xs text-slate-400">
+                    Chưa có dữ liệu Sự Thật Cốt Lõi. Bảng này tự động cập nhật khi
+                    có biến cố lớn về tài sản, học tập/công việc hoặc tiết lộ thân
+                    phận — bạn cũng có thể nhấn &quot;Chỉnh sửa&quot; để ghim trực
+                    tiếp.
+                  </p>
+                )}
+              </section>
+            )}
+
             {showJournalSections && (
               <>
             {/* Section 1: Working Scratchpad */}
@@ -4162,6 +4736,74 @@ export function MvuPanelModal({
                               )}
                               <div>
                                 <label className="mb-1 block text-[11px] text-slate-300">
+                                  Thân phận / Vai trò
+                                </label>
+                                <input
+                                  type="text"
+                                  value={dossierIdentityDraft}
+                                  onChange={(e) =>
+                                    setDossierIdentityDraft(e.target.value)
+                                  }
+                                  placeholder="VD: Sinh viên năm 3 · Bạn cùng phòng cũ"
+                                  className="w-full rounded-xl border border-white/15 bg-black/45 px-3 py-1.5 text-xs text-white focus:border-rose-400/60 focus:outline-none"
+                                />
+                              </div>
+                              <div>
+                                <label className="mb-1 block text-[11px] text-slate-300">
+                                  Tính cách
+                                </label>
+                                <input
+                                  type="text"
+                                  value={dossierPersonalityDraft}
+                                  onChange={(e) =>
+                                    setDossierPersonalityDraft(e.target.value)
+                                  }
+                                  className="w-full rounded-xl border border-white/15 bg-black/45 px-3 py-1.5 text-xs text-white focus:border-rose-400/60 focus:outline-none"
+                                />
+                              </div>
+                              <div>
+                                <label className="mb-1 block text-[11px] text-slate-300">
+                                  Quan hệ hiện tại với nhân vật chính
+                                </label>
+                                <input
+                                  type="text"
+                                  value={dossierRelationshipDraft}
+                                  onChange={(e) =>
+                                    setDossierRelationshipDraft(e.target.value)
+                                  }
+                                  className="w-full rounded-xl border border-white/15 bg-black/45 px-3 py-1.5 text-xs text-white focus:border-rose-400/60 focus:outline-none"
+                                />
+                              </div>
+                              <div>
+                                <label className="mb-1 block text-[11px] font-semibold text-amber-200">
+                                  Mốc gặp gỡ ĐẦU TIÊN (Cố định — ở đâu / khi nào)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={dossierFirstEncounterDraft}
+                                  onChange={(e) =>
+                                    setDossierFirstEncounterDraft(e.target.value)
+                                  }
+                                  placeholder="VD: Tr. 2 — Gặp lần đầu tại quán cà phê gần cổng trường"
+                                  className="w-full rounded-xl border border-amber-400/25 bg-black/45 px-3 py-1.5 text-xs text-white focus:border-amber-400/60 focus:outline-none"
+                                />
+                              </div>
+                              <div>
+                                <label className="mb-1 block text-[11px] font-semibold text-cyan-200">
+                                  Diễn biến các lần gặp tiếp theo (mỗi mốc 1 dòng theo thứ tự thời gian)
+                                </label>
+                                <textarea
+                                  rows={3}
+                                  value={dossierTimelineDraft}
+                                  onChange={(e) =>
+                                    setDossierTimelineDraft(e.target.value)
+                                  }
+                                  placeholder={'Tr. 5: Gặp lại ở thư viện, trao đổi liên lạc\nTr. 12: Đi ăn tối chung và bắt đầu tin tưởng'}
+                                  className="w-full rounded-xl border border-cyan-400/25 bg-black/45 px-3 py-1.5 text-xs text-white focus:border-cyan-400/60 focus:outline-none"
+                                />
+                              </div>
+                              <div>
+                                <label className="mb-1 block text-[11px] text-slate-300">
                                   Ấn tượng / Thái độ mới nhất với nhân vật chính
                                 </label>
                                 <input
@@ -4269,6 +4911,68 @@ export function MvuPanelModal({
                                 )}
                               </div>
                               <dl className="mt-1.5 space-y-1 text-xs leading-relaxed">
+                                {dossier.identity && (
+                                  <div>
+                                    <dt className="inline font-semibold text-indigo-200/90">
+                                      Thân phận:{' '}
+                                    </dt>
+                                    <dd className="inline text-slate-200">
+                                      {dossier.identity}
+                                    </dd>
+                                  </div>
+                                )}
+                                {dossier.personality && (
+                                  <div>
+                                    <dt className="inline font-semibold text-purple-200/90">
+                                      Tính cách:{' '}
+                                    </dt>
+                                    <dd className="inline text-slate-300">
+                                      {dossier.personality}
+                                    </dd>
+                                  </div>
+                                )}
+                                {dossier.relationship && (
+                                  <div>
+                                    <dt className="inline font-semibold text-pink-200/90">
+                                      Quan hệ hiện tại:{' '}
+                                    </dt>
+                                    <dd className="inline text-slate-200">
+                                      {dossier.relationship}
+                                    </dd>
+                                  </div>
+                                )}
+                                {dossier.firstEncounter && (
+                                  <div>
+                                    <dt className="inline font-semibold text-amber-300">
+                                      Lần đầu gặp:{' '}
+                                    </dt>
+                                    <dd className="inline text-amber-100">
+                                      {dossier.firstEncounter}
+                                    </dd>
+                                  </div>
+                                )}
+                                {dossier.chronologicalTimeline &&
+                                dossier.chronologicalTimeline.length > 0 ? (
+                                  <div>
+                                    <dt className="inline font-semibold text-cyan-200">
+                                      Diễn biến theo thời gian:{' '}
+                                    </dt>
+                                    <dd className="inline text-slate-200">
+                                      {dossier.chronologicalTimeline.join(' -> ')}
+                                    </dd>
+                                  </div>
+                                ) : (
+                                  dossier.keyEvents && (
+                                    <div>
+                                      <dt className="inline font-semibold text-cyan-200">
+                                        Sự kiện quan trọng:{' '}
+                                      </dt>
+                                      <dd className="inline text-slate-200">
+                                        {dossier.keyEvents}
+                                      </dd>
+                                    </div>
+                                  )
+                                )}
                                 {showNpcDualLayers ? (
                                   <>
                                     <div>

@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
+  Brain,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Download,
   ImagePlus,
   List,
+  Loader2,
   Lock,
   Network,
   RefreshCw,
   Save,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Undo2,
@@ -37,7 +40,10 @@ import type {
   WorldInfo,
   WorldLorebookEntry,
 } from '../types/ark';
-import { resolveActiveSceneCharacters } from '../utils/api';
+import {
+  resolveActiveSceneCharacters,
+  type MemoryBackfillProgress,
+} from '../utils/api';
 import {
   buildCharacterPresetFile,
   computePersonalAssetsTotals,
@@ -66,6 +72,22 @@ import {
   LAZY_UNLOAD_PAGE_RADIUS,
   revokeMediaKey,
 } from '../utils/mediaMemoryManager';
+import {
+  clampMemoryTokenBudget,
+  DEFAULT_MEMORY_TOKEN_BUDGET,
+  estimateManualBackfillPlanSummary,
+  getLastActiveMemorySessionKey,
+  MANUAL_BACKFILL_BATCH_PAGES,
+  MAX_AUTO_MEMORY_BOOKS,
+  MAX_CORE_JOURNAL_EVENTS,
+  MAX_DYNAMIC_NPC_DOSSIERS,
+  MAX_MEMORY_TOKEN_BUDGET,
+  MAX_NPC_DOSSIER_PROFILE_CHARS,
+  MIN_MEMORY_TOKEN_BUDGET,
+  purgeMemoryGarbage,
+  resolveCompartmentCharBudgets,
+  type MemoryGarbagePurgeResult,
+} from '../utils/longTermMemory';
 import { CharacterPersonalAssetsEditor } from './CharacterPersonalAssetsEditor';
 import { CharacterRegionAndStatsEditor } from './CharacterRegionAndStatsEditor';
 import {
@@ -241,6 +263,7 @@ function scanPortraitBankJunk(params: {
 interface ContextViewProps {
   context: ContextConfig;
   memory: MemoryManagerConfig;
+  memorySessionKey?: string;
   portraitBank: PortraitBankConfig;
   world?: WorldInfo;
   player?: PlayerInfo;
@@ -270,11 +293,18 @@ interface ContextViewProps {
   onExtractMemories: (turnIndex: number) => void;
   onExtractStates: (turnIndex: number) => void;
   onRunRollingSummary: (forceAllOlder?: boolean) => void;
+  memoryBackfillProgress?: MemoryBackfillProgress | null;
+  onStartMemoryBackfill?: (opts?: {
+    forceOverwrite?: boolean;
+    rebuildJournal?: boolean;
+  }) => void;
+  onStopMemoryBackfill?: () => void;
 }
 
 export function ContextView({
   context,
   memory,
+  memorySessionKey,
   portraitBank,
   world,
   player,
@@ -300,10 +330,19 @@ export function ContextView({
   onExtractMemories,
   onExtractStates,
   onRunRollingSummary,
+  memoryBackfillProgress,
+  onStartMemoryBackfill,
+  onStopMemoryBackfill,
 }: ContextViewProps) {
   const [viewMode, setViewMode] = useState<ControlViewMode>('list');
   const [cleanupFeedback, setCleanupFeedback] =
     useState<CleanupFeedbackState | null>(null);
+  const [memoryGarbageBusy, setMemoryGarbageBusy] = useState(false);
+  const [memoryGarbageFeedback, setMemoryGarbageFeedback] = useState<
+    MemoryGarbagePurgeResult['stats'] | null
+  >(null);
+  const [confirmRebuildJournalOpen, setConfirmRebuildJournalOpen] =
+    useState(false);
   const [historyTurns, setHistoryTurns] = useState(
     String(context.historyTurns || 12),
   );
@@ -873,6 +912,73 @@ export function ContextView({
   const portraitCount = (portraitBank.portraits || []).length;
   const handleToggleViewMode = () => {
     setViewMode((prev) => (prev === 'list' ? 'network' : 'list'));
+  };
+
+  const resolvedMemoryTokenBudget = clampMemoryTokenBudget(
+    memory.memoryTokenBudget ?? DEFAULT_MEMORY_TOKEN_BUDGET,
+  );
+  const memoryCompartmentBudgets = useMemo(
+    () => resolveCompartmentCharBudgets(memory),
+    [memory],
+  );
+
+  const handleMemoryTokenBudgetChange = (nextBudget: number) => {
+    const clamped = clampMemoryTokenBudget(nextBudget);
+    onUpdateMemory((prev) => ({
+      ...prev,
+      memoryTokenBudget: clamped,
+    }));
+  };
+
+  const rebuildJournalPlanSummary = useMemo(
+    () =>
+      estimateManualBackfillPlanSummary({
+        totalPages: turnCount,
+        memory,
+        shards: memory.longTermShards || [],
+        forceOverwrite: true,
+        hasProxy: hasProxyConfigured,
+        batchSize: MANUAL_BACKFILL_BATCH_PAGES,
+      }),
+    [hasProxyConfigured, memory, turnCount],
+  );
+
+  const oldJournalCount = useMemo(() => {
+    const entriesCnt = Array.isArray(memory.entries) ? memory.entries.length : 0;
+    const cj = memory.coreJournal;
+    const coreCnt =
+      (cj?.companions?.length || 0) +
+      (cj?.active_promises?.length || 0) +
+      (cj?.key_events?.length || 0);
+    const booksCnt = Array.isArray(memory.memoryBooks)
+      ? memory.memoryBooks.length
+      : 0;
+    return { entriesCnt, coreCnt, booksCnt, total: entriesCnt + coreCnt + booksCnt };
+  }, [memory.coreJournal, memory.entries, memory.memoryBooks]);
+
+  const handlePurgeMemoryGarbage = async () => {
+    if (memoryGarbageBusy) return;
+    setMemoryGarbageBusy(true);
+    try {
+      const knownNames = [
+        player?.name,
+        ...(activeCompanion?.npcs || []).map((n) => n.name),
+        ...(portraitBank.portraits || []).map((p) => p.name),
+      ]
+        .map((n) => (n || '').trim())
+        .filter(Boolean);
+      const resolvedKey =
+        (memorySessionKey || '').trim() || getLastActiveMemorySessionKey();
+      const result = await purgeMemoryGarbage({
+        memory,
+        sessionKey: resolvedKey,
+        knownNames,
+      });
+      onUpdateMemory(() => result.memory);
+      setMemoryGarbageFeedback(result.stats);
+    } finally {
+      setMemoryGarbageBusy(false);
+    }
   };
 
   return (
@@ -1551,6 +1657,280 @@ export function ContextView({
             onUpdatePortraitBank={onUpdatePortraitBank}
             onSyncFromCompanion={onSyncPortraitsFromCompanion}
           />
+
+          {/* Long-Term Memory Token Budget & Preset/Receipt Garbage Purge */}
+          <div className="space-y-3 rounded-2xl bg-[#162032]/88 p-4 sm:p-5 ring-1 ring-violet-400/20 shadow-[0_12px_32px_-16px_rgba(2,8,23,0.68)] backdrop-blur-md">
+            <div className="flex flex-wrap items-start justify-between gap-2.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <Brain className="h-4 w-4 shrink-0 text-violet-300" />
+                  <h2 className="text-base font-bold tracking-tight text-slate-50">
+                    Ngân sách Token Trí nhớ &amp; Dọn rác
+                  </h2>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Điều chỉnh trần token bơm trí nhớ dài hạn vào ngữ cảnh và quét xóa thẻ XML/HTML vỡ (
+                  <code className="rounded bg-white/[0.07] px-1 py-0.5 text-[11px] text-amber-200">
+                    &lt;lk_
+                  </code>
+                  ,{' '}
+                  <code className="rounded bg-white/[0.07] px-1 py-0.5 text-[11px] text-amber-200">
+                    lkstatus
+                  </code>
+                  ,{' '}
+                  <code className="rounded bg-white/[0.07] px-1 py-0.5 text-[11px] text-amber-200">
+                    UpdateVariable
+                  </code>
+                  ), lời bài hát rời rạc, thoại sinh hoạt vụn vặt &amp; các mục trùng lặp.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={memoryGarbageBusy || Boolean(memoryBackfillProgress?.running)}
+                  onClick={() => void handlePurgeMemoryGarbage()}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-amber-500/18 px-3.5 text-xs font-semibold text-amber-100 ring-1 ring-inset ring-amber-400/40 transition-all hover:bg-amber-500/28 active:scale-[0.985] disabled:opacity-50 whitespace-nowrap"
+                >
+                  {memoryGarbageBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
+                  ) : (
+                    <Trash2 className="h-3.5 w-3.5 text-amber-300" />
+                  )}
+                  <span>
+                    {memoryGarbageBusy
+                      ? 'Đang dọn rác...'
+                      : 'Dọn rác Trí nhớ (Xóa thẻ lk_ / lời hát / sinh hoạt)'}
+                  </span>
+                </button>
+
+                {onStartMemoryBackfill && (
+                  <button
+                    type="button"
+                    disabled={memoryGarbageBusy || Boolean(memoryBackfillProgress?.running)}
+                    onClick={() => setConfirmRebuildJournalOpen((v) => !v)}
+                    title="Xóa sạch 100% Sổ tay cũ, ReMemory cũ, Auto Memory Books cũ & tạo lại gọn gàng theo bước ngoặt (gộp lô 10 trang)"
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-rose-500/18 px-3.5 text-xs font-semibold text-rose-100 ring-1 ring-inset ring-rose-400/40 transition-all hover:bg-rose-500/28 active:scale-[0.985] disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {memoryBackfillProgress?.running ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-rose-300" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5 text-rose-300" />
+                    )}
+                    <span>Xóa toàn bộ Sổ tay cũ &amp; Tạo lại từ đầu (Gộp lô)</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {confirmRebuildJournalOpen && !memoryBackfillProgress?.running && onStartMemoryBackfill && (
+              <div className="space-y-2.5 rounded-xl bg-rose-950/45 p-3.5 text-xs text-rose-100 ring-1 ring-inset ring-rose-400/35">
+                <div className="leading-relaxed">
+                  <p className="font-bold text-rose-200">
+                    Xác nhận xóa sạch 100% Sổ tay cũ &amp; tạo lại từ đầu (Gộp lô {MANUAL_BACKFILL_BATCH_PAGES} trang)?
+                  </p>
+                  <p className="mt-1 text-rose-100/85">
+                    Sẽ xóa toàn bộ{' '}
+                    <strong className="text-white tabular-nums">{oldJournalCount.entriesCnt}</strong> mục Sổ tay,{' '}
+                    <strong className="text-white tabular-nums">{oldJournalCount.coreCnt}</strong> mục ReMemory,{' '}
+                    <strong className="text-white tabular-nums">{oldJournalCount.booksCnt}</strong> Auto Memory Books cùng tóm tắt cũ, sau đó chỉ trích xuất lại các{' '}
+                    <strong className="text-white">sự kiện bước ngoặt thực sự</strong>
+                    {turnCount > 1
+                      ? ` qua ${rebuildJournalPlanSummary.estimatedTotalRequests} lượt gọi API gộp lô (cho ${turnCount} trang).`
+                      : '.'}{' '}
+                    <span className="text-emerald-200/95">
+                      (Canon Facts, Lyric Vault &amp; Đồng hồ truyện được giữ nguyên.)
+                    </span>
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmRebuildJournalOpen(false);
+                      onStartMemoryBackfill({
+                        forceOverwrite: true,
+                        rebuildJournal: true,
+                      });
+                    }}
+                    className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg bg-rose-500/35 px-3 text-xs font-bold text-white ring-1 ring-inset ring-rose-300/50 hover:bg-rose-500/50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Xác nhận xóa sạch &amp; Tạo lại</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRebuildJournalOpen(false)}
+                    className="inline-flex min-h-[32px] items-center rounded-lg bg-white/[0.08] px-3 text-xs font-semibold text-slate-200 hover:bg-white/[0.14]"
+                  >
+                    Hủy
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {memoryBackfillProgress?.running && (
+              <div className="space-y-2 rounded-xl bg-sky-950/45 p-3 text-xs text-sky-100 ring-1 ring-inset ring-sky-400/30">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-semibold text-sky-200">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-300" />
+                    <span>{memoryBackfillProgress.phaseLabel}</span>
+                  </div>
+                  <div className="flex items-center gap-2 tabular-nums text-[11px] text-sky-200/90">
+                    <span>
+                      Lô {memoryBackfillProgress.batchesDone}/{memoryBackfillProgress.totalBatches} ·{' '}
+                      {memoryBackfillProgress.processedPages}/{memoryBackfillProgress.totalTargetPages} trang
+                    </span>
+                    {onStopMemoryBackfill && (
+                      <button
+                        type="button"
+                        onClick={onStopMemoryBackfill}
+                        className="rounded-md bg-rose-500/25 px-2 py-0.5 text-[11px] font-semibold text-rose-100 ring-1 ring-inset ring-rose-400/40 hover:bg-rose-500/40"
+                      >
+                        Dừng
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {memoryGarbageFeedback && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-950/65 px-3.5 py-2.5 text-xs text-emerald-100 ring-1 ring-inset ring-emerald-400/30"
+              >
+                <div className="flex min-w-0 items-start gap-2">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                  <div className="leading-relaxed">
+                    {memoryGarbageFeedback.totalAffected === 0 ? (
+                      <span>
+                        Bộ nhớ dài hạn &amp; Vector RAG đang sạch — không phát hiện thẻ XML/HTML vỡ (<strong className="text-white">&lt;lk_*&gt;</strong>, <strong className="text-white">lkstatus</strong>, <strong className="text-white">UpdateVariable</strong>), lời bài hát, thoại sinh hoạt vụn hay mục trùng lặp nào cần xóa.
+                      </span>
+                    ) : (
+                      <span>
+                        Đã dọn sạch{' '}
+                        <strong className="font-bold text-white tabular-nums">
+                          {memoryGarbageFeedback.totalAffected}
+                        </strong>{' '}
+                        mục nhiễm rác (
+                        {[
+                          memoryGarbageFeedback.strippedTagCount > 0
+                            ? `${memoryGarbageFeedback.strippedTagCount} cụm thẻ lk_/XML`
+                            : '',
+                          memoryGarbageFeedback.removedEntryCount > 0
+                            ? `${memoryGarbageFeedback.removedEntryCount} Sổ tay`
+                            : '',
+                          memoryGarbageFeedback.removedBookCount > 0
+                            ? `${memoryGarbageFeedback.removedBookCount} Auto Memory Book`
+                            : '',
+                          memoryGarbageFeedback.removedJournalCount > 0
+                            ? `${memoryGarbageFeedback.removedJournalCount} Core Journal`
+                            : '',
+                          memoryGarbageFeedback.removedShardCount > 0
+                            ? `${memoryGarbageFeedback.removedShardCount} mảnh ký ức`
+                            : '',
+                          memoryGarbageFeedback.removedVectorCount > 0
+                            ? `${memoryGarbageFeedback.removedVectorCount} Vector RAG`
+                            : '',
+                          memoryGarbageFeedback.cleanedDossierCount > 0
+                            ? `${memoryGarbageFeedback.cleanedDossierCount} Hồ sơ NPC`
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                        ).
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Đóng thông báo dọn rác trí nhớ"
+                  onClick={() => setMemoryGarbageFeedback(null)}
+                  className="rounded-lg p-1 text-emerald-200/75 hover:bg-white/[0.08] hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            <div className="space-y-2.5 rounded-xl bg-[#0e1625]/85 p-3.5 ring-1 ring-inset ring-white/[0.07]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor="memoryTokenBudgetSlider"
+                  className="text-xs font-semibold text-slate-200"
+                >
+                  Ngân sách Token Trí nhớ dài hạn
+                </label>
+                <span className="rounded-lg bg-violet-500/18 px-2.5 py-0.5 text-xs font-bold text-violet-100 ring-1 ring-inset ring-violet-400/35 tabular-nums">
+                  {resolvedMemoryTokenBudget.toLocaleString('en-US')} tokens (~
+                  {memoryCompartmentBudgets.totalChars.toLocaleString('en-US')} ký tự)
+                </span>
+              </div>
+
+              <input
+                id="memoryTokenBudgetSlider"
+                type="range"
+                min={MIN_MEMORY_TOKEN_BUDGET}
+                max={MAX_MEMORY_TOKEN_BUDGET}
+                step={500}
+                value={resolvedMemoryTokenBudget}
+                onChange={(e) =>
+                  handleMemoryTokenBudgetChange(Number(e.target.value))
+                }
+                className="w-full cursor-pointer accent-violet-400"
+              />
+
+              <div className="flex items-center justify-between text-[10.5px] text-slate-400 tabular-nums">
+                <span>
+                  Tối thiểu: {MIN_MEMORY_TOKEN_BUDGET.toLocaleString('en-US')}
+                </span>
+                <span>
+                  Khuyên dùng: {DEFAULT_MEMORY_TOKEN_BUDGET.toLocaleString('en-US')} tokens
+                </span>
+                <span>
+                  Tối đa: {MAX_MEMORY_TOKEN_BUDGET.toLocaleString('en-US')}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
+                <div className="rounded-xl bg-emerald-500/[0.07] p-2.5 ring-1 ring-inset ring-emerald-400/25">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-emerald-200">
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                    <span>Ngăn 1 · Hồ sơ Nhân vật (NPC) — Bảo vệ cố định</span>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-300 tabular-nums">
+                    Ưu tiên riêng ~
+                    <strong className="text-emerald-100">
+                      {memoryCompartmentBudgets.npcCompartmentChars.toLocaleString('en-US')}
+                    </strong>{' '}
+                    ký tự · Lưu tối đa{' '}
+                    <strong className="text-white">{MAX_DYNAMIC_NPC_DOSSIERS}</strong> NPC · tới{' '}
+                    <strong className="text-white">{MAX_NPC_DOSSIER_PROFILE_CHARS}</strong>{' '}
+                    ký tự/NPC (không bị sự kiện phụ đẩy tràn).
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-sky-500/[0.07] p-2.5 ring-1 ring-inset ring-sky-400/25">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-sky-200">
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+                    <span>Ngăn 2 · Sự kiện Cốt truyện &amp; Vector RAG</span>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-300 tabular-nums">
+                    Ngân sách ~
+                    <strong className="text-sky-100">
+                      {memoryCompartmentBudgets.plotCompartmentChars.toLocaleString('en-US')}
+                    </strong>{' '}
+                    ký tự · Core Journal tối đa{' '}
+                    <strong className="text-white">{MAX_CORE_JOURNAL_EVENTS}</strong> mục · Auto Books{' '}
+                    <strong className="text-white">{MAX_AUTO_MEMORY_BOOKS}</strong> · Vector RAG top{' '}
+                    <strong className="text-white">{memoryCompartmentBudgets.vectorRagMaxItems}</strong> đoạn nguyên văn.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
 
           {/* AI Memory & State Manager Hub */}
           <MemoryManagerPanel

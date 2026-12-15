@@ -4242,32 +4242,45 @@ export function sanitizeMvuEidolonVrmmoMeta(
     : base.inventory;
 
   const quests: EidolonQuestItem[] = Array.isArray(obj.quests)
-    ? obj.quests
-        .filter((item) => item && typeof item === 'object')
-        .map((item) => {
-          const r = item as Record<string, unknown>;
-          const rankRaw = String(r.rank || 'F').toUpperCase().trim();
-          const rank = (['F', 'E', 'D', 'C', 'B', 'A', 'S'].includes(rankRaw)
-            ? rankRaw
-            : 'F') as EidolonQuestItem['rank'];
-          const stRaw = String(r.status || 'Đang làm');
-          const status: EidolonQuestItem['status'] = stRaw.includes('Hoàn thành')
-            ? 'Hoàn thành'
-            : stRaw.includes('Thất bại')
-              ? 'Thất bại'
-              : stRaw.includes('Ẩn')
-                ? 'Ẩn'
-                : 'Đang làm';
-          return {
-            title: dedupeRepeatedText(String(r.title || 'Nhiệm vụ').trim()),
-            rank,
-            status,
-            summary: r.summary ? dedupeRepeatedText(String(r.summary).trim()) : undefined,
-            reward: r.reward ? String(r.reward).trim() : undefined,
-          };
-        })
-        .filter((q) => q.title.length > 0)
-        .slice(0, 20)
+    ? (() => {
+        const parsedList = obj.quests
+          .filter((item) => item && typeof item === 'object')
+          .map((item) => {
+            const r = item as Record<string, unknown>;
+            const rankRaw = String(r.rank || 'F').toUpperCase().trim();
+            const rank = (['F', 'E', 'D', 'C', 'B', 'A', 'S'].includes(rankRaw)
+              ? rankRaw
+              : 'F') as EidolonQuestItem['rank'];
+            const stRaw = String(r.status || 'Đang làm');
+            const status: EidolonQuestItem['status'] = stRaw.includes('Hoàn thành')
+              ? 'Hoàn thành'
+              : stRaw.includes('Thất bại')
+                ? 'Thất bại'
+                : stRaw.includes('Ẩn')
+                  ? 'Ẩn'
+                  : 'Đang làm';
+            return {
+              title: dedupeRepeatedText(String(r.title || 'Nhiệm vụ').trim()),
+              rank,
+              status,
+              summary: r.summary ? dedupeRepeatedText(String(r.summary).trim()) : undefined,
+              reward: r.reward ? String(r.reward).trim() : undefined,
+            };
+          })
+          .filter((q) => q.title.length > 0);
+        const deduped: EidolonQuestItem[] = [];
+        const byKey = new Map<string, number>();
+        for (const q of parsedList) {
+          const k = q.title.trim().toLowerCase();
+          if (byKey.has(k)) {
+            deduped[byKey.get(k)!] = q;
+          } else {
+            byKey.set(k, deduped.length);
+            deduped.push(q);
+          }
+        }
+        return deduped.slice(0, 20);
+      })()
     : base.quests;
 
   const rawPartyList: EidolonPartyRelationItem[] = Array.isArray(obj.partyAndRelationships)

@@ -378,6 +378,7 @@ import {
   extractLocalLongTermMemories,
   extractVerbatimLyricsFromUserText,
   getLongTermMemoriesBySession,
+  MANUAL_BACKFILL_BATCH_PAGES,
   mergeLongTermShardsWithFallback,
   mergeMemoryEntries,
   mergeMemoryWithExtrasCache,
@@ -386,6 +387,7 @@ import {
   rollbackMemoryExtrasCacheToPage,
   rollbackNpcDossiersToPage,
   stripVectorsFromLongTermShards,
+  wipeOldMemoryJournalForRebuild,
   writeMemoryExtrasCache,
 } from './utils/longTermMemory';
 import {
@@ -2892,6 +2894,7 @@ export default function App() {
             characterStates: nextStates,
             storyClock: nextClock,
             cultivation: nextCultivation,
+            ...(res.canonFactsUpdate ? { canonFacts: res.canonFactsUpdate } : {}),
           },
           knownNamesForMem,
         ).memory;
@@ -3034,39 +3037,78 @@ export default function App() {
     setMemoryBackfillProgress(null);
   }, []);
 
-  const handleStartMemoryBackfill = useCallback(async (backfillOpts?: { forceOverwrite?: boolean }) => {
+  const handleStartMemoryBackfill = useCallback(async (backfillOpts?: { forceOverwrite?: boolean; rebuildJournal?: boolean }) => {
     if (memoryBackfillAbortRef.current) return;
     if (isGeneratingRef.current) {
       showBanner('Vui lòng đợi AI viết xong trang hiện tại rồi đồng bộ.', 'err');
       return;
     }
     const snapshot = stateRef.current;
-    if ((snapshot.turns?.length || 0) <= 1) return;
-
     const forceOverwrite = Boolean(backfillOpts?.forceOverwrite);
+    const rebuildJournal = Boolean(backfillOpts?.rebuildJournal);
     const launchSessionKey = getMemorySessionKey(snapshot);
     const launchEpoch = getMemorySessionEpoch(launchSessionKey);
+
+    let effectiveSnapshot = snapshot;
+    if (rebuildJournal) {
+      const wipedMem = await wipeOldMemoryJournalForRebuild({
+        memory: snapshot.memory || createDefaultMemoryConfig(),
+        sessionKey: launchSessionKey,
+      });
+      const curAfterWipe = stateRef.current;
+      if (
+        getMemorySessionKey(curAfterWipe) !== launchSessionKey ||
+        getMemorySessionEpoch(launchSessionKey) !== launchEpoch
+      ) {
+        return;
+      }
+      const compKeyWipe = activeStoryCompanionIdRef.current;
+      effectiveSnapshot = {
+        ...curAfterWipe,
+        memory: wipedMem,
+        companionMemories: compKeyWipe
+          ? { ...(curAfterWipe.companionMemories || {}), [compKeyWipe]: wipedMem }
+          : curAfterWipe.companionMemories || {},
+      };
+      stateRef.current = effectiveSnapshot;
+      updateMemoryWithCompanionSync(() => wipedMem);
+      flushPersistNow(effectiveSnapshot, 'wipe_old_journal');
+      if ((effectiveSnapshot.turns?.length || 0) <= 1) {
+        showBanner('Đã xóa sạch 100% Sổ tay cũ & ReMemory.');
+        return;
+      }
+    }
+
+    if ((effectiveSnapshot.turns?.length || 0) <= 1) return;
+
     const controller = new AbortController();
     memoryBackfillAbortRef.current = controller;
 
     setMemoryBackfillProgress({
       running: true,
       currentFromPage: 1,
-      currentToPage: Math.min(5, snapshot.turns.length),
+      currentToPage: Math.min(MANUAL_BACKFILL_BATCH_PAGES, effectiveSnapshot.turns.length),
       processedPages: 0,
-      totalTargetPages: snapshot.turns.length,
-      totalStoryPages: snapshot.turns.length,
+      totalTargetPages: effectiveSnapshot.turns.length,
+      totalStoryPages: effectiveSnapshot.turns.length,
       batchesDone: 0,
-      totalBatches: Math.max(1, Math.ceil(snapshot.turns.length / 5)),
-      phaseLabel: forceOverwrite
-        ? `Đang làm mới & ghi đè ký ức ${snapshot.turns.length} trang...`
-        : `Đang chuẩn bị đồng bộ ${snapshot.turns.length} trang...`,
+      totalBatches: Math.max(
+        1,
+        Math.ceil(effectiveSnapshot.turns.length / MANUAL_BACKFILL_BATCH_PAGES),
+      ),
+      phaseLabel: rebuildJournal
+        ? `Đã xóa Sổ tay cũ · Đang tạo lại từ đầu (${effectiveSnapshot.turns.length} trang, gộp lô ${MANUAL_BACKFILL_BATCH_PAGES} trang)...`
+        : forceOverwrite
+          ? `Đang làm mới & ghi đè ký ức ${effectiveSnapshot.turns.length} trang...`
+          : `Đang chuẩn bị đồng bộ ${effectiveSnapshot.turns.length} trang...`,
     });
 
     try {
       const res = await runMemoryBackfillForOldSave({
-        state: snapshot,
-        forceOverwrite,
+        state: effectiveSnapshot,
+        forceOverwrite: forceOverwrite || rebuildJournal,
+        rebuildJournal,
+        batchSize: MANUAL_BACKFILL_BATCH_PAGES,
         signal: controller.signal,
         shouldAbort: () => {
           const cur = stateRef.current;
@@ -3089,12 +3131,23 @@ export default function App() {
           }
           const applyPayload = (prevMem: MemoryManagerConfig): MemoryManagerConfig => ({
             ...prevMem,
+            ...(payload.entries !== undefined ? { entries: payload.entries } : {}),
+            ...(payload.coreJournal !== undefined
+              ? { coreJournal: payload.coreJournal }
+              : {}),
+            ...(payload.memoryBooks !== undefined
+              ? { memoryBooks: payload.memoryBooks }
+              : {}),
+            ...(typeof payload.memoryBooksLastTurn === 'number'
+              ? { memoryBooksLastTurn: payload.memoryBooksLastTurn }
+              : {}),
             ...(payload.workingScratchpad
               ? { workingScratchpad: payload.workingScratchpad }
               : {}),
             ...(payload.workingScratchpadByPage
               ? { workingScratchpadByPage: payload.workingScratchpadByPage }
               : {}),
+            ...(payload.canonFacts ? { canonFacts: payload.canonFacts } : {}),
             microSummaries: payload.microSummaries,
             macroSummaries: payload.macroSummaries,
             journalLastSummarizedPage: payload.journalLastSummarizedPage,
@@ -3127,9 +3180,11 @@ export default function App() {
         );
       } else if (res.batchesProcessed > 0 || res.shardsAdded > 0) {
         showBanner(
-          forceOverwrite
-            ? `Đã làm mới & ghi đè hoàn tất ${res.batchesProcessed} chặng (${res.shardsAdded} mảnh ký ức chi tiết).`
-            : `Đã đồng bộ hoàn tất ${res.batchesProcessed} chặng trang cũ (${res.shardsAdded} mảnh ký ức mới).`,
+          rebuildJournal
+            ? `Đã xóa sạch Sổ tay cũ & tạo lại hoàn tất ${res.batchesProcessed} lô (${res.shardsAdded} mảnh ký ức chi tiết).`
+            : forceOverwrite
+              ? `Đã làm mới & ghi đè hoàn tất ${res.batchesProcessed} chặng (${res.shardsAdded} mảnh ký ức chi tiết).`
+              : `Đã đồng bộ hoàn tất ${res.batchesProcessed} chặng trang cũ (${res.shardsAdded} mảnh ký ức mới).`,
         );
       } else {
         showBanner('Các trang cũ đều đã có dữ liệu ký ức đầy đủ.');
@@ -8497,6 +8552,9 @@ export default function App() {
                     consolidated.journalLastSummarizedPage,
                   longTermShards: consolidated.longTermShards,
                   npcDossiers: consolidated.npcDossiers,
+                  ...(consolidated.canonFacts
+                    ? { canonFacts: consolidated.canonFacts }
+                    : {}),
                 }));
               } else if (
                 isSameSession() &&
@@ -8572,6 +8630,7 @@ export default function App() {
                 ...prev,
                 longTermShards: ragRes.longTermShards,
                 npcDossiers: ragRes.npcDossiers,
+                ...(ragRes.canonFacts ? { canonFacts: ragRes.canonFacts } : {}),
               }));
             } else if (
               isSameSession() &&
@@ -14078,6 +14137,7 @@ export default function App() {
               <ContextView
                 context={state.context}
                 memory={state.memory}
+                memorySessionKey={getMemorySessionKey(state)}
                 portraitBank={state.portraitBank}
                 world={state.world}
                 player={state.player}
@@ -14159,6 +14219,9 @@ export default function App() {
                 onRunRollingSummary={(forceAllOlder) =>
                   void handleRunRollingSummary(Boolean(forceAllOlder))
                 }
+                memoryBackfillProgress={memoryBackfillProgress}
+                onStartMemoryBackfill={handleStartMemoryBackfill}
+                onStopMemoryBackfill={handleStopMemoryBackfill}
               />
             )}
 

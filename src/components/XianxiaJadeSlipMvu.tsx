@@ -809,7 +809,21 @@ export function XianxiaJadeSlipMvu({
   const systemPoints = typeof systemPanel?.points === 'number' ? systemPanel.points : 0;
   const systemTickets =
     typeof systemPanel?.gachaTickets === 'number' ? systemPanel.gachaTickets : 0;
-  const systemQuests: MvuSystemQuestItem[] = systemPanel?.quests || [];
+  const rawSystemQuests: MvuSystemQuestItem[] = systemPanel?.quests || [];
+  const systemQuests: MvuSystemQuestItem[] = (() => {
+    const byKey = new Map<string, number>();
+    const out: MvuSystemQuestItem[] = [];
+    for (const q of rawSystemQuests) {
+      const k = String(q.id || q.title || '').trim().toLowerCase();
+      if (k && byKey.has(k)) {
+        out[byKey.get(k)!] = q;
+      } else {
+        if (k) byKey.set(k, out.length);
+        out.push(q);
+      }
+    }
+    return out;
+  })();
   const activeSystemQuests = systemQuests.filter((q) => q.status !== 'completed' && q.status !== 'failed');
   const finishedSystemQuests = systemQuests.filter(
     (q) => q.status === 'completed' || q.status === 'failed',
@@ -2625,7 +2639,7 @@ export function XianxiaJadeSlipMvu({
                       <div className="space-y-2.5">
                         {activeSystemQuests.map((quest, qIdx) => (
                           <div
-                            key={quest.id || `${quest.title}-${qIdx}`}
+                            key={`${quest.id || quest.title}-${qIdx}`}
                             className="border border-[#38bdf8]/45 bg-[#071426]/90 p-3"
                           >
                             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -2712,7 +2726,7 @@ export function XianxiaJadeSlipMvu({
                         </div>
                         {finishedSystemQuests.map((q, idx) => (
                           <div
-                            key={`done-q-${idx}-${q.title}`}
+                            key={`done-${q.id || q.title}-${idx}`}
                             className="flex items-center justify-between gap-2 border border-white/10 bg-[#071426]/60 px-2.5 py-1.5 text-xs text-sky-200/70"
                           >
                             <span className="truncate">{q.title}</span>

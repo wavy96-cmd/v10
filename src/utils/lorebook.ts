@@ -18,7 +18,7 @@ export interface MatchedLorebookResult {
 }
 
 const STRIP_META_FOR_SCAN_RE =
-  /<(?:thinking|thought|reasoning|analysis|plan|outline|scratchpad|mvu_state|lk_choices|story_image_prompts|image_prompts)\b[^>]*>[\s\S]*?(?:<\/(?:thinking|thought|reasoning|analysis|plan|outline|scratchpad|mvu_state|lk_choices|story_image_prompts|image_prompts)\s*>|$)/gi;
+  /<(?:lk_stamp|lk_paper|lk_status|lk_cot|lk_mind|wave_mind|lk_parallel|wave_parallel|lk_choices|lk_review|lk_ruby|UpdateVariable|mvu_state|JSONPatch|initvar|scene_audit|visual_memory|story_image_prompts|image_prompts|fate_ui|status_panel|thinking|thought|reasoning|analysis|plan|outline|scratchpad)\b[^>]*>[\s\S]*?(?:<\/(?:lk_stamp|lk_paper|lk_status|lk_cot|lk_mind|wave_mind|lk_parallel|wave_parallel|lk_choices|lk_review|lk_ruby|UpdateVariable|mvu_state|JSONPatch|initvar|scene_audit|visual_memory|story_image_prompts|image_prompts|fate_ui|status_panel|thinking|thought|reasoning|analysis|plan|outline|scratchpad)\s*>|$)/gi;
 
 export function parseKeywordsInput(raw: string): string[] {
   const seen = new Set<string>();

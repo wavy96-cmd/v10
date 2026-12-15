@@ -7497,6 +7497,7 @@ export const ChatView = memo(function ChatView({
           memoryBackfillProgress={memoryBackfillProgress}
           onStartMemoryBackfill={onStartMemoryBackfill}
           onStopMemoryBackfill={onStopMemoryBackfill}
+          hasProxyForMemory={Boolean(appState.config?.proxyUrl?.trim())}
           cardVars={
             mvuEligibility.flavor === 'sillytavern_card'
               ? appState.cardVars

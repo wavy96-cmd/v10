@@ -533,7 +533,20 @@ export function TycoonCashbackMvu({
 
                 {meta.activeQuests.length > 0 ? (
                   <div className="space-y-2.5">
-                    {meta.activeQuests.map((quest) => {
+                    {(() => {
+                      const byId = new Map<string, number>();
+                      const deduped: typeof meta.activeQuests = [];
+                      for (const q of meta.activeQuests) {
+                        const idKey = String(q.id || q.title || '').trim().toLowerCase();
+                        if (idKey && byId.has(idKey)) {
+                          deduped[byId.get(idKey)!] = q;
+                        } else {
+                          if (idKey) byId.set(idKey, deduped.length);
+                          deduped.push(q);
+                        }
+                      }
+                      return deduped;
+                    })().map((quest, qIdx) => {
                       const pct = Math.min(
                         100,
                         Math.max(
@@ -553,7 +566,7 @@ export function TycoonCashbackMvu({
 
                       return (
                         <div
-                          key={quest.id}
+                          key={`${quest.id || quest.title}-${qIdx}`}
                           className={`rounded-2xl border p-3.5 ${
                             isReadyToClaim
                               ? 'border-emerald-400/40 bg-emerald-950/20'

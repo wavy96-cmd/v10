@@ -404,12 +404,17 @@ import {
   pruneTurnsMapAttachedImages,
 } from './mediaMemoryManager';
 import {
+  clampMemoryTokenBudget,
   compactLongTermMemory,
+  createEmptyCanonFacts,
   createEmptyWorkingScratchpad,
+  DEFAULT_MEMORY_TOKEN_BUDGET,
+  hasCanonFactsContent,
   hasCoreJournalContent,
   hasWorkingScratchpadContent,
   normalizeHierarchicalJournalState,
   sanitizeAutoMemoryBooks,
+  sanitizeCanonFacts,
   sanitizeCoreJournal,
   sanitizeDynamicNpcDossierList,
   sanitizeLongTermShardList,
@@ -760,6 +765,7 @@ export function createDefaultMemoryConfig(
     autoMemory: overrides?.autoMemory ?? true,
     autoStateTracker: overrides?.autoStateTracker ?? false,
     autoRollingSummary: overrides?.autoRollingSummary ?? true,
+    memoryTokenBudget: DEFAULT_MEMORY_TOKEN_BUDGET,
     entries: [],
     characterStates: [],
     rollingSummary: {
@@ -770,6 +776,7 @@ export function createDefaultMemoryConfig(
     storyClock: overrides?.storyClock
       ? normalizeStoryClock(overrides.storyClock)
       : createDefaultStoryClock(),
+    canonFacts: createEmptyCanonFacts(),
     workingScratchpad: createEmptyWorkingScratchpad(0),
     workingScratchpadByPage: {},
     microSummaries: [],
@@ -879,6 +886,9 @@ export function normalizeMemoryConfig(raw: unknown): MemoryManagerConfig {
       ? (rec.rollingSummary as Record<string, unknown>)
       : null;
 
+  const normalizedCanonFacts = rec.canonFacts
+    ? sanitizeCanonFacts(rec.canonFacts)
+    : createEmptyCanonFacts();
   const normalizedCoreJournal =
     rec.coreJournal && typeof rec.coreJournal === 'object'
       ? sanitizeCoreJournal(rec.coreJournal as Record<string, unknown>)
@@ -926,6 +936,10 @@ export function normalizeMemoryConfig(raw: unknown): MemoryManagerConfig {
       typeof rec.autoRollingSummary === 'boolean'
         ? rec.autoRollingSummary
         : base.autoRollingSummary,
+    memoryTokenBudget:
+      typeof rec.memoryTokenBudget === 'number' && Number.isFinite(rec.memoryTokenBudget)
+        ? clampMemoryTokenBudget(rec.memoryTokenBudget)
+        : DEFAULT_MEMORY_TOKEN_BUDGET,
     entries,
     characterStates,
     rollingSummary: {
@@ -943,6 +957,9 @@ export function normalizeMemoryConfig(raw: unknown): MemoryManagerConfig {
           ? rsRaw.updatedAt
           : 0,
     },
+    ...(hasCanonFactsContent(normalizedCanonFacts) || (normalizedCanonFacts.lastUpdatedTurn || 0) > 0
+      ? { canonFacts: normalizedCanonFacts }
+      : { canonFacts: base.canonFacts }),
     ...(normalizedChronicleLog?.length
       ? { chronicleLog: normalizedChronicleLog }
       : {}),

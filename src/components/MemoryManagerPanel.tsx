@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  ShieldCheck,
   Smile,
   Sparkles,
   Trash2,
@@ -49,16 +50,21 @@ import {
   extractVerbatimLyricsFromTurns,
   getLastActiveMemorySessionKey,
   MAX_AUTO_MEMORY_BOOKS,
+  MAX_CORE_JOURNAL_EVENTS,
+  MAX_DYNAMIC_NPC_DOSSIERS,
   MAX_LONG_TERM_ENTRIES,
+  MAX_NPC_DOSSIER_PROFILE_CHARS,
   MAX_WITNESSES_PER_ENTRY,
   mergeMemoryWithExtrasCache,
   normalizeMemoryArcName,
   normalizeMemoryArcStatus,
   readMemoryExtrasCache,
   reopenMemoryArc,
+  resolveCompartmentCharBudgets,
   sanitizeAutoMemoryBookEntry,
   sanitizeAutoMemoryBooks,
   sanitizeCoreJournal,
+  sanitizeDynamicNpcDossierList,
   sanitizeEntityList,
   sanitizeLyricArchiveList,
   writeMemoryExtrasCache,
@@ -342,6 +348,18 @@ export function MemoryManagerPanel({
   const resolvedCoreJournal = useMemo(
     () => sanitizeCoreJournal(memory.coreJournal),
     [memory.coreJournal],
+  );
+  const coreJournalTotalItems =
+    resolvedCoreJournal.companions.length +
+    resolvedCoreJournal.active_promises.length +
+    resolvedCoreJournal.key_events.length;
+  const npcDossiersList = useMemo(
+    () => sanitizeDynamicNpcDossierList(memory.npcDossiers || []),
+    [memory.npcDossiers],
+  );
+  const compartmentBudgets = useMemo(
+    () => resolveCompartmentCharBudgets(memory),
+    [memory],
   );
   const [journalCompanionsText, setJournalCompanionsText] = useState(() =>
     resolvedCoreJournal.companions.join('\n'),
@@ -890,11 +908,11 @@ export function MemoryManagerPanel({
               AI Trí nhớ dài hạn &amp; Quản lý
             </h3>
             <p className="text-[11px] text-slate-400 tabular-nums">
-              {memory.entries.length}/{MAX_LONG_TERM_ENTRIES} ký ức ·{' '}
-              {memory.characterStates.length} trạng thái · {memoryFootprintKb} ·{' '}
-              {memory.rollingSummary?.content?.trim()
-                ? `Tóm tắt 1–${memory.rollingSummary.summarizedUpToTurn || cutoffOlderTurns}`
-                : 'Chưa có tóm tắt dài'}
+              Ngăn 1 NPC: {npcDossiersList.length}/{MAX_DYNAMIC_NPC_DOSSIERS} ·{' '}
+              Ngăn 2 Core Journal: {coreJournalTotalItems}/{MAX_CORE_JOURNAL_EVENTS} ·{' '}
+              Sổ tay: {memory.entries.length}/{MAX_LONG_TERM_ENTRIES} ·{' '}
+              {compartmentBudgets.tokenBudget.toLocaleString('en-US')} tokens ·{' '}
+              {memoryFootprintKb}
             </p>
           </div>
         </div>
@@ -2079,6 +2097,121 @@ export function MemoryManagerPanel({
               })}
             </div>
           )}
+
+          {/* Compartment 1: Protected NPC Dossiers (max 100 NPCs, 800 chars each) */}
+          <div className="space-y-2 rounded-xl bg-[#111b2c]/85 p-3 ring-1 ring-inset ring-emerald-400/22">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-300" />
+                <div>
+                  <h4 className="text-xs font-bold text-emerald-100 tabular-nums">
+                    Ngăn 1 · Hồ sơ Nhân vật (NPC) ({npcDossiersList.length}/{MAX_DYNAMIC_NPC_DOSSIERS})
+                  </h4>
+                  <p className="text-[11px] text-slate-400">
+                    Ngân sách ưu tiên cố định (~{compartmentBudgets.npcCompartmentChars.toLocaleString('en-US')} ký tự, tối đa {MAX_NPC_DOSSIER_PROFILE_CHARS} ký tự/NPC) — không bị địa điểm hay sự kiện phụ đẩy tràn.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {npcDossiersList.length === 0 ? (
+              <div className="rounded-lg bg-[#0e1625]/65 px-3 py-3 text-center text-[11px] text-slate-400">
+                Chưa có Hồ sơ NPC dài hạn nào được trích xuất. Hệ thống sẽ tự động tổng hợp thân phận, tính cách, quan hệ và chuỗi sự kiện gắn với từng NPC sau các lượt chơi.
+              </div>
+            ) : (
+              <div className="grid max-h-72 grid-cols-1 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-2">
+                {npcDossiersList.map((dossier) => (
+                  <div
+                    key={dossier.id}
+                    className="space-y-1.5 rounded-xl bg-[#0e1625]/85 p-2.5 ring-1 ring-inset ring-white/[0.08]"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-bold text-emerald-100">
+                            {dossier.name}
+                          </span>
+                          {typeof dossier.lastSeenPage === 'number' &&
+                            dossier.lastSeenPage > 0 && (
+                            <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-slate-300 tabular-nums">
+                              Trang {dossier.lastSeenPage}
+                            </span>
+                          )}
+                        </div>
+                        {dossier.identity && (
+                          <p className="mt-0.5 text-[11px] font-medium text-sky-200/90">
+                            Thân phận: {dossier.identity}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Xóa hồ sơ NPC ${dossier.name}`}
+                        onClick={() => {
+                          const nextDossiers = npcDossiersList.filter(
+                            (item) => item.id !== dossier.id,
+                          );
+                          const sessionKey = getLastActiveMemorySessionKey();
+                          if (sessionKey) {
+                            writeMemoryExtrasCache(sessionKey, {
+                              npcDossiers: nextDossiers,
+                            });
+                          }
+                          onUpdateMemory((prev) => ({
+                            ...prev,
+                            npcDossiers: nextDossiers,
+                          }));
+                        }}
+                        className="rounded p-1 text-slate-400 transition-colors hover:bg-rose-500/15 hover:text-rose-300"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+
+                    <div className="space-y-1 text-[11px] leading-relaxed text-slate-300">
+                      {dossier.personality && (
+                        <p>
+                          <strong className="font-medium text-slate-400">
+                            Tính cách:
+                          </strong>{' '}
+                          {dossier.personality}
+                        </p>
+                      )}
+                      {(dossier.relationship || dossier.latestImpression) && (
+                        <p>
+                          <strong className="font-medium text-slate-400">
+                            Quan hệ / Ấn tượng:
+                          </strong>{' '}
+                          {dossier.relationship || dossier.latestImpression}
+                        </p>
+                      )}
+                      {dossier.keyEvents && (
+                        <p>
+                          <strong className="font-medium text-slate-400">
+                            Sự kiện gắn kết:
+                          </strong>{' '}
+                          {dossier.keyEvents}
+                        </p>
+                      )}
+                      {dossier.activeGoalOrSecret && (
+                        <p>
+                          <strong className="font-medium text-slate-400">
+                            Mục tiêu / Bí mật:
+                          </strong>{' '}
+                          {dossier.activeGoalOrSecret}
+                        </p>
+                      )}
+                      {dossier.location && (
+                        <p className="text-[10.5px] text-amber-200/85">
+                          Vị trí: {dossier.location}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -2090,10 +2223,10 @@ export function MemoryManagerPanel({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h4 className="text-xs font-bold text-violet-100">
-                  Sổ tay ReMemory cốt lõi (Core Journal)
+                  Ngăn 2 · Sự kiện Cốt truyện &amp; Sổ tay ReMemory ({coreJournalTotalItems}/{MAX_CORE_JOURNAL_EVENTS})
                 </h4>
                 <p className="text-[11px] text-slate-400">
-                  Tự cập nhật mỗi 5 lượt hoặc khi chuyển cảnh · Luôn tiêm vào vùng ưu tiên cao nhất trước lượt AI.
+                  Tổng lưu tối đa {MAX_CORE_JOURNAL_EVENTS} mục · mỗi mục 400–600 ký tự nguyên câu (không cắt cụt giữa chừng), tách biệt hoàn toàn với Ngăn Hồ sơ NPC.
                   {resolvedCoreJournal.lastUpdatedTurn
                     ? ` (Cập nhật tới Trang ${resolvedCoreJournal.lastUpdatedTurn})`
                     : ''}
@@ -2109,7 +2242,7 @@ export function MemoryManagerPanel({
             <div className="grid gap-2.5 sm:grid-cols-2">
               <label className="space-y-1">
                 <span className="block text-[11px] font-medium text-slate-300">
-                  Đồng hành &amp; Trạng thái (tối đa 8 dòng)
+                  Đồng hành &amp; Trạng thái ({resolvedCoreJournal.companions.length} mục)
                 </span>
                 <textarea
                   rows={3}
@@ -2122,13 +2255,13 @@ export function MemoryManagerPanel({
 
               <label className="space-y-1">
                 <span className="block text-[11px] font-medium text-slate-300">
-                  Lời hứa &amp; Mục tiêu mở (tối đa 8 dòng)
+                  Lời hứa &amp; Mục tiêu mở ({resolvedCoreJournal.active_promises.length} mục)
                 </span>
                 <textarea
                   rows={3}
                   value={journalPromisesText}
                   onChange={(e) => setJournalPromisesText(e.target.value)}
-                  placeholder="Mỗi dòng 1 lời hứa/giao kèo chưa hoàn thành"
+                  placeholder="Mỗi dòng 1 lời hứa/giao kèo chưa hoàn thành (400–600 ký tự đầy đủ bối cảnh)"
                   className="w-full rounded-xl border border-white/[0.09] bg-[#0e1625]/85 p-2.5 text-xs leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-violet-400/75 focus:outline-none focus:ring-2 focus:ring-violet-400/20"
                 />
               </label>
@@ -2136,13 +2269,13 @@ export function MemoryManagerPanel({
 
             <label className="block space-y-1">
               <span className="block text-[11px] font-medium text-slate-300">
-                Dấu mốc cốt lõi toàn hành trình (tối đa 10–12 dòng)
+                Dấu mốc cốt lõi toàn hành trình ({resolvedCoreJournal.key_events.length}/{MAX_CORE_JOURNAL_EVENTS} mục · 400–600 ký tự/mục)
               </span>
               <textarea
                 rows={4}
                 value={journalEventsText}
                 onChange={(e) => setJournalEventsText(e.target.value)}
-                placeholder="Mỗi dòng 1 sự kiện bước ngoặt đã diễn ra"
+                placeholder="Mỗi dòng 1 sự kiện bước ngoặt hoàn chỉnh (tối đa 150 mục dài hạn)"
                 className="w-full rounded-xl border border-white/[0.09] bg-[#0e1625]/85 p-2.5 text-xs leading-relaxed text-slate-100 placeholder:text-slate-500 focus:border-violet-400/75 focus:outline-none focus:ring-2 focus:ring-violet-400/20"
               />
             </label>

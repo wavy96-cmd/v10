@@ -6481,6 +6481,18 @@ export interface LongTermMemoryShard {
 
 export interface NpcDossierSnapshot {
   pageNumber: number;
+  /** Thân phận / vai trò / chức vị của NPC */
+  identity?: string;
+  /** Tính cách nổi bật của NPC */
+  personality?: string;
+  /** Quan hệ & thái độ với nhân vật chính */
+  relationship?: string;
+  /** Mốc gặp gỡ đầu tiên (ở đâu / khi nào — bất biến sau khi ghi nhận) */
+  firstEncounter?: string;
+  /** Diễn biến quan hệ & gặp gỡ theo trình tự thời gian (Lần đầu -> Tiếp theo -> Hiện tại) */
+  chronologicalTimeline?: string[];
+  /** Chuỗi sự kiện quan trọng gắn với từng NPC */
+  keyEvents?: string;
   latestImpression: string;
   activeGoalOrSecret: string;
   resources?: string;
@@ -6494,6 +6506,18 @@ export interface NpcDossierSnapshot {
 export interface DynamicNpcDossier {
   id: string;
   name: string;
+  /** Thân phận / vai trò / chức vị của NPC */
+  identity?: string;
+  /** Tính cách nổi bật của NPC */
+  personality?: string;
+  /** Quan hệ & thái độ với nhân vật chính */
+  relationship?: string;
+  /** Mốc gặp gỡ đầu tiên (ở đâu / khi nào — bất biến, không bao giờ ghi đè bằng lần gặp sau) */
+  firstEncounter?: string;
+  /** Chuỗi mốc gặp gỡ & tiến triển quan hệ theo đúng thứ tự thời gian */
+  chronologicalTimeline?: string[];
+  /** Chuỗi sự kiện quan trọng gắn với từng NPC */
+  keyEvents?: string;
   /** 1 concise sentence/phrase about latest attitude or impression toward MC */
   latestImpression: string;
   /** 1 concise sentence/phrase about active personal goal or secret */
@@ -6511,6 +6535,39 @@ export interface DynamicNpcDossier {
   updatedAt: number;
   /** Page-level snapshots for deterministic rollback on delete/redo/edit-truncate */
   snapshotsByPage?: NpcDossierSnapshot[];
+}
+
+export interface CanonNpcKnowledgeGroup {
+  id: string;
+  /** Tên nhóm NPC hoặc cá nhân (VD: Nhóm bạn thân, Gia đình, Đồng nghiệp, Trường học) */
+  groupName: string;
+  /** Nhóm này đã biết sự thật về tài sản/nơi ở/thân phận thực tế chưa */
+  knowsRealTruth: boolean;
+  /** Đã từng tới nơi ở / căn hộ thực tế của MC chưa */
+  visitedRealHome?: boolean;
+  /** Nhóm này hiện thực sự biết gì (hoặc hiểu nhầm gì) */
+  knownFacts: string;
+  /** Vỏ bọc / lý do MC đang dùng trước nhóm này */
+  coverStory: string;
+  /** Số trang cập nhật gần nhất */
+  updatedAtPage?: number;
+}
+
+export interface CanonFactsState {
+  /** Tài sản & nơi ở thực tế của nhân vật chính (Ground Truth) */
+  assetsAndResidence: string;
+  /** Mức độ hiểu biết & vỏ bọc theo từng nhóm NPC */
+  npcKnowledgeGroups: CanonNpcKnowledgeGroup[];
+  /** Trạng thái học tập / công việc hiện tại (VD: Bảo lưu đại học / Đã tốt nghiệp / Đi làm...) */
+  studyWorkStatus: string;
+  /** Mốc thời gian chính xác từ khi sự kiện học tập/công việc xảy ra (VD: "Ngày 15/09/2026") */
+  studyWorkSinceDate: string;
+  /** Trang bắt đầu trạng thái học tập/công việc (nếu có) */
+  studyWorkSincePage?: number;
+  /** Các sự thật cốt lõi bất biến khác do người chơi / hệ thống ghim */
+  additionalFacts: string;
+  lastUpdatedTurn?: number;
+  updatedAt?: number;
 }
 
 export interface LyricArchiveEntry {
@@ -6533,9 +6590,13 @@ export interface MemoryManagerConfig {
   autoMemory: boolean;
   autoStateTracker: boolean;
   autoRollingSummary: boolean;
+  /** Ngân sách Token ưu tiên dành cho toàn bộ hệ thống Trí nhớ dài hạn (mặc định ~14.000, dải 6.000–24.000) */
+  memoryTokenBudget?: number;
   entries: MemoryEntry[];
   characterStates: CharacterStateSnapshot[];
   rollingSummary: RollingSummaryData;
+  /** Sự Thật Cốt Lõi & Bối Cảnh Nhân Vật (Canon Facts & Timeline) ghim cố định đầu ngữ cảnh */
+  canonFacts?: CanonFactsState;
   /** Biên Niên Sử Dài Hạn (Rolling Chronicle) tự động tóm tắt mỗi 10 lượt cho mọi chế độ thế giới */
   chronicleLog?: string[];
   /** Mốc số lượt gần nhất đã được tóm tắt nối vào chronicleLog */
@@ -6560,7 +6621,7 @@ export interface MemoryManagerConfig {
   journalLastSummarizedPage?: number;
   /** Bản sao gọn nhẹ không chứa vector của Kho Ký ức Dài hạn để đóng gói vào Save Slot & JSON */
   longTermShards?: LongTermMemoryShard[];
-  /** Hồ sơ NPC động (ấn tượng mới nhất, mục tiêu/bí mật đang theo đuổi, snapshot theo trang) */
+  /** Hồ sơ NPC động (tên, thân phận, tính cách, quan hệ, chuỗi sự kiện, snapshot theo trang) */
   npcDossiers?: DynamicNpcDossier[];
   storyClock?: StoryClockState;
   cultivation?: CultivationProfile;
