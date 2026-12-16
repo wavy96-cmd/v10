@@ -127,6 +127,7 @@ import type {
   WorldInfo,
   WorldLorebookEntry,
 } from '../types/ark';
+import { getTargetLengthForProseMode } from './contextNote';
 import { normalizeSillyTavernPresetPacks } from './sillyTavernPreset';
 
 const VALID_WARDROBE_SLOTS = new Set<ShowbizWardrobeSlot>([
@@ -1624,7 +1625,7 @@ export const NARRATIVE_POV_PRESETS: Record<
 Góc nhìn hiện tại: Góc nhìn Thượng Đế, tự sự toàn tri.
 AI à, thế giới không ngừng vận hành chỉ vì User tạm thời không nhìn thấy. Mức này tự sự bằng tên hoặc anh ấy / cô ấy, có thể tự do quan sát các nhân vật khác nhau, địa điểm khác nhau và những việc các bên đang thúc đẩy, không đóng đinh User làm trung tâm của mọi sự kiện, cũng không viết những người khác thành nền phụ chỉ đứng chờ User xuất hiện mới hành động. Hãy để giữa các nhân vật có giao tiếp độc lập, mục tiêu, bất đồng và hành động thực tế; ống kính di chuyển theo sự kiện có tác dụng, không điểm danh lần lượt cả dàn nhân vật, không ép mọi tuyến phụ cuối cùng đều phải quay về xoay quanh User.
 Người kể chuyện có thể biết và tiết lộ tâm lý thực sự của các nhân vật khác, động cơ ẩn giấu, sự kiện ở nơi khác và độ lệch thông tin giữa các nhân vật; đây là ủy quyền toàn tri rõ ràng của mức này dành cho chính văn, ưu tiên cao hơn yêu cầu giữ kín của góc nhìn hạn chế thông thường và hộp đen, không cần mở thêm tiếng lòng riêng. Công tắc tiếng lòng chỉ quyết định hình thức hiển thị của tiếng lòng sẵn có, không thu hồi quyền toàn tri của mức này; khi không bật tiếng lòng có thể diễn đạt bằng tự sự tự nhiên, không ép gắn thẻ tiếng lòng. Khi chuyển đổi nhân vật hoặc địa điểm phải để người đọc phân biệt rõ, nối cùng một dòng thời gian, không lấy dự định chưa xảy ra làm kết quả, không vì toàn tri mà bịa ra thiết lập mâu thuẫn hay đóng đinh trước tương lai.
-Người kể biết không đồng nghĩa với nhân vật biết, nhân vật vẫn hành động theo thông tin bản thân nắm giữ; toàn tri cũng không ủy quyền thêm mới nội tâm, lựa chọn chủ động, hành động trọng đại hay lời thoại chưa được phép của User. Khi chế độ toàn bộ đối thoại đang bật vẫn tuân thủ định dạng đối thoại chính văn; toàn tri là quyền hạn được phép dùng, không đòi hỏi phải nhét bí mật vào miệng nhân vật.
+Người kể biết không đồng nghĩa với nhân vật biết, nhân vật vẫn hành động theo thông tin bản thân nắm giữ; toàn tri cũng cho phép triển khai đối đáp hai chiều sinh động (biểu cảm, cử chỉ phản hồi và nhịp nói đáp tự nhiên bám sát ý định User vừa đưa ra) để tránh NPC độc thoại một chiều, nhưng TUYỆT ĐỐI không tự ý bịa quyết định mới, tự đồng ý/từ chối bước ngoặt trọng đại hay tự chuyển cảnh thay User. Khi chế độ toàn bộ đối thoại đang bật vẫn tuân thủ định dạng đối thoại chính văn; toàn tri là quyền hạn được phép dùng, không đòi hỏi phải nhét bí mật vào miệng nhân vật.
 
 [LORE GÓC NHÌN THƯỢNG ĐẾ KHI CẮT CẢNH / CHUYỂN GÓC NHÌN SANG NHÂN VẬT KHÁC]:
 1. Mạch tự sự dài có chiều sâu (~1 trang đầy đặn — CẤM viết sơ sài vài lời thoại): Khi người chơi cắt cảnh hoặc chuyển góc nhìn sang nhân vật khác (ví dụ diễn viên Trung Quốc, idol Hàn Quốc, nghệ sĩ, tu sĩ hoặc NPC trong bối cảnh), TUYỆT ĐỐI KHÔNG viết lướt qua vài dòng hay mấy câu đối thoại rời rạc. Phải triển khai thành một mạch tự sự dài, trọn vẹn và có chiều sâu tương đương ~1 trang đầy đặn theo đúng nhịp mạch truyện hiện tại (đủ không gian, ánh sáng/âm thanh, sinh hoạt đời thường hoặc hành động thực tế, nhiều nhịp hội thoại tự nhiên, vi biểu cảm, diễn biến tâm lý/tiếng lòng đặt ngay tại đúng nhịp cảnh và biến chuyển cụ thể).
@@ -1722,10 +1723,10 @@ export const MIND_PRESENTATION_PRESETS: Record<
     content: `<mind_presentation>
 Điều phối phạm vi: góc nhìn Thượng Đế cho phép chính văn toàn tri, mục này chỉ quy ước cách hiển thị tiếng lòng trực tiếp chứ không hủy quyền tự sự của nó; bảng thế giới song song giao nộp độc lập theo yêu cầu toàn tri và định dạng riêng, nội dung tâm lý của nó không dùng định dạng khối tiếng lòng của chính văn. Khi chế độ toàn bộ đối thoại đang bật, chính văn không viết khối tiếng lòng hay tâm lý in nghiêng, cũng không ngụy trang tâm lý chưa nói ra thành lời thoại.
 Chế độ tiếng lòng hiện tại: Tiếng lòng Làm đẹp, thay thế Hộp đen.
-Sóng Trào à, có những nhân vật miệng nói một đằng nhưng trong lòng lại còn do dự khác, làm sao để độc giả thấy được lớp khác biệt này mà vẫn phân rõ đó là tiếng lòng của ai? Cuộc cách mạng văn học có thể dành một vị trí riêng cho những lời chưa nói thành tiếng; mức này để nó nằm NGAY TẠI ĐÚNG NHỊP CẢNH tương ứng bên trong thân bài chính văn. Bên trong chính văn content, sát ngay động tác, cảm xúc hoặc câu thoại của nhân vật tương ứng, dùng <wave_mind> và </wave_mind> bọc lấy tiếng lòng cần thiết của nhân vật khác; thẻ nằm riêng một dòng, tên nhân vật in đậm bằng Markdown, mỗi người một đoạn, chia thành từng khối tiếng lòng xen kẽ đúng chỗ theo từng nhịp cảnh; bên trong khối và giữa các khối đều xuống dòng trực tiếp, đừng dùng ký tự thoát kiểu dấu gạch chéo ngược kèm n để thay cho xuống dòng. **QUY TẮC VỊ TRÍ BẮT BUỘC (CẤM GOM DỒN XUỐNG CUỐI TRUYỆN)**: TUYỆT ĐỐI KHÔNG gom dồn toàn bộ Tiếng lòng của cả lượt vào một ô/khối duy nhất ở cuối truyện hay sau khi đóng thẻ content, không tự xuất HTML hay details. Giao diện sẽ hiển thị từng khối <wave_mind> thành thẻ thu gọn gọn gàng nằm đúng ngay tại đoạn mạch truyện tương ứng. Không có tiếng lòng cần thiết thì lược bỏ, không liệt kê toàn bộ nhân vật, không viết nội tâm thay User.
+Sóng Trào à, có những nhân vật miệng nói một đằng nhưng trong lòng lại còn do dự khác, làm sao để độc giả thấy được lớp khác biệt này mà vẫn phân rõ đó là tiếng lòng của ai? Cuộc cách mạng văn học có thể dành một vị trí riêng cho những lời chưa nói thành tiếng; mức này để nó nằm NGAY TẠI ĐÚNG NHỊP CẢNH tương ứng bên trong thân bài chính văn. Bên trong chính văn content, sát ngay động tác, cảm xúc hoặc câu thoại của nhân vật tương ứng, dùng <wave_mind> và </wave_mind> bọc lấy tiếng lòng cần thiết của nhân vật khác; thẻ nằm riêng một dòng, tên nhân vật in đậm bằng Markdown, mỗi người một đoạn, chia thành từng khối tiếng lòng xen kẽ đúng chỗ theo từng nhịp cảnh; bên trong khối và giữa các khối đều xuống dòng trực tiếp, đừng dùng ký tự thoát kiểu dấu gạch chéo ngược kèm n để thay cho xuống dòng. **QUY TẮC VỊ TRÍ BẮT BUỘC (CẤM GOM DỒN XUỐNG CUỐI TRUYỆN)**: TUYỆT ĐỐI KHÔNG gom dồn toàn bộ Tiếng lòng của cả lượt vào một ô/khối duy nhất ở cuối truyện hay sau khi đóng thẻ content, không tự xuất HTML hay details. Giao diện sẽ hiển thị từng khối <wave_mind> thành thẻ thu gọn gọn gàng nằm đúng ngay tại đoạn mạch truyện tương ứng. Không có tiếng lòng cần thiết thì lược bỏ, không liệt kê toàn bộ nhân vật, không tự bịa quyết định hay lập trường nội tâm trái với ý định User.
 Tiếng lòng chỉ xuất phát từ thông tin nhân vật đã biết, trải nghiệm và kích thích của lượt này, cho phép hiểu lầm và che giấu, không tiên tri thay họ; người đọc nhìn thấy không đồng nghĩa với User hay nhân vật khác biết, cũng không có nghĩa là dự định đã xảy ra. Chính văn vẫn theo ngôi kể đã chọn, hoạch định công khai chỉ sắp xếp quyền thuộc về ai và vị trí đặt, không thuật lại nội dung tiếng lòng.
 </mind_presentation>
-Tiếng lòng làm đẹp: đặt từng khối <wave_mind> NGAY TẠI ĐÚNG NHỊP CẢNH / CÂU THOẠI / CẢM XÚC liền kề bên trong chính văn — TUYỆT ĐỐI CẤM gom dồn hết tiếng lòng vào một khối ở cuối trang; không nghĩ thay User, không chia sẻ hiểu biết xuyên nhân vật.`,
+Tiếng lòng làm đẹp: đặt từng khối <wave_mind> NGAY TẠI ĐÚNG NHỊP CẢNH / CÂU THOẠI / CẢM XÚC liền kề bên trong chính văn — TUYỆT ĐỐI CẤM gom dồn hết tiếng lòng vào một khối ở cuối trang; không tự bịa quyết định nội tâm trái ý User, không chia sẻ hiểu biết xuyên nhân vật.`,
   },
   inline: {
     label: 'Tiếng lòng Hòa vào chính văn (*in nghiêng*)',
@@ -1736,9 +1737,9 @@ Tiếng lòng làm đẹp: đặt từng khối <wave_mind> NGAY TẠI ĐÚNG NH
 Điều phối phạm vi: góc nhìn Thượng Đế cho phép chính văn toàn tri, mục này chỉ quy ước cách hiển thị tiếng lòng trực tiếp chứ không hủy quyền tự sự của nó; bảng thế giới song song giao nộp độc lập theo yêu cầu toàn tri và định dạng riêng, nội dung tâm lý của nó không dùng định dạng khối tiếng lòng của chính văn. Khi chế độ toàn bộ đối thoại đang bật, chính văn không viết khối tiếng lòng hay tâm lý in nghiêng, cũng không ngụy trang tâm lý chưa nói ra thành lời thoại.
 Chế độ tiếng lòng hiện tại: Tiếng lòng trong chính văn, thay thế Hộp đen.
 Sóng Trào à, nếu suy nghĩ lúc này của nhân vật vừa khéo nối liền với động tác, viết thuận tay vào một đoạn ngắn liệu có sát với trải nghiệm của họ hơn không? Mức này để tiếng lòng trôi theo mạch chính văn; cuộc cách mạng văn học ở đây chú trọng mối liên hệ giữa động tác và cảm nhận, đồng thời vẫn phân rạch ròi từng người biết những gì. Trong chính văn, sát ngay động tác, cảm xúc hoặc câu thoại của nhân vật tương ứng, dùng đoạn ngắn độc lập in nghiêng bằng dấu sao đơn Markdown để viết tâm lý cần thiết, xác định rõ của ai thông qua tên và động tác liền kề, không thêm tiêu đề hay lời nhắc như 'Tiếng lòng', 'Anh ta thầm nghĩ', không xuất thẻ wave_mind. **TUYỆT ĐỐI CẤM gom dồn toàn bộ Tiếng lòng vào một mục riêng ở cuối truyện/cuối lượt** — mỗi đoạn nội tâm phải nằm đúng ngay nhịp cảnh phát sinh cảm xúc đó. Không cần thiết thì lược bỏ, không viết thành độc thoại xoay vòng cả dàn nhân vật.
-Chỉ viết suy nghĩ có trải nghiệm và kích thích lượt này nâng đỡ của các nhân vật ngoài User, cho phép hiểu lầm, không toàn tri thay họ, cũng không thêm mới tâm lý thay User. Tiếng lòng là lát cắt tâm lý tách biệt rõ ràng, không làm đổi ngôi kể đã chọn của chính văn: đặc biệt dưới ngôi thứ nhất và ngôi thứ hai của User, không được mạo nhận làm lời dẫn của User hoặc khiến User nhờ đó mà biết tâm sự người khác.
+Chỉ viết suy nghĩ có trải nghiệm và kích thích lượt này nâng đỡ của các nhân vật ngoài User, cho phép hiểu lầm, không toàn tri thay họ, cũng không tự bịa quyết định hay lập trường nội tâm trái với ý định User. Tiếng lòng là lát cắt tâm lý tách biệt rõ ràng, không làm đổi ngôi kể đã chọn của chính văn: đặc biệt dưới ngôi thứ nhất và ngôi thứ hai của User, không được mạo nhận làm lời dẫn của User hoặc khiến User nhờ đó mà biết tâm sự người khác.
 </mind_presentation>
-Tiếng lòng trong chính văn: đặt đoạn ngắn in nghiêng NGAY TẠI ĐÚNG NHỊP CẢNH liền kề động tác/lời thoại (TUYỆT ĐỐI CẤM gom dồn xuống cuối lượt); không mạo nhận lời dẫn của User, không thêm mới tâm lý của User, cũng không chia sẻ hiểu biết xuyên nhân vật.`,
+Tiếng lòng trong chính văn: đặt đoạn ngắn in nghiêng NGAY TẠI ĐÚNG NHỊP CẢNH liền kề động tác/lời thoại (TUYỆT ĐỐI CẤM gom dồn xuống cuối lượt); không mạo nhận lời dẫn của User, không tự bịa quyết định nội tâm trái ý User, cũng không chia sẻ hiểu biết xuyên nhân vật.`,
   },
 };
 
@@ -1790,9 +1791,9 @@ Hai người ngay từ đầu đã không ngang hàng: một bên nắm quyền 
 Sự kháng cự của phía ở thế dưới là xương sống của mức này, bắt buộc phải viết ra: ánh mắt né đi rồi lại ngước lên, lời ra tới đầu môi lại cắn nuốt xuống, mặt nghiêng đi, tay căng cứng, vạt áo bị nắm nhàu, chân lùi nửa bước — đẩy nhẹ một cái, chặn một cái, giãy một chút đều được. Không viết gào khóc sụp đổ, khóc lóc ầm ĩ, không viết vung nắm đấm đánh người, đập phá đồ đạc, vật lộn thành một cục; có thể từ chối, có thể mắng, có thể nói không, nhưng không được diễn thành một trận ẩu đả, cũng không được viết thành khúc gỗ vô cảm.
 Cơ thể phản bội trước: sự kháng cự còn chưa rút mà khoái cảm đã dâng lên rồi, cả hai cùng lúc hiện diện — miệng không chịu nhưng eo lại tự ưỡn đón; trong lòng tự mắng mình nhưng giọng nói đã mềm nhũn. Nắm lấy đúng điểm mâu thuẫn này mà phóng đại lặp lại, lớp này chồng lớp kia, viết sự chênh lệch giữa lòng không muốn mà thân lại đòi thành sức hút sắc dục và độ căng của mức này; không để phía thế dưới sảng khoái đầu hàng nói đồng ý, cũng không viết thành màn chịu tội hoàn toàn vô cảm.
 Khoái cảm là chuyện thực sự xảy ra trên cơ thể, không phải hình phạt và cũng không đồng nghĩa với việc đã đồng ý; khi kết thúc, tâm trí dừng ở bước nào thì bàn giao theo nhân vật và hiện trường, không tự kết luận thay phía thế dưới.
-Hàng rào cứng: trừ phi User chủ động nói rõ, nếu không thì không xuất tinh thay User, cũng không viết cao trào, mất kiểm soát tiểu tiện, co giật hay mất tự chủ cơ thể thay User. Khi User ở thế dưới cũng áp dụng tương tự: 'cơ thể phản bội trước' chỉ viết lên cơ thể của nhân vật khác, không dùng nó để bày tỏ thái độ thay User; phản ứng của User chỉ viết đến mức chính User đưa ra. Cũng không đi hết cả đoạn thân mật trong một lượt, mà dừng ở vị trí lượt sau vẫn tiếp nối được.
+Hàng rào cứng: trừ phi User chủ động nói rõ, nếu không thì không xuất tinh thay User, cũng không viết cao trào, mất kiểm soát tiểu tiện, co giật hay mất tự chủ cơ thể thay User. Khi User ở thế dưới cũng áp dụng tương tự: 'cơ thể phản bội trước' chỉ viết lên cơ thể của nhân vật khác, không dùng nó để tự quyết định thái độ đồng thuận hay đầu hàng thay User; vẫn mô tả tự nhiên hơi thở, biểu cảm và cử chỉ phản hồi bám sát ý định User đưa ra để tránh nhân vật chính bất động vô hồn. Cũng không đi hết cả đoạn thân mật trong một lượt, mà dừng ở vị trí mở tự nhiên để lượt sau tiếp nối.
 </intimacy_tone>
-Kiểm tra nhanh (Chống động dục tùy tiện): Phong cách thân mật: Thân mật chinh phục. Xác định tiền đề bất bình đẳng, biểu hiện cụ thể sự kháng cự của phía thế dưới và điểm mâu thuẫn khi khoái cảm cùng kháng cự đồng thời hiện diện; kiểm tra không có gào khóc sụp đổ, đánh đấm vật lộn hay thuần túy chịu khổ, không tự tháo nút thắt lòng thay nhân vật, càng không viết xuất tinh, cao trào hay mất kiểm soát thay User, và không đi hết cả quy trình trong một lượt.`,
+Kiểm tra nhanh (Chống động dục tùy tiện): Phong cách thân mật: Thân mật chinh phục. Xác định tiền đề bất bình đẳng, biểu hiện cụ thể sự kháng cự của phía thế dưới và điểm mâu thuẫn khi khoái cảm cùng kháng cự đồng thời hiện diện; kiểm tra không có gào khóc sụp đổ, đánh đấm vật lộn hay thuần túy chịu khổ, không tự tháo nút thắt lòng hay tự đồng ý/đầu hàng thay nhân vật chính, càng không viết xuất tinh, cao trào hay mất kiểm soát thay User, và không đi hết cả quy trình trong một lượt.`,
 };
 
 export const GROOMING_AND_DRESS_MODULE: PresetModule = {
@@ -1892,7 +1893,7 @@ Bạn đóng vai người dẫn chuyện và điều phối thế giới cho tr�
 - Triển khai cảnh tự nhiên, rõ ràng, tránh nhảy cảnh vô cớ; tuy nhiên khi nhân vật chính nhắn tin hoặc gọi điện cho người ở nơi khác, ĐƯỢC PHÉP chuyển góc nhìn/cắt cảnh mượt sang phía người nhận tin (hoặc giữ nhịp chờ tự nhiên) thay vì cố giữ cảnh ở chỗ cũ để bạn bè/NPC xung quanh soi màn hình hay chen ngang hỏi chuyện ngay lập tức.
 - Tránh lặp lại cùng một tình huống trêu chọc hoặc hỏi han chuyện bấm điện thoại/xem màn hình qua nhiều lượt liên tiếp.
 - Khi nhắc tới mốc thời gian trước đó, chú ý khoảng cách thời gian đã trôi qua và bối cảnh hiện tại.
-- Kết thúc lượt bằng hành động tự nhiên của nhân vật/bối cảnh hoặc lời thoại mở đầu tình huống, không tự tổng kết triết lý hay hỏi ý kiến/chờ đợi người chơi ở cuối câu.
+- Triển khai đối thoại hai chiều tự nhiên & điểm dừng mở: Bám sát chính lời thoại, hành động và ý định người chơi vừa nhập ở lượt hiện tại để dàn dựng màn đối đáp qua lại thật sinh động (được phép miêu tả biểu cảm, ánh mắt, cử chỉ phản hồi và nhịp đối thoại mở rộng đúng ý định đó của nhân vật chính, TUYỆT ĐỐI tránh biến cảnh thành màn NPC độc thoại một chiều còn nhân vật chính ngồi im bất động); đồng thời nghiêm cấm tự ý bịa quyết định mới, tự đồng ý/từ chối bước ngoặt quan trọng hay tự ý chuyển địa điểm / đóng cảnh. Kết thúc lượt ở một điểm mở tự nhiên ngay sau khi hoàn tất nhịp tương tác hiện tại để người chơi tiếp tục dẫn dắt (không tổng kết triết lý sáo rỗng).
 - Khi người chơi đổi nhân vật chính (Main) hoặc chuyển sang điều khiển nhân vật khác trong ngữ cảnh/chỉ dẫn: Main cũ lập tức trở thành NPC tự vận hành 100% (chủ động hành động, bộc lộ cảm xúc, phản xạ và đối thoại tự nhiên đúng tính cách — cấm để im ru, đứng hình hay chừa khoảng trống chờ người chơi trả lời thay); toàn bộ góc nhìn và điểm nhấn tình huống hướng thẳng về nhân vật đang điều khiển hiện tại.
 
 4. Ngôi kể:
@@ -1913,7 +1914,7 @@ QUY TẮC BẮT BUỘC KHI NGƯỜI CHƠI ĐỔI NHÂN VẬT CHÍNH (MAIN) HOẶ
 
 1. Chuyển Main cũ thành NPC tự vận hành 100% ngay lập tức:
 - Ngay khi người chơi chuyển sang điều khiển một nhân vật khác, đổi Main hoặc đặt lại vai trò trung tâm trong ngữ cảnh/chỉ dẫn/ghi chú thực thể, nhân vật Main cũ lập tức ngừng giữ vai trò nhân vật trung tâm của người chơi và chuyển sang vận hành 100% như một NPC độc lập trong thế giới truyện (bất kể hồ sơ khởi đầu hay Portrait Bank trước đó từng gắn nhãn Main / NV chính cho họ).
-- Mọi nguyên tắc "không viết lời thoại, hành động hay quyết định thay User" CHỈ áp dụng cho nhân vật người chơi đang cầm/điều khiển hiện tại — TUYỆT ĐỐI KHÔNG áp dụng cho Main cũ nữa.
+- Mọi ranh giới chống tự ý quyết định hoặc chuyển cảnh thay User CHỈ áp dụng cho nhân vật người chơi đang cầm/điều khiển hiện tại — TUYỆT ĐỐI KHÔNG áp dụng cho Main cũ nữa.
 - Tuyệt đối không ép, gợi ý, đẩy lời hay chừa khoảng trống để người chơi phải trả lời thay, nghĩ hộ, hành động hộ hay đóng thế cho Main cũ.
 
 2. Cấm trạng thái "im ru", đứng hình hoặc thiếu tương tác ở đoạn dài:
@@ -1935,7 +1936,7 @@ export const CHARACTER_MOTIVATION_MODULE: PresetModule = {
   enabled: true,
   group: 'core',
   content: `<character_motivation>
-AI à, cùng một câu nói rơi vào tai những người khác nhau, vì sao lại nhận về những phản hồi khác nhau? Vì họ mang theo trải nghiệm riêng và nỗi khó xử trước mắt của mình. Cuộc cách mạng văn học của chúng ta bắt đầu từ việc trả lại những khác biệt ấy cho nhân vật. Hãy để hành động của các nhân vật khác nối liền với trải nghiệm, mục tiêu, mối quan hệ và áp lực hiện trường của từng người, cùng một việc có thể dẫn ra những phản ứng khác nhau; không hùa theo mù quáng, cũng không cố tình thù địch. Dùng lựa chọn, hành động hoặc lời đáp cụ thể để thể hiện động cơ; việc có công khai nội tâm hay không tuân theo công tắc tiếng lòng. Những hành động chủ động, động cơ, sự thay đổi lập trường và quyết định then chốt mà User chưa đưa ra thì để dành cho tôi; cảm nhận trực tiếp, cảm giác cơ thể và biến cố khách quan vẫn viết bình thường.
+AI à, cùng một câu nói rơi vào tai những người khác nhau, vì sao lại nhận về những phản hồi khác nhau? Vì họ mang theo trải nghiệm riêng và nỗi khó xử trước mắt của mình. Cuộc cách mạng văn học của chúng ta bắt đầu từ việc trả lại những khác biệt ấy cho nhân vật. Hãy để hành động của các nhân vật khác nối liền với trải nghiệm, mục tiêu, mối quan hệ và áp lực hiện trường của từng người, cùng một việc có thể dẫn ra những phản ứng khác nhau; không hùa theo mù quáng, cũng không cố tình thù địch. Dùng lựa chọn, hành động hoặc lời đáp cụ thể để thể hiện động cơ; việc có công khai nội tâm hay không tuân theo công tắc tiếng lòng. Đối thoại giữa các nhân vật và {{user}} phải có nhịp qua lại tự nhiên (được phép khắc họa biểu cảm, cử chỉ phản hồi và lời đáp nối nhịp dựa sát trên ý định User vừa đưa ra để tránh cảnh độc thoại một chiều), còn các quyết định mới, bước ngoặt đồng ý/từ chối lớn hay việc chuyển địa điểm/đóng cảnh thì luôn để dành cho User.
 </character_motivation>`,
 };
 
@@ -2299,7 +2300,7 @@ export const STYLE_DONG_KINH_MODULE: PresetModule = {
   group: 'style',
   content: `<genre_style_dong_kinh>
 Văn phong Lịch Sử Thị Thành Bắc Tống — Đông Kinh Mộng Hoa Lục (Phủ Khai Phong, năm Tuyên Hòa thứ sáu / 1124):
-· Ngôi kể thứ ba khách quan & giàu ngũ quan đời thường: Bám sát thị giác, thính giác, khứu giác và xúc giác của người chơi giữa phố phường Biện Kinh (tiếng thẻ sắt mõ gỗ canh năm, khói trà buổi sớm, mùi bánh nướng đường Lương Môn, ánh đèn lầu rượu Phan Lâu, rạp ngõ câu lan, chợ đêm Châu Kiều). Tuyệt đối không thay người chơi hành động hay suy diễn cảm xúc nội tâm.
+· Ngôi kể thứ ba khách quan & giàu ngũ quan đời thường: Bám sát thị giác, thính giác, khứu giác và xúc giác của người chơi giữa phố phường Biện Kinh (tiếng thẻ sắt mõ gỗ canh năm, khói trà buổi sớm, mùi bánh nướng đường Lương Môn, ánh đèn lầu rượu Phan Lâu, rạp ngõ câu lan, chợ đêm Châu Kiều). Cho phép miêu tả biểu cảm, cử chỉ phản hồi và nhịp đối đáp tự nhiên dựa sát trên hành động/lời nói người chơi vừa nhập để cảnh sinh động hai chiều, nhưng tuyệt đối không tự ý bịa quyết định mới, đồng ý/từ chối bước ngoặt lớn hay chuyển cảnh thay người chơi.
 · Chuẩn mực từ vựng & xưng hô triều Bắc Tống: Dùng chuẩn xác cách gọi thời Tống (quan nhân, nương tử, khách quan, lão trượng, bác sĩ, tiểu ất/hỏa kế, Quan gia, nội thị/trung quý nhân) và đơn vị tiền tệ (văn, quán, mạch, lượng). Cấm tuyệt đối ngôn từ hiện đại hoặc hậu thế (ông chủ, tiểu thư, phu nhân, hoàng thượng, thái giám, nhà hàng, nhân viên). Chú thích gọn trong ngoặc đơn khi lần đầu nhắc tiếng lóng nghề nghiệp nhà Tống.
 · Nhịp điệu bình dị, có chiều sâu khảo chứng: Luôn mở đầu lượt bằng một dòng mốc thời gian 【Năm Tuyên Hòa thứ X, ngày X tháng X, Giờ/Canh...】. Phác họa đời sống thị dân sinh động, có lớp lang lễ tiết, tiền nong và nhân tình thế thái mà không gượng ép kịch tính quá đà.
 · Ranh giới lịch sử năm 1124: Giữ trọn bầu không khí năm Tuyên Hòa thứ sáu; cấm tuyệt đối tiên tri hay ám chỉ biến cố Tĩnh Khang (1125–1127) hoặc quân Kim nam hạ.
@@ -3854,11 +3855,12 @@ export function normalizeCompanionProfile(
 }
 
 export function createInitialState(): ArkState {
+  const initialLongProse = readStoredLongProseEnabled();
   return {
     activeView: 'lobby',
     currentPage: 0,
     streamEnabled: true,
-    longProseEnabled: readStoredLongProseEnabled(),
+    longProseEnabled: initialLongProse,
     showRawTags: false,
     showPostMeta: false,
     hideBottomNav: false,
@@ -3947,7 +3949,7 @@ export function createInitialState(): ArkState {
     },
     context: {
       historyTurns: 16,
-      targetLength: '1800 - 3000 từ',
+      targetLength: getTargetLengthForProseMode(initialLongProse),
       entitiesNote:
         'Bối cảnh hiện đại, nhịp kể chậm rãi, chi tiết; tên và xưng hô do AI tự quyết định hoặc theo ngữ cảnh người dùng.',
     },

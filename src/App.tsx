@@ -7,6 +7,7 @@ import {
   Component,
   lazy,
   memo,
+  startTransition,
   Suspense,
   useCallback,
   useEffect,
@@ -237,8 +238,10 @@ import {
   type PlayerInfo,
   type PortraitBankConfig,
   type PortraitGenProgress,
+  type PresetModule,
   type ReferenceComparisonResult,
   type SaveSlot,
+  type SillyTavernPresetPack,
   type ShowbizMusicRelease,
   type ShowbizPhoneApiConfig,
   type ShowbizPhoneState,
@@ -397,8 +400,11 @@ import {
 } from './utils/longTermMemory';
 import {
   buildSuggestedEntitiesNote,
+  COMPACT_PROSE_TARGET_LENGTH,
   detectEntitiesNoteMismatch,
+  getTargetLengthForProseMode,
   isGenericEntitiesNote,
+  LONG_PROSE_TARGET_LENGTH,
   normalizeContextConfig,
   resolveContextForTransition,
 } from './utils/contextNote';
@@ -2563,48 +2569,111 @@ export default function App() {
     }
   }, [state.activeView]);
 
+  const deferredSanitizeIdleRef = useRef<number | null>(null);
+  const deferredSanitizeUsesRicRef = useRef<boolean>(false);
+
+  const scheduleIdleActiveSessionSanitize = useCallback(() => {
+    if (deferredSanitizeIdleRef.current !== null) {
+      if (deferredSanitizeUsesRicRef.current) {
+        const cancelIdle = (
+          window as Window & { cancelIdleCallback?: (id: number) => void }
+        ).cancelIdleCallback;
+        cancelIdle?.(deferredSanitizeIdleRef.current);
+      } else {
+        window.clearTimeout(deferredSanitizeIdleRef.current);
+      }
+      deferredSanitizeIdleRef.current = null;
+      deferredSanitizeUsesRicRef.current = false;
+    }
+
+    const runSanitize = () => {
+      deferredSanitizeIdleRef.current = null;
+      deferredSanitizeUsesRicRef.current = false;
+      const cur = stateRef.current;
+      if (!cur.turns?.length) return;
+      const cleaned = ensureActiveSessionSanitized(cur);
+      if (!cleaned.changed) return;
+      stateRef.current = cleaned.state;
+      setState(cleaned.state);
+      scheduleDeferredPersist(
+        'continue_mvu_sanitize',
+        IDB_PERSIST_DEBOUNCE_MS,
+      );
+    };
+
+    const ric = (
+      window as Window & {
+        requestIdleCallback?: (
+          cb: () => void,
+          opts?: { timeout: number },
+        ) => number;
+      }
+    ).requestIdleCallback;
+    if (typeof ric === 'function') {
+      deferredSanitizeUsesRicRef.current = true;
+      deferredSanitizeIdleRef.current = ric(runSanitize, { timeout: 600 });
+    } else {
+      deferredSanitizeUsesRicRef.current = false;
+      deferredSanitizeIdleRef.current = window.setTimeout(runSanitize, 120);
+    }
+  }, [ensureActiveSessionSanitized, scheduleDeferredPersist]);
+
   const goView = useCallback(
     (viewName: ViewName) => {
-      // If an auto-save was queued, push it well past the view-switch paint so mobile taps stay instant
-      if (persistDirtyRef.current) {
+      // Push any pending auto-save well past the tab-switch paint so switching tabs stays ~0ms
+      if (
+        persistDirtyRef.current ||
+        persistTimerRef.current !== null ||
+        persistIdleRef.current !== null
+      ) {
         scheduleDeferredPersist('auto', IDB_PERSIST_DEBOUNCE_MS);
       }
-      // If user clicks "Tiếp tục" (chat) before async boot hydration finished, hydrate immediately
-      // and run active-session MVU sanitization ONLY on this chosen save.
+
       if (viewName === 'chat') {
-        let baseState = stateRef.current;
         if (!localHydrationDoneRef.current) {
           const loaded = loadPersistedStateWithMeta({ lazySlots: true });
           initialLoadRef.current = loaded;
           localHydrationDoneRef.current = true;
           if (loaded.hadRawData) {
-            baseState = loaded.state;
+            const loadedState: ArkState = {
+              ...loaded.state,
+              activeView: 'chat',
+            };
             activeStoryCompanionIdRef.current =
-              baseState.activeStoryCompanionId ?? null;
+              loadedState.activeStoryCompanionId ?? null;
+            stateRef.current = loadedState;
+            setState(loadedState);
+            scheduleIdleActiveSessionSanitize();
+            return;
           }
         }
-        const sanitized = ensureActiveSessionSanitized(baseState);
-        const nextChatState: ArkState = {
-          ...sanitized.state,
-          activeView: 'chat',
-        };
-        stateRef.current = nextChatState;
-        setState(nextChatState);
-        if (sanitized.changed) {
-          scheduleDeferredPersist(
-            'continue_mvu_sanitize',
-            IDB_PERSIST_DEBOUNCE_MS,
+        const cur = stateRef.current;
+        if (cur.activeView !== 'chat') {
+          const nextChatState: ArkState = {
+            ...cur,
+            activeView: 'chat',
+          };
+          stateRef.current = nextChatState;
+          setState((prev) =>
+            prev.activeView === 'chat' ? prev : { ...prev, activeView: 'chat' },
           );
+        }
+        if (cur.turns?.length) {
+          scheduleIdleActiveSessionSanitize();
         }
         return;
       }
-      setState((prev) =>
-        prev.activeView === viewName
-          ? prev
-          : { ...prev, activeView: viewName },
-      );
+
+      startTransition(() => {
+        setState((prev) => {
+          if (prev.activeView === viewName) return prev;
+          const next = { ...prev, activeView: viewName };
+          stateRef.current = next;
+          return next;
+        });
+      });
     },
-    [ensureActiveSessionSanitized, scheduleDeferredPersist],
+    [scheduleDeferredPersist, scheduleIdleActiveSessionSanitize],
   );
 
   // Sync active companion story whenever turns change while inside a companion story
@@ -13322,7 +13391,6 @@ export default function App() {
       state.activeCompanionId,
       state.activeStoryCompanionId,
       state.activeSlotId,
-      state.activeView,
     ],
   );
 
@@ -13368,15 +13436,35 @@ export default function App() {
 
   const handleToggleLongProse = useCallback(() => {
     const nextEnabled = !Boolean(stateRef.current.longProseEnabled);
+    const syncedTargetLength = getTargetLengthForProseMode(nextEnabled);
     writeStoredLongProseEnabled(nextEnabled);
-    setState((prev) => ({
-      ...prev,
-      longProseEnabled: nextEnabled,
-    }));
+    setState((prev) => {
+      const nextContext: ContextConfig = {
+        ...prev.context,
+        targetLength: syncedTargetLength,
+      };
+      const activeKey = resolveActiveStoryCompanionKey(prev);
+      return {
+        ...prev,
+        longProseEnabled: nextEnabled,
+        context: nextContext,
+        ...(activeKey
+          ? {
+              companionContexts: {
+                ...(prev.companionContexts || {}),
+                [activeKey]: {
+                  ...(prev.companionContexts?.[activeKey] || prev.context),
+                  targetLength: syncedTargetLength,
+                },
+              },
+            }
+          : {}),
+      };
+    });
     showBanner(
       nextEnabled
-        ? 'Đã bật chế độ Trường thiên (3.000–4.000 chữ) — triển khai sâu tâm lý, bối cảnh, chiêu thức & Lorebook.'
-        : 'Đã chuyển về Mặc định / Gọn nhịp (~1.800–2.100 chữ) — tiết tấu nhanh, gọn ý & tiết kiệm quota.',
+        ? `Đã bật chế độ Trường thiên (${LONG_PROSE_TARGET_LENGTH}) — đồng bộ mục tiêu độ dài hồi đáp & triển khai sâu tâm lý, bối cảnh.`
+        : `Đã chuyển về chế độ Thon gọn (${COMPACT_PROSE_TARGET_LENGTH}) — đồng bộ mục tiêu độ dài hồi đáp & giữ nhịp gọn gàng.`,
     );
   }, [showBanner]);
 
@@ -13765,6 +13853,222 @@ export default function App() {
     [appendPendingImages, pendingImages.length, showBanner],
   );
 
+  const handleSavePresetFromView = useCallback(
+    (
+      modules: PresetModule[],
+      prefill: string,
+      options?: {
+        exclusiveStyleMode?: boolean;
+        prefillEnabled?: boolean;
+        deletedEmbeddedIds?: string[];
+        sillyTavernPresets?: SillyTavernPresetPack[];
+        activeSillyTavernPresetId?: string | null;
+        silent?: boolean;
+        message?: string;
+      },
+    ) => {
+      const prev = stateRef.current;
+      const nextState: ArkState = {
+        ...prev,
+        tawaPreset: {
+          ...prev.tawaPreset,
+          modules,
+          prefill,
+          ...(typeof options?.exclusiveStyleMode === 'boolean'
+            ? { exclusiveStyleMode: options.exclusiveStyleMode }
+            : {}),
+          ...(typeof options?.prefillEnabled === 'boolean'
+            ? { prefillEnabled: options.prefillEnabled }
+            : {}),
+          ...(Array.isArray(options?.deletedEmbeddedIds)
+            ? { deletedEmbeddedIds: options.deletedEmbeddedIds }
+            : {}),
+          ...(Array.isArray(options?.sillyTavernPresets)
+            ? { sillyTavernPresets: options.sillyTavernPresets }
+            : {}),
+          ...(options?.activeSillyTavernPresetId !== undefined
+            ? {
+                activeSillyTavernPresetId: options.activeSillyTavernPresetId,
+              }
+            : {}),
+        },
+      };
+      stateRef.current = nextState;
+      setState(nextState);
+      flushPersistNow(nextState);
+      if (!options?.silent) {
+        showBanner(options?.message || 'Đã lưu chuỗi P&P Preset.');
+      }
+    },
+    [flushPersistNow, showBanner],
+  );
+
+  const handleResetPresetDefaultFromView = useCallback(() => {
+    const prev = stateRef.current;
+    const nextState: ArkState = {
+      ...prev,
+      tawaPreset: {
+        ...prev.tawaPreset,
+        modules: createDefaultModules(),
+        prefill: DEFAULT_PREFILL,
+        exclusiveStyleMode: true,
+        deletedEmbeddedIds: [],
+        activeSillyTavernPresetId: null,
+      },
+    };
+    stateRef.current = nextState;
+    setState(nextState);
+    flushPersistNow(nextState);
+    showBanner('Đã khôi phục P&P Preset mặc định.');
+  }, [flushPersistNow, showBanner]);
+
+  const handleSaveContextFromView = useCallback(
+    (next: ContextConfig) => {
+      setState((prev) => {
+        const activeKey = resolveActiveStoryCompanionKey(prev);
+        return {
+          ...prev,
+          context: next,
+          ...(activeKey
+            ? {
+                companionContexts: {
+                  ...(prev.companionContexts || {}),
+                  [activeKey]: { ...next },
+                },
+              }
+            : {}),
+        };
+      });
+      showBanner('Đã lưu cài đặt Ngữ cảnh.');
+    },
+    [showBanner],
+  );
+
+  const handleUpdateWorldLorebookFromView = useCallback(
+    (nextEntries: WorldLorebookEntry[]) => {
+      setState((prev) => {
+        const nextWorld: WorldInfo = {
+          ...prev.world,
+          lorebook: nextEntries,
+        };
+        const nextSlots = prev.activeSlotId
+          ? prev.slots.map((slot) =>
+              slot.id === prev.activeSlotId
+                ? {
+                    ...slot,
+                    world: {
+                      ...slot.world,
+                      lorebook: nextEntries,
+                    },
+                  }
+                : slot,
+            )
+          : prev.slots;
+        return {
+          ...prev,
+          world: nextWorld,
+          slots: nextSlots,
+        };
+      });
+    },
+    [],
+  );
+
+  const handleSelectCompanionFromView = useCallback((id: string) => {
+    setState((prev) => {
+      const prevCompKey = prev.activeCompanionId || '';
+      const updatedMap = prevCompKey
+        ? {
+            ...(prev.companionPortraits || {}),
+            [prevCompKey]: prev.portraitBank || createDefaultPortraitBank(),
+          }
+        : prev.companionPortraits || {};
+      const nextComp =
+        prev.companions.find((c) => c.id === id) || prev.companions[0];
+      const nextBase = updatedMap[id]
+        ? normalizePortraitBank(updatedMap[id])
+        : createDefaultPortraitBank({
+            autoGenerateOnAppear: prev.portraitBank?.autoGenerateOnAppear,
+            maxAutoPerTurn: prev.portraitBank?.maxAutoPerTurn,
+            includeMcAuto: prev.portraitBank?.includeMcAuto,
+          });
+      const nextBank = syncPortraitBankWithCompanion(
+        nextBase,
+        nextComp,
+        nextComp?.mc?.name || prev.player.name,
+      );
+      const updatedContexts = {
+        ...(prev.companionContexts || {}),
+      };
+      if (prevCompKey && prev.activeStoryCompanionId === prevCompKey) {
+        updatedContexts[prevCompKey] = { ...prev.context };
+      }
+      const nextCompContext =
+        prev.activeStoryCompanionId && nextComp
+          ? resolveContextForTransition({
+              currentContext: prev.context,
+              incomingContext: updatedContexts[id] || null,
+              world: {
+                name: nextComp.name,
+                genreLabel: nextComp.role,
+                setting: nextComp.worldSetting,
+                rules: nextComp.worldRules,
+              },
+              player: {
+                name: nextComp.mc?.name || prev.player.name,
+                pronoun: nextComp.mc?.pronoun || prev.player.pronoun,
+                role: nextComp.mc?.originRole,
+              },
+              companion: nextComp,
+              portraits: nextBank.portraits,
+              memory: (prev.companionMemories || {})[id],
+              turns: (prev.companionStories || {})[id],
+            }).context
+          : prev.context;
+      return {
+        ...prev,
+        activeCompanionId: id,
+        portraitBank: nextBank,
+        companionPortraits: {
+          ...updatedMap,
+          [id]: nextBank,
+        },
+        companionContexts: prev.activeStoryCompanionId
+          ? { ...updatedContexts, [id]: nextCompContext }
+          : updatedContexts,
+        ...(prev.activeStoryCompanionId
+          ? { context: nextCompContext }
+          : {}),
+      };
+    });
+  }, []);
+
+  const handleCompanionEnrichNpcProfile = useCallback(
+    (npcId: string, force?: boolean) => {
+      void enrichCompanionNpcs({
+        npcIds: [npcId],
+        forceManual: Boolean(force),
+      });
+    },
+    [enrichCompanionNpcs],
+  );
+
+  const handleCompanionEnrichAllNpcs = useCallback(() => {
+    void enrichCompanionNpcs({ forceManual: false });
+  }, [enrichCompanionNpcs]);
+
+  const activeStoryContextCompanion = useMemo(
+    () =>
+      state.activeStoryCompanionId
+        ? state.companions.find((c) => c.id === state.activeStoryCompanionId) ||
+          null
+        : null,
+    [state.activeStoryCompanionId, state.companions],
+  );
+
+  const shouldKeepChatMounted =
+    isChatView || (hasOpenedStory && isSystemConfigView);
+
   const hideGlobalWallpaperInStory = isChatView && useStoryOriginalBg;
 
   const lobbyOverlayRatio = activeWallpaper.overlayOpacity / 100;
@@ -13959,11 +14263,15 @@ export default function App() {
               />
             )}
 
-            {state.activeView === 'chat' && (
-              <ChatView
-                appState={chatAppState}
-                turns={state.turns}
-                currentPage={state.currentPage}
+            {shouldKeepChatMounted && (
+              <div className={isChatView ? 'contents' : 'hidden'}>
+                <LazyViewErrorBoundary resetKey="chat">
+                  <Suspense fallback={isChatView ? <ViewLoadingFallback /> : null}>
+                    <ChatView
+                      isViewActive={isChatView}
+                      appState={chatAppState}
+                      turns={state.turns}
+                      currentPage={state.currentPage}
                 streamEnabled={state.streamEnabled}
                 longProseEnabled={Boolean(state.longProseEnabled)}
                 showRawTags={state.showRawTags}
@@ -14104,6 +14412,9 @@ export default function App() {
                   onStopMemoryBackfill={handleStopMemoryBackfill}
                   onSwitchCardGreeting={handleSwitchCardGreeting}
                 />
+                  </Suspense>
+                </LazyViewErrorBoundary>
+              </div>
             )}
 
             {state.activeView === 'config' && (
@@ -14121,7 +14432,7 @@ export default function App() {
                 onNotify={showBanner}
                 onDownloadImage={handleDownloadImage}
                 onAttachSeedreamToChat={handleAttachSeedreamToChat}
-                onOpenWallpaperModal={() => setWallpaperModalOpen(true)}
+                onOpenWallpaperModal={handleOpenWallpaperModal}
               />
             )}
 
@@ -14145,117 +14456,19 @@ export default function App() {
                 onUpdatePortraitBank={updatePortraitBankWithCompanionSync}
                 onSyncPortraitsFromCompanion={handleSyncPortraitsFromCompanion}
                 onCleanJunkPortraits={handleCleanJunkPortraits}
-                onAutoFillAppearances={() =>
-                  void enrichPortraitsAppearances({
-                    forceManual: false,
-                    silent: false,
-                  })
-                }
-                onRefreshPortraitAppearance={(portraitId, force) =>
-                  void enrichPortraitsAppearances({
-                    portraitIds: [portraitId],
-                    forceManual: Boolean(force),
-                    silent: !force,
-                  })
-                }
-                onEnrichNpcProfile={(npcId, force) =>
-                  void enrichCompanionNpcs({
-                    npcIds: [npcId],
-                    forceManual: Boolean(force),
-                  })
-                }
-                onEnrichAllNpcs={() =>
-                  void enrichCompanionNpcs({ forceManual: false })
-                }
-                onGeneratePortrait={(portraitId) =>
-                  void handleGenerateSinglePortrait(portraitId)
-                }
+                onAutoFillAppearances={handleChatAutoFillAppearances}
+                onRefreshPortraitAppearance={handleChatRefreshPortraitAppearance}
+                onEnrichNpcProfile={handleCompanionEnrichNpcProfile}
+                onEnrichAllNpcs={handleCompanionEnrichAllNpcs}
+                onGeneratePortrait={handleChatGeneratePortrait}
                 onPreviewPortraitPrompt={handlePreviewPortraitPrompt}
-                onAnalyzePortraitIdentity={(portraitId, opts) =>
-                  void handleAnalyzePortraitIdentity(portraitId, opts)
-                }
-                onVerifyPortraitAgainstReference={(portraitId) =>
-                  void handleVerifyPortraitAgainstReference(portraitId)
-                }
+                onAnalyzePortraitIdentity={handleChatAnalyzePortraitIdentity}
+                onVerifyPortraitAgainstReference={handleChatVerifyPortraitAgainstReference}
                 onCancelPortrait={handleCancelSinglePortrait}
                 onCancelBgPortraits={handleCancelBgPortraits}
-                onDismissBgPortraitStatus={() => setBgPortraitStatus(null)}
+                onDismissBgPortraitStatus={handleDismissBgPortraitStatus}
                 onDownloadImage={handleDownloadImage}
-                onSelectCompanion={(id) =>
-                  setState((prev) => {
-                    const prevCompKey = prev.activeCompanionId || '';
-                    const updatedMap = prevCompKey
-                      ? {
-                          ...(prev.companionPortraits || {}),
-                          [prevCompKey]:
-                            prev.portraitBank || createDefaultPortraitBank(),
-                        }
-                      : prev.companionPortraits || {};
-                    const nextComp =
-                      prev.companions.find((c) => c.id === id) ||
-                      prev.companions[0];
-                    const nextBase = updatedMap[id]
-                      ? normalizePortraitBank(updatedMap[id])
-                      : createDefaultPortraitBank({
-                          autoGenerateOnAppear:
-                            prev.portraitBank?.autoGenerateOnAppear,
-                          maxAutoPerTurn: prev.portraitBank?.maxAutoPerTurn,
-                          includeMcAuto: prev.portraitBank?.includeMcAuto,
-                        });
-                    const nextBank = syncPortraitBankWithCompanion(
-                      nextBase,
-                      nextComp,
-                      nextComp?.mc?.name || prev.player.name,
-                    );
-                    const updatedContexts = {
-                      ...(prev.companionContexts || {}),
-                    };
-                    if (
-                      prevCompKey &&
-                      prev.activeStoryCompanionId === prevCompKey
-                    ) {
-                      updatedContexts[prevCompKey] = { ...prev.context };
-                    }
-                    const nextCompContext =
-                      prev.activeStoryCompanionId && nextComp
-                        ? resolveContextForTransition({
-                            currentContext: prev.context,
-                            incomingContext: updatedContexts[id] || null,
-                            world: {
-                              name: nextComp.name,
-                              genreLabel: nextComp.role,
-                              setting: nextComp.worldSetting,
-                              rules: nextComp.worldRules,
-                            },
-                            player: {
-                              name: nextComp.mc?.name || prev.player.name,
-                              pronoun:
-                                nextComp.mc?.pronoun || prev.player.pronoun,
-                              role: nextComp.mc?.originRole,
-                            },
-                            companion: nextComp,
-                            portraits: nextBank.portraits,
-                            memory: (prev.companionMemories || {})[id],
-                            turns: (prev.companionStories || {})[id],
-                          }).context
-                        : prev.context;
-                    return {
-                      ...prev,
-                      activeCompanionId: id,
-                      portraitBank: nextBank,
-                      companionPortraits: {
-                        ...updatedMap,
-                        [id]: nextBank,
-                      },
-                      companionContexts: prev.activeStoryCompanionId
-                        ? { ...updatedContexts, [id]: nextCompContext }
-                        : updatedContexts,
-                      ...(prev.activeStoryCompanionId
-                        ? { context: nextCompContext }
-                        : {}),
-                    };
-                  })
-                }
+                onSelectCompanion={handleSelectCompanionFromView}
                 onCreateNewProfile={handleCreateNewFanficProfile}
                 onDeleteProfile={handleDeleteFanficProfile}
                 onImportProfile={handleImportFanficProfile}
@@ -14271,61 +14484,8 @@ export default function App() {
                 storyImageConfig={state.storyImage}
                 onUpdateStoryImageConfig={handleUpdateStoryImageConfig}
                 onNotify={showBanner}
-                onSavePreset={(modules, prefill, options) => {
-                  const prev = stateRef.current;
-                  const nextState: ArkState = {
-                    ...prev,
-                    tawaPreset: {
-                      ...prev.tawaPreset,
-                      modules,
-                      prefill,
-                      ...(typeof options?.exclusiveStyleMode === 'boolean'
-                        ? { exclusiveStyleMode: options.exclusiveStyleMode }
-                        : {}),
-                      ...(typeof options?.prefillEnabled === 'boolean'
-                        ? { prefillEnabled: options.prefillEnabled }
-                        : {}),
-                      ...(Array.isArray(options?.deletedEmbeddedIds)
-                        ? { deletedEmbeddedIds: options.deletedEmbeddedIds }
-                        : {}),
-                      ...(Array.isArray(options?.sillyTavernPresets)
-                        ? { sillyTavernPresets: options.sillyTavernPresets }
-                        : {}),
-                      ...(options?.activeSillyTavernPresetId !== undefined
-                        ? {
-                            activeSillyTavernPresetId:
-                              options.activeSillyTavernPresetId,
-                          }
-                        : {}),
-                    },
-                  };
-                  stateRef.current = nextState;
-                  setState(nextState);
-                  flushPersistNow(nextState);
-                  if (!options?.silent) {
-                    showBanner(
-                      options?.message || 'Đã lưu chuỗi P&P Preset.',
-                    );
-                  }
-                }}
-                onResetDefault={() => {
-                  const prev = stateRef.current;
-                  const nextState: ArkState = {
-                    ...prev,
-                    tawaPreset: {
-                      ...prev.tawaPreset,
-                      modules: createDefaultModules(),
-                      prefill: DEFAULT_PREFILL,
-                      exclusiveStyleMode: true,
-                      deletedEmbeddedIds: [],
-                      activeSillyTavernPresetId: null,
-                    },
-                  };
-                  stateRef.current = nextState;
-                  setState(nextState);
-                  flushPersistNow(nextState);
-                  showBanner('Đã khôi phục P&P Preset mặc định.');
-                }}
+                onSavePreset={handleSavePresetFromView}
+                onResetDefault={handleResetPresetDefaultFromView}
               />
             )}
 
@@ -14337,84 +14497,28 @@ export default function App() {
                 portraitBank={state.portraitBank}
                 world={state.world}
                 player={state.player}
-                activeCompanion={
-                  state.activeStoryCompanionId
-                    ? state.companions.find(
-                        (c) => c.id === state.activeStoryCompanionId,
-                      ) || null
-                    : null
-                }
+                activeCompanion={activeStoryContextCompanion}
                 turns={state.turns}
                 worldGenre={state.world?.genre}
                 turnCount={state.turns.length}
                 currentPage={state.currentPage}
-                hasProxyConfigured={Boolean(
-                  (state.config.proxyUrl || '').trim(),
-                )}
+                hasProxyConfigured={hasProxyConfigured}
                 isSyncingMemory={isSyncingMemory}
                 isSyncingStates={isSyncingStates}
                 isSummarizing={isSummarizing}
-                onSaveContext={(next: ContextConfig) => {
-                  setState((prev) => {
-                    const activeKey = resolveActiveStoryCompanionKey(prev);
-                    return {
-                      ...prev,
-                      context: next,
-                      ...(activeKey
-                        ? {
-                            companionContexts: {
-                              ...(prev.companionContexts || {}),
-                              [activeKey]: { ...next },
-                            },
-                          }
-                        : {}),
-                    };
-                  });
-                  showBanner('Đã lưu cài đặt Ngữ cảnh.');
-                }}
-                onUpdateWorldLorebook={(nextEntries: WorldLorebookEntry[]) => {
-                  setState((prev) => {
-                    const nextWorld: WorldInfo = {
-                      ...prev.world,
-                      lorebook: nextEntries,
-                    };
-                    const nextSlots = prev.activeSlotId
-                      ? prev.slots.map((slot) =>
-                          slot.id === prev.activeSlotId
-                            ? {
-                                ...slot,
-                                world: {
-                                  ...slot.world,
-                                  lorebook: nextEntries,
-                                },
-                              }
-                            : slot,
-                        )
-                      : prev.slots;
-                    return {
-                      ...prev,
-                      world: nextWorld,
-                      slots: nextSlots,
-                    };
-                  });
-                }}
+                onSaveContext={handleSaveContextFromView}
+                onUpdateWorldLorebook={handleUpdateWorldLorebookFromView}
                 showbizPhone={state.showbizPhone}
                 onUpdatePlayerProfile={handleUpdateActivePlayerProfile}
                 onImportCharacterPreset={handleImportCharacterPresetToActiveSave}
-                onOpenSwitchMainCharacter={() => setSwitchMcModalOpen(true)}
+                onOpenSwitchMainCharacter={handleOpenSwitchMcModal}
                 onNavigate={goView}
                 onUpdateMemory={updateMemoryWithCompanionSync}
                 onUpdatePortraitBank={updatePortraitBankWithCompanionSync}
                 onSyncPortraitsFromCompanion={handleSyncPortraitsFromCompanion}
-                onExtractMemories={(turnIdx) =>
-                  void handleRunMemorySync(turnIdx, 'memory')
-                }
-                onExtractStates={(turnIdx) =>
-                  void handleRunMemorySync(turnIdx, 'state')
-                }
-                onRunRollingSummary={(forceAllOlder) =>
-                  void handleRunRollingSummary(Boolean(forceAllOlder))
-                }
+                onExtractMemories={handleChatExtractMemories}
+                onExtractStates={handleChatExtractStates}
+                onRunRollingSummary={handleChatRunRollingSummary}
                 memoryBackfillProgress={memoryBackfillProgress}
                 onStartMemoryBackfill={handleStartMemoryBackfill}
                 onStopMemoryBackfill={handleStopMemoryBackfill}

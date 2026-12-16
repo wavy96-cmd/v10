@@ -13538,7 +13538,7 @@ function buildMvuSystemPromptDirectiveCore(
       '[KHÓA CỨNG KỶ LUẬT TRANG 1 & TỰ SỰ ĐỜI SỐNG]',
       '1. TRANG 1 VÀO THẲNG CẢNH SINH HOẠT TỰ NHIÊN: Mở ngay khoảnh khắc đời thường sống động khớp thời gian & địa điểm; TUYỆT ĐỐI KHÔNG đọc lại bảng hồ sơ dài dòng, KHÔNG giới thiệu luật hệ thống trong chính văn.',
       '2. KHÔNG ÉP KỊCH TÍNH / ROMANCE: Nếu người chơi chọn đời bình dị hoặc nhịp chậm, tôn trọng những ngày bình thường, lặng lẽ, làm việc/học hành tự nhiên; KHÔNG nhồi nhét tai nạn, drama giả tạo hay ép ghép đôi tình cảm.',
-      '3. KHÔNG QUYẾT ĐỊNH THAY NGƯỜI CHƠI: Tuyệt đối không tự viết suy nghĩ sâu, lời nói hay hành động quyết định thay nhân vật chính; dừng đúng nhịp để người chơi tự chọn hướng đi.',
+      '3. KHÔNG TỰ QUYẾT ĐỊNH THAY NGƯỜI CHƠI: Triển khai đối thoại hai chiều và cử chỉ phản hồi tự nhiên bám sát ý định người chơi vừa nhập (không để NPC độc thoại một chiều), nhưng tuyệt đối không tự ý bịa quyết định mới, đồng ý/từ chối bước ngoặt lớn hay chuyển địa điểm thay nhân vật chính; dừng ở điểm mở tự nhiên ngay sau nhịp tương tác để người chơi tiếp tục dẫn dắt.',
       '4. THỜI GIAN LIÊN TỤC & CHUYỂN GIAI ĐOẠN TỰ NHIÊN: Đầu chính văn đặt dòng tiêu đề chuẩn `【YYYY-MM-DD | Thứ X | HH:mm | Địa điểm cụ thể】`. Thời gian tiến đúng theo thời lượng thực của hành động. Cho phép nhân vật chuyển tiếp tự nhiên qua các giai đoạn đời (Tiểu học -> THCS/THPT -> Đại học/Du học -> Thạc sĩ -> Công sở / Giải trí / Khởi nghiệp -> Trung niên / Nghỉ hưu) khi đủ thời gian & điều kiện thực, không tự mặc định kết hôn hay nghỉ hưu.',
       '5. SỔ SÁCH KINH TẾ ĐỒNG NGUỒN & NPC ĐỘC LẬP: Tiền mặt/tiết kiệm/nợ/thu-chi phải khớp đơn vị tiền tệ và niên đại thực; mỗi NPC có cuộc sống, lịch trình riêng và mối quan hệ phi đối xứng thực tế.',
       '',

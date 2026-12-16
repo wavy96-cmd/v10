@@ -424,6 +424,7 @@ function formatDurationVi(ms: number): string {
 interface ChatViewProps {
   appState: ArkState;
   isHydrated?: boolean;
+  isViewActive?: boolean;
   turns: Turn[];
   currentPage: number;
   streamEnabled: boolean;
@@ -598,6 +599,7 @@ interface ChatViewProps {
 export const ChatView = memo(function ChatView({
   appState,
   isHydrated = true,
+  isViewActive = true,
   turns,
   currentPage,
   streamEnabled,
@@ -796,6 +798,9 @@ export const ChatView = memo(function ChatView({
   const [activeUtility, setActiveUtility] = useState<UtilityPanelId>('none');
   const activeUtilityRef = useRef<UtilityPanelId>('none');
   activeUtilityRef.current = activeUtility;
+  const isViewActiveRef = useRef<boolean>(isViewActive);
+  isViewActiveRef.current = isViewActive;
+  const prevViewActiveRef = useRef<boolean>(isViewActive);
   const prevUtilityOpenRef = useRef<boolean>(false);
 
   const handleToggleZenMode = useCallback(() => {
@@ -1004,8 +1009,46 @@ export const ChatView = memo(function ChatView({
     [onNotify, onUpdateStoryImageConfig, storyImageConfig],
   );
 
-  // Compute full-story totals ONLY when turns or showRawTags change (never on page flip) for snappy mobile paging
+  const cachedStoryStatsRef = useRef<{
+    turns: Turn[];
+    showRawTags: boolean;
+    stats: {
+      totalWords: number;
+      userWords: number;
+      aiWords: number;
+      turnCount: number;
+      repliedTurns: number;
+      imageCount: number;
+      avgWordsPerTurn: number;
+      totalReadingMinutes: number;
+      avgTimeDisplay: string;
+      avgTimeHint: string;
+    };
+  } | null>(null);
+
+  const shouldComputeFullStats = utilityMenuOpen || activeUtility === 'stats';
+
+  // Compute full-story totals ONLY when Stats / Utility menu is opened (never synchronously during tab switches or paging)
   const storyStatsBase = useMemo(() => {
+    const cached = cachedStoryStatsRef.current;
+    if (cached && cached.turns === turns && cached.showRawTags === showRawTags) {
+      return cached.stats;
+    }
+    if (!shouldComputeFullStats) {
+      return {
+        totalWords: cached?.stats.totalWords ?? 0,
+        userWords: cached?.stats.userWords ?? 0,
+        aiWords: cached?.stats.aiWords ?? 0,
+        turnCount: turns.length,
+        repliedTurns: cached?.stats.repliedTurns ?? turns.length,
+        imageCount: cached?.stats.imageCount ?? 0,
+        avgWordsPerTurn: cached?.stats.avgWordsPerTurn ?? 0,
+        totalReadingMinutes: cached?.stats.totalReadingMinutes ?? 0,
+        avgTimeDisplay: cached?.stats.avgTimeDisplay ?? '—',
+        avgTimeHint: cached?.stats.avgTimeHint ?? 'Mở Thống kê để tính chi tiết',
+      };
+    }
+
     let userWords = 0;
     let aiWords = 0;
     let repliedTurns = 0;
@@ -1082,7 +1125,7 @@ export const ChatView = memo(function ChatView({
       }
     }
 
-    return {
+    const computedStats = {
       totalWords,
       userWords,
       aiWords,
@@ -1094,7 +1137,9 @@ export const ChatView = memo(function ChatView({
       avgTimeDisplay,
       avgTimeHint,
     };
-  }, [turns, showRawTags]);
+    cachedStoryStatsRef.current = { turns, showRawTags, stats: computedStats };
+    return computedStats;
+  }, [turns, showRawTags, shouldComputeFullStats]);
 
   const currentPageWords = useMemo(() => {
     if (!currentTurn) return 0;
@@ -1227,7 +1272,11 @@ export const ChatView = memo(function ChatView({
   useEffect(() => {
     hydrateSavedPageScrollPositions();
     const handleWindowScroll = () => {
-      if (isRestoringScrollRef.current || activeUtilityRef.current !== 'none') {
+      if (
+        !isViewActiveRef.current ||
+        isRestoringScrollRef.current ||
+        activeUtilityRef.current !== 'none'
+      ) {
         return;
       }
       const key = activePageScrollKeyRef.current;
@@ -1238,6 +1287,7 @@ export const ChatView = memo(function ChatView({
       const key = activePageScrollKeyRef.current;
       if (
         key &&
+        isViewActiveRef.current &&
         !isRestoringScrollRef.current &&
         activeUtilityRef.current === 'none'
       ) {
@@ -1727,53 +1777,55 @@ export const ChatView = memo(function ChatView({
   const lastTwoWayAvatarSyncSigRef = useRef<string>('');
 
   useEffect(() => {
-    if (!isHydrated) return;
+    if (!isHydrated || !isViewActive) return;
     if (isGenerating || Boolean(streamingText)) return;
-    const curState = chatAppStateRef.current;
-    const curBank = curState.portraitBank;
-    const curPhone = curState.showbizPhone || createDefaultShowbizPhoneState();
-
-    // Step 1: Immediate 2-way avatar copy (deduped per snapshot signature to prevent any ping-pong re-runs)
-    const bankSig = (curBank?.portraits || [])
-      .map((p) => `${p.id}:${p.imageData ? p.imageData.length : 0}:${p.imageData ? p.imageData.slice(0, 18) : ''}`)
-      .join('|');
-    const phoneAvatarEntries = Object.entries(curPhone.artistAvatarUrls || {});
-    const phoneSig = `${phoneAvatarEntries.length}:${curPhone.customMcAvatarData?.length || 0}:${(curPhone.contacts || []).filter((c) => Boolean(c.avatarData)).length}`;
-    const twoWaySig = `${bankSig}#${phoneSig}`;
-
-    let effectivePortraits = curBank?.portraits || [];
-    if (lastTwoWayAvatarSyncSigRef.current !== twoWaySig) {
-      lastTwoWayAvatarSyncSigRef.current = twoWaySig;
-      const twoWay = syncAvatarsTwoWayBetweenPortraitBankAndPhone(
-        curBank,
-        curPhone,
-      );
-      effectivePortraits = twoWay.portraitBank.portraits || [];
-      if (twoWay.bankChanged) {
-        onUpdatePortraitBank(() => twoWay.portraitBank);
-      } else if (twoWay.phoneChanged && onUpdateShowbizPhone) {
-        onUpdateShowbizPhone(() => twoWay.phone);
-      }
-    }
-
-    // Step 2: Fetch real human portraits from Wikipedia (3/wave, 150ms) for NPC cards without a portrait or still using legacy mzstatic album art
-    const missingNames = effectivePortraits
-      .filter((p) => {
-        if (p.isMc || isInvalidNpcPortrait(p)) return false;
-        if (p.imageData && p.imageData.trim() && !isMzstaticAlbumCoverUrl(p.imageData)) {
-          return false;
-        }
-        const k = normalizeCharacterKey(p.name);
-        return Boolean(k && !autoFetchedNpcKeysRef.current.has(k));
-      })
-      .map((p) => p.name.trim())
-      .filter(Boolean);
-
-    if (missingNames.length === 0 || bgNpcAvatarFetchRunningRef.current) return;
 
     let cancelled = false;
+    const delayMs = activeUtility === 'portraits' ? 40 : 320;
     const timer = window.setTimeout(() => {
-      if (cancelled || bgNpcAvatarFetchRunningRef.current) return;
+      if (cancelled) return;
+      const curState = chatAppStateRef.current;
+      const curBank = curState.portraitBank;
+      const curPhone = curState.showbizPhone || createDefaultShowbizPhoneState();
+
+      // Step 1: Asynchronous 2-way avatar copy (deduped per snapshot signature to prevent tab-switch stalls)
+      const bankSig = (curBank?.portraits || [])
+        .map((p) => `${p.id}:${p.imageData ? p.imageData.length : 0}:${p.imageData ? p.imageData.slice(0, 18) : ''}`)
+        .join('|');
+      const phoneAvatarEntries = Object.entries(curPhone.artistAvatarUrls || {});
+      const phoneSig = `${phoneAvatarEntries.length}:${curPhone.customMcAvatarData?.length || 0}:${(curPhone.contacts || []).filter((c) => Boolean(c.avatarData)).length}`;
+      const twoWaySig = `${bankSig}#${phoneSig}`;
+
+      let effectivePortraits = curBank?.portraits || [];
+      if (lastTwoWayAvatarSyncSigRef.current !== twoWaySig) {
+        lastTwoWayAvatarSyncSigRef.current = twoWaySig;
+        const twoWay = syncAvatarsTwoWayBetweenPortraitBankAndPhone(
+          curBank,
+          curPhone,
+        );
+        effectivePortraits = twoWay.portraitBank.portraits || [];
+        if (twoWay.bankChanged) {
+          onUpdatePortraitBank(() => twoWay.portraitBank);
+        } else if (twoWay.phoneChanged && onUpdateShowbizPhone) {
+          onUpdateShowbizPhone(() => twoWay.phone);
+        }
+      }
+
+      // Step 2: Fetch real human portraits from Wikipedia (3/wave, 150ms) for NPC cards without a portrait
+      const missingNames = effectivePortraits
+        .filter((p) => {
+          if (p.isMc || isInvalidNpcPortrait(p)) return false;
+          if (p.imageData && p.imageData.trim() && !isMzstaticAlbumCoverUrl(p.imageData)) {
+            return false;
+          }
+          const k = normalizeCharacterKey(p.name);
+          return Boolean(k && !autoFetchedNpcKeysRef.current.has(k));
+        })
+        .map((p) => p.name.trim())
+        .filter(Boolean);
+
+      if (missingNames.length === 0 || bgNpcAvatarFetchRunningRef.current) return;
+
       bgNpcAvatarFetchRunningRef.current = true;
       const batch = missingNames.slice(0, 24);
       for (const n of batch) {
@@ -1791,7 +1843,7 @@ export const ChatView = memo(function ChatView({
       }).finally(() => {
         bgNpcAvatarFetchRunningRef.current = false;
       });
-    }, activeUtility === 'portraits' ? 120 : 600);
+    }, delayMs);
 
     return () => {
       cancelled = true;
@@ -1799,6 +1851,7 @@ export const ChatView = memo(function ChatView({
     };
   }, [
     isHydrated,
+    isViewActive,
     isGenerating,
     streamingText,
     activeUtility,
@@ -1989,14 +2042,31 @@ export const ChatView = memo(function ChatView({
   useLayoutEffect(() => {
     hydrateSavedPageScrollPositions();
 
+    const wasViewActive = prevViewActiveRef.current;
+    prevViewActiveRef.current = isViewActive;
+
     const wasUtilityOpen = prevUtilityOpenRef.current;
     prevUtilityOpenRef.current = isUtilityScreenOpen;
 
-    if (isUtilityScreenOpen) {
+    if (wasViewActive && !isViewActive) {
+      const key = activePageScrollKeyRef.current;
+      if (
+        key &&
+        !isRestoringScrollRef.current &&
+        activeUtilityRef.current === 'none'
+      ) {
+        savePageScrollPosition(key, getDocumentScrollY(), true);
+      }
+      invalidateActiveRestore();
       return;
     }
 
-    const returningFromUtility = wasUtilityOpen && !isUtilityScreenOpen;
+    if (!isViewActive || isUtilityScreenOpen) {
+      return;
+    }
+
+    const returningFromUtility =
+      (wasUtilityOpen && !isUtilityScreenOpen) || (!wasViewActive && isViewActive);
     const prevKey = prevPageScrollKeyRef.current;
     const prevLen = prevTurnsLengthRef.current;
     const currentTurns = turnsRef.current;
@@ -2200,6 +2270,7 @@ export const ChatView = memo(function ChatView({
     safePage,
     turns.length,
     isUtilityScreenOpen,
+    isViewActive,
     invalidateActiveRestore,
   ]);
 
@@ -3421,6 +3492,7 @@ export const ChatView = memo(function ChatView({
   );
 
   const mvuSessionGallery = useMemo<MvuSessionImageOption[]>(() => {
+    if (!mvuOpen) return [];
     const list: MvuSessionImageOption[] = [];
     const seen = new Set<string>();
     const pushUnique = (item: MvuSessionImageOption) => {
@@ -3482,7 +3554,7 @@ export const ChatView = memo(function ChatView({
     }
 
     return list;
-  }, [portraitBank?.portraits, turns]);
+  }, [mvuOpen, portraitBank?.portraits, turns]);
 
   const handleUpdateMvuPortrait = useCallback(
     (nextPortrait: string | null) => {
@@ -5143,7 +5215,7 @@ export const ChatView = memo(function ChatView({
                   </button>
                 )}
 
-                {/* Quick 1-tap Prose Length Toggle (Gọn nhịp ~1.800–2.100 chữ / Trường thiên 3.000–4.000 chữ) */}
+                {/* Quick 1-tap Prose Length Toggle (Thon gọn 1200 - 2000 từ / Trường thiên 3200 - 4200 từ) */}
                 {!zenMode && onToggleLongProse && (
                   <button
                     type="button"
@@ -5151,13 +5223,13 @@ export const ChatView = memo(function ChatView({
                     onClick={onToggleLongProse}
                     title={
                       longProseEnabled
-                        ? 'Độ dài chính văn: Trường thiên (3.000–4.000 chữ) — bấm để chuyển về Gọn nhịp (~1.800–2.100 chữ)'
-                        : 'Độ dài chính văn: Gọn nhịp (~1.800–2.100 chữ) — bấm để bật Trường thiên (3.000–4.000 chữ)'
+                        ? 'Độ dài chính văn: Trường thiên (3200 - 4200 từ) — bấm để chuyển về Thon gọn (1200 - 2000 từ)'
+                        : 'Độ dài chính văn: Thon gọn (1200 - 2000 từ) — bấm để bật Trường thiên (3200 - 4200 từ)'
                     }
                     aria-label={
                       longProseEnabled
                         ? 'Độ dài chính văn đang bật Trường thiên'
-                        : 'Độ dài chính văn đang ở Gọn nhịp'
+                        : 'Độ dài chính văn đang ở Thon gọn'
                     }
                     className={`inline-flex min-h-[38px] sm:min-h-[36px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-2.5 sm:px-3 text-xs font-semibold ring-1 ring-inset transition-colors active:scale-[0.98] whitespace-nowrap ${
                       longProseEnabled
@@ -5170,7 +5242,7 @@ export const ChatView = memo(function ChatView({
                     ) : (
                       <FileText className="h-3.5 w-3.5 shrink-0 text-slate-300" />
                     )}
-                    <span>{longProseEnabled ? 'Trường thiên' : 'Gọn nhịp'}</span>
+                    <span>{longProseEnabled ? 'Trường thiên' : 'Thon gọn'}</span>
                   </button>
                 )}
               </div>
@@ -5205,7 +5277,7 @@ export const ChatView = memo(function ChatView({
                         className="absolute right-0 top-full z-40 mt-2 w-[min(324px,calc(100vw-2rem))] rounded-2xl bg-[#162134]/98 p-2 ring-1 ring-white/[0.10] shadow-xl"
                       >
                         <div className="space-y-1">
-                          {/* Độ dài chính văn — Gạt nhanh Gọn nhịp / Trường thiên */}
+                          {/* Độ dài chính văn — Gạt nhanh Thon gọn / Trường thiên */}
                           {onToggleLongProse && (
                             <>
                               <button
@@ -5235,13 +5307,13 @@ export const ChatView = memo(function ChatView({
                                             : 'text-slate-400'
                                         }`}
                                       >
-                                        · {longProseEnabled ? 'Trường thiên' : 'Gọn nhịp'}
+                                        · {longProseEnabled ? 'Trường thiên' : 'Thon gọn'}
                                       </span>
                                     </div>
                                     <div className="truncate text-[10.5px] text-slate-400 tabular-nums">
                                       {longProseEnabled
-                                        ? '3.000–4.000 chữ · Sâu tâm lý, chiêu thức & Lorebook'
-                                        : '~1.800–2.100 chữ · Nhịp nhanh, gọn ý & ổn định'}
+                                        ? '3200 - 4200 từ · Sâu tâm lý, chiêu thức & Lorebook'
+                                        : '1200 - 2000 từ · Nhịp nhanh, gọn ý & ổn định'}
                                     </div>
                                   </div>
                                 </div>
@@ -6699,6 +6771,7 @@ export const ChatView = memo(function ChatView({
           turn={currentTurn}
           safePage={safePage}
           totalTurns={turns.length}
+          isRecentFullTurn={safePage >= Math.max(0, turns.length - 3)}
           storyCardSurfaceClass={storyCardSurfaceClass}
           zenMode={zenMode}
           isEditingUser={editingUserIdx === safePage}
@@ -7575,7 +7648,7 @@ export const ChatView = memo(function ChatView({
         )}
 
       {/* MVU đa thể loại (Kiếm Hiệp / Tiên Hiệp / One Piece / Showbiz) */}
-      {mvuEligibility.eligible && (
+      {mvuEligibility.eligible && mvuOpen && (
         <MvuPanelModal
           open={mvuOpen}
           onClose={() => setMvuOpen(false)}
@@ -7628,7 +7701,7 @@ export const ChatView = memo(function ChatView({
         />
       )}
 
-      {activeLkPrismPack && (
+      {activeLkPrismPack && kgStudioOpen && (
         <KinhGioiStudioModal
           open={kgStudioOpen}
           onClose={() => setKgStudioOpen(false)}

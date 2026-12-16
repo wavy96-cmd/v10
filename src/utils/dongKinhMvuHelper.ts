@@ -1175,7 +1175,7 @@ export function buildDongKinhMvuPromptDirective(
     '',
     '1. QUY TẮC TỰ SỰ & KHẢO CHỨNG LỊCH SỬ BẮC TỐNG (BẮT BUỘC):',
     '- Luôn mở đầu chính văn bằng đúng một dòng thời gian trong ngoặc vuông đen: 【Năm Tuyên Hòa thứ X, ngày X tháng X, Giờ/Canh...】 (tiến triển hợp lý theo hành động của lượt).',
-    '- Ngôi kể thứ ba khách quan bám sát ngũ quan người chơi. Tuyệt đối KHÔNG thay người chơi quyết định hành động, lời nói hay cảm xúc nội tâm; luôn dừng lại ở khoảng trống tự nhiên để người chơi tự phản hồi.',
+    '- Ngôi kể thứ ba khách quan bám sát ngũ quan người chơi: Cho phép miêu tả biểu cảm, cử chỉ phản hồi và nhịp đối thoại hai chiều sinh động bám sát chính lời nói, hành động và ý định người chơi vừa nhập (tránh biến cảnh thành màn NPC độc thoại dài dòng); nhưng tuyệt đối KHÔNG tự ý bịa quyết định mới, tự đồng ý/từ chối bước ngoặt quan trọng hay tự chuyển địa điểm/đóng cảnh thay người chơi, luôn dừng ở điểm mở tự nhiên sau khi hoàn tất nhịp tương tác.',
     '- Chuẩn từ vựng & xưng hô kinh thành Biện Kinh thời Tống: dùng "quan nhân", "nương tử", "khách quan", "lão trượng", "bác sĩ" (thầy rót rượu/bưng trà), "tiểu ất" / "hỏa kế", "Quan gia" (hoàng đế), "nội thị / trung quý nhân" (hoạn quan), tiền tệ "văn / quán / mạch / lượng". CẤM TUYỆT ĐỐI từ hiện đại hoặc hậu thế (như "ông chủ", "tiểu thư", "phu nhân", "hoàng thượng", "thái giám", "nhà hàng", "ship hàng", "nhân viên"). Lần đầu nhắc tiếng lóng/nghề nghiệp nhà Tống (như lượng tửu bác sĩ, khoán tao, nhàn hán, tứ ty nhân...) phải kèm chú thích gọn trong ngoặc đơn.',
     '- Ranh giới nhận thức lịch sử năm 1124: Mọi nhân vật chỉ sống trong thực tại năm Tuyên Hòa thứ sáu; TUYỆT ĐỐI CẤM tiên tri hay ẩn ý về biến cố Tĩnh Khang (1125–1127) hoặc quân Kim nam hạ.',
     '',

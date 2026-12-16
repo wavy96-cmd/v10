@@ -14,6 +14,15 @@ import {
   sanitizeNpcFieldText,
 } from './characterUtils';
 
+export const LONG_PROSE_TARGET_LENGTH = '3200 - 4200 từ';
+export const COMPACT_PROSE_TARGET_LENGTH = '1200 - 2000 từ';
+
+export function getTargetLengthForProseMode(longProseEnabled: boolean): string {
+  return longProseEnabled
+    ? LONG_PROSE_TARGET_LENGTH
+    : COMPACT_PROSE_TARGET_LENGTH;
+}
+
 export const DEFAULT_GENERIC_ENTITIES_NOTE =
   'Bối cảnh hiện đại, nhịp kể chậm rãi, chi tiết; tên và xưng hô do AI tự quyết định hoặc theo ngữ cảnh người dùng.';
 
@@ -79,12 +88,12 @@ export function normalizeContextConfig(
   const base: ContextConfig = fallback
     ? {
         historyTurns: Math.max(1, Math.min(100, Number(fallback.historyTurns) || 12)),
-        targetLength: fallback.targetLength || '900 - 1800 từ',
+        targetLength: fallback.targetLength || COMPACT_PROSE_TARGET_LENGTH,
         entitiesNote: fallback.entitiesNote ?? DEFAULT_GENERIC_ENTITIES_NOTE,
       }
     : {
         historyTurns: 12,
-        targetLength: '900 - 1800 từ',
+        targetLength: COMPACT_PROSE_TARGET_LENGTH,
         entitiesNote: DEFAULT_GENERIC_ENTITIES_NOTE,
       };
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -29,6 +29,7 @@ import type {
   PresetGroupId,
   PresetModule,
   SillyTavernPresetPack,
+  SillyTavernPromptItem,
   SillyTavernPromptRole,
   StoryImageConfig,
   TawaPreset,
@@ -496,7 +497,259 @@ function getPresetSummary(mod: PresetModule): string {
   return singleLine ? singleLine.slice(0, 88) : 'Mô-đun tùy chỉnh.';
 }
 
-export function PresetView({
+interface StPromptDraftState {
+  name: string;
+  role: SillyTavernPromptRole;
+  content: string;
+}
+
+interface StPromptItemRowProps {
+  packId: string;
+  item: SillyTavernPromptItem;
+  idx: number;
+  isPromptExpanded: boolean;
+  draft: StPromptDraftState | null;
+  onOpenEditor: (
+    packId: string,
+    identifier: string,
+    item: SillyTavernPromptItem,
+  ) => void;
+  onToggleEnabled: (packId: string, identifier: string) => void;
+  onChangeDraft: (
+    updater: (prev: StPromptDraftState | null) => StPromptDraftState | null,
+  ) => void;
+  onCloseEditor: () => void;
+  onSaveDraft: (packId: string, identifier: string) => void;
+}
+
+const StPromptItemRow = memo(function StPromptItemRow({
+  packId,
+  item,
+  idx,
+  isPromptExpanded,
+  draft,
+  onOpenEditor,
+  onToggleEnabled,
+  onChangeDraft,
+  onCloseEditor,
+  onSaveDraft,
+}: StPromptItemRowProps) {
+  const isEmptyMarker = Boolean(item.isMarker) && !item.content.trim();
+  const itemLen = item.content.trim().length;
+  const itemTokens = useMemo(
+    () => (isEmptyMarker ? 0 : estimateTextTokens(item.content)),
+    [isEmptyMarker, item.content],
+  );
+  const draftTokens = useMemo(
+    () =>
+      isPromptExpanded && draft ? estimateTextTokens(draft.content) : 0,
+    [isPromptExpanded, draft],
+  );
+
+  if (isEmptyMarker) {
+    return (
+      <div className="flex items-center gap-2 rounded-lg bg-white/[0.025] px-3 py-1.5 text-[11px] text-slate-500">
+        <span className="font-mono text-[10px] text-slate-600 tabular-nums">
+          #{idx + 1}
+        </span>
+        <span className="truncate font-medium text-slate-400">
+          — {item.name} —
+        </span>
+      </div>
+    );
+  }
+
+  const roleBadgeClass =
+    item.role === 'user'
+      ? 'bg-sky-500/18 text-sky-200 ring-sky-400/30'
+      : item.role === 'assistant'
+        ? 'bg-amber-500/18 text-amber-200 ring-amber-400/30'
+        : 'bg-slate-500/20 text-slate-300 ring-white/10';
+  const roleShort =
+    item.role === 'user'
+      ? 'USER'
+      : item.role === 'assistant'
+        ? 'AST'
+        : 'SYS';
+
+  return (
+    <div
+      className={`rounded-xl ring-1 transition-colors ${
+        item.enabled
+          ? 'bg-[#121e32]/90 ring-white/[0.1]'
+          : 'bg-[#0b1322]/70 ring-white/[0.05] opacity-75'
+      }`}
+    >
+      <div className="flex items-center gap-2 px-3 py-2">
+        <button
+          type="button"
+          onClick={() => onOpenEditor(packId, item.identifier, item)}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+        >
+          <span className="w-6 shrink-0 font-mono text-[10px] text-slate-500 tabular-nums">
+            #{idx + 1}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                className={`truncate text-xs font-semibold ${
+                  item.enabled ? 'text-slate-100' : 'text-slate-400'
+                }`}
+              >
+                {item.name}
+              </span>
+              <span
+                className={`rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide ring-1 ring-inset ${roleBadgeClass}`}
+              >
+                {roleShort}
+              </span>
+              <span
+                className={`text-[10px] tabular-nums ${
+                  itemLen > 1500
+                    ? 'font-semibold text-amber-300'
+                    : 'text-slate-500'
+                }`}
+              >
+                ~{itemTokens.toLocaleString('vi-VN')} tok
+              </span>
+            </div>
+            {!isPromptExpanded && item.content.trim() && (
+              <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                {item.content.replace(/\s+/g, ' ').trim().slice(0, 96)}
+              </p>
+            )}
+          </div>
+        </button>
+
+        {/* Per-item Enable/Disable Switch */}
+        <button
+          type="button"
+          role="switch"
+          aria-checked={item.enabled}
+          aria-label={`${item.enabled ? 'Tắt' : 'Bật'} mục ${item.name}`}
+          onClick={() => onToggleEnabled(packId, item.identifier)}
+          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+            item.enabled ? 'bg-emerald-500/80' : 'bg-slate-700/90'
+          }`}
+        >
+          <span
+            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+              item.enabled ? 'translate-x-6' : 'translate-x-1'
+            }`}
+          />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onOpenEditor(packId, item.identifier, item)}
+          aria-label={`Xem hoặc sửa nội dung ${item.name}`}
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-white/[0.07] hover:text-slate-100"
+        >
+          {isPromptExpanded ? (
+            <ChevronUp className="h-4 w-4" />
+          ) : (
+            <ChevronDown className="h-4 w-4" />
+          )}
+        </button>
+      </div>
+
+      {/* Inline Content Viewer / Editor */}
+      {isPromptExpanded && draft && (
+        <div className="space-y-2.5 border-t border-white/[0.07] bg-[#08101d]/90 p-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_140px]">
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                Tên mục
+              </label>
+              <input
+                type="text"
+                value={draft.name}
+                onChange={(e) =>
+                  onChangeDraft((prev) =>
+                    prev ? { ...prev, name: e.target.value } : prev,
+                  )
+                }
+                className="min-h-[36px] w-full rounded-lg bg-[#0d1729] px-2.5 text-xs text-slate-100 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-slate-400">
+                Vai trò (Role)
+              </label>
+              <select
+                value={draft.role}
+                onChange={(e) =>
+                  onChangeDraft((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          role: e.target.value as SillyTavernPromptRole,
+                        }
+                      : prev,
+                  )
+                }
+                className="min-h-[36px] w-full rounded-lg bg-[#0d1729] px-2.5 text-xs text-slate-100 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
+              >
+                <option value="system">system</option>
+                <option value="user">user</option>
+                <option value="assistant">assistant</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+              <span>
+                Nội dung Prompt (tự thay{' '}
+                <code className="text-emerald-300">{'{{user}}'}</code> &amp;{' '}
+                <code className="text-emerald-300">{'{{char}}'}</code>)
+              </span>
+              <span className="tabular-nums text-slate-500">
+                {draft.content.length.toLocaleString('vi-VN')} ký tự · ~
+                {draftTokens.toLocaleString('vi-VN')} tok
+              </span>
+            </div>
+            <textarea
+              value={draft.content}
+              onChange={(e) =>
+                onChangeDraft((prev) =>
+                  prev ? { ...prev, content: e.target.value } : prev,
+                )
+              }
+              rows={7}
+              className="w-full rounded-xl bg-[#0d1729] p-2.5 font-mono text-[11px] leading-relaxed text-slate-100 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="max-w-[200px] truncate font-mono text-[10px] text-slate-500">
+              id: {item.identifier}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onCloseEditor}
+                className="min-h-[34px] rounded-lg bg-white/[0.06] px-3 text-xs font-medium text-slate-300 hover:bg-white/[0.1]"
+              >
+                Đóng
+              </button>
+              <button
+                type="button"
+                onClick={() => onSaveDraft(packId, item.identifier)}
+                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-emerald-500/25 px-3 text-xs font-semibold text-emerald-100 ring-1 ring-inset ring-emerald-400/40 hover:bg-emerald-500/35"
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>Lưu mục này</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+});
+
+export const PresetView = memo(function PresetView({
   tawaPreset,
   storyImageConfig,
   onUpdateStoryImageConfig,
@@ -551,14 +804,11 @@ export function PresetView({
   const [stFilterMode, setStFilterMode] = useState<
     'all' | 'enabled' | 'disabled' | 'long'
   >('all');
+  const [stVisibleLimit, setStVisibleLimit] = useState<number>(40);
   const [expandedStPromptKey, setExpandedStPromptKey] = useState<string | null>(
     null,
   );
-  const [stPromptDraft, setStPromptDraft] = useState<{
-    name: string;
-    role: SillyTavernPromptRole;
-    content: string;
-  } | null>(null);
+  const [stPromptDraft, setStPromptDraft] = useState<StPromptDraftState | null>(null);
   const [renamingStPackId, setRenamingStPackId] = useState<string | null>(null);
   const [renamingStPackName, setRenamingStPackName] = useState('');
   const [confirmDeleteStPackId, setConfirmDeleteStPackId] = useState<
@@ -1135,20 +1385,36 @@ export function PresetView({
     });
   };
 
-  const handleToggleStPromptEnabled = (packId: string, identifier: string) => {
-    const nextPacks = stPacks.map((pack) => {
-      if (pack.id !== packId) return pack;
-      return {
-        ...pack,
-        prompts: pack.prompts.map((item) =>
-          item.identifier === identifier && !item.isMarker
-            ? { ...item, enabled: !item.enabled }
-            : item,
-        ),
-      };
-    });
-    persistStPacks(nextPacks, activeStPackId, { silent: true });
-  };
+  const stPacksRef = useRef(stPacks);
+  stPacksRef.current = stPacks;
+  const activeStPackIdRef = useRef(activeStPackId);
+  activeStPackIdRef.current = activeStPackId;
+  const expandedStPromptKeyRef = useRef(expandedStPromptKey);
+  expandedStPromptKeyRef.current = expandedStPromptKey;
+  const stPromptDraftRef = useRef(stPromptDraft);
+  stPromptDraftRef.current = stPromptDraft;
+  const persistStPacksRef = useRef(persistStPacks);
+  persistStPacksRef.current = persistStPacks;
+
+  const handleToggleStPromptEnabled = useCallback(
+    (packId: string, identifier: string) => {
+      const nextPacks = stPacksRef.current.map((pack) => {
+        if (pack.id !== packId) return pack;
+        return {
+          ...pack,
+          prompts: pack.prompts.map((item) =>
+            item.identifier === identifier && !item.isMarker
+              ? { ...item, enabled: !item.enabled }
+              : item,
+          ),
+        };
+      });
+      persistStPacksRef.current(nextPacks, activeStPackIdRef.current, {
+        silent: true,
+      });
+    },
+    [],
+  );
 
   const handleBulkToggleStPrompts = (
     packId: string,
@@ -1190,50 +1456,62 @@ export function PresetView({
     persistStPacks(nextPacks, activeStPackId, { message: label });
   };
 
-  const handleOpenStPromptEditor = (
-    packId: string,
-    identifier: string,
-    item: { name: string; role: SillyTavernPromptRole; content: string },
-  ) => {
-    const key = `${packId}::${identifier}`;
-    if (expandedStPromptKey === key) {
-      setExpandedStPromptKey(null);
-      setStPromptDraft(null);
-      return;
-    }
-    setExpandedStPromptKey(key);
-    setStPromptDraft({
-      name: item.name,
-      role: item.role,
-      content: item.content,
-    });
-  };
+  const handleOpenStPromptEditor = useCallback(
+    (
+      packId: string,
+      identifier: string,
+      item: { name: string; role: SillyTavernPromptRole; content: string },
+    ) => {
+      const key = `${packId}::${identifier}`;
+      if (expandedStPromptKeyRef.current === key) {
+        setExpandedStPromptKey(null);
+        setStPromptDraft(null);
+        return;
+      }
+      setExpandedStPromptKey(key);
+      setStPromptDraft({
+        name: item.name,
+        role: item.role,
+        content: item.content,
+      });
+    },
+    [],
+  );
 
-  const handleSaveStPromptDraft = (packId: string, identifier: string) => {
-    if (!stPromptDraft) return;
-    const cleanName = stPromptDraft.name.trim() || 'Mục Prompt';
-    const nextPacks = stPacks.map((pack) => {
-      if (pack.id !== packId) return pack;
-      return {
-        ...pack,
-        prompts: pack.prompts.map((item) =>
-          item.identifier === identifier
-            ? {
-                ...item,
-                name: cleanName.slice(0, 140),
-                role: stPromptDraft.role,
-                content: stPromptDraft.content,
-              }
-            : item,
-        ),
-      };
-    });
-    persistStPacks(nextPacks, activeStPackId, {
-      message: `Đã lưu thay đổi mục "${cleanName}".`,
-    });
+  const handleCloseStPromptEditor = useCallback(() => {
     setExpandedStPromptKey(null);
     setStPromptDraft(null);
-  };
+  }, []);
+
+  const handleSaveStPromptDraft = useCallback(
+    (packId: string, identifier: string) => {
+      const currentDraft = stPromptDraftRef.current;
+      if (!currentDraft) return;
+      const cleanName = currentDraft.name.trim() || 'Mục Prompt';
+      const nextPacks = stPacksRef.current.map((pack) => {
+        if (pack.id !== packId) return pack;
+        return {
+          ...pack,
+          prompts: pack.prompts.map((item) =>
+            item.identifier === identifier
+              ? {
+                  ...item,
+                  name: cleanName.slice(0, 140),
+                  role: currentDraft.role,
+                  content: currentDraft.content,
+                }
+              : item,
+          ),
+        };
+      });
+      persistStPacksRef.current(nextPacks, activeStPackIdRef.current, {
+        message: `Đã lưu thay đổi mục "${cleanName}".`,
+      });
+      setExpandedStPromptKey(null);
+      setStPromptDraft(null);
+    },
+    [],
+  );
 
   const handleSaveStPackRename = (packId: string) => {
     const trimmed = renamingStPackName.trim();
@@ -2555,6 +2833,7 @@ export function PresetView({
                               setStPromptDraft(null);
                               setStSearchQuery('');
                               setStFilterMode('all');
+                              setStVisibleLimit(40);
                             }}
                             aria-expanded={isPackExpanded}
                             className={`inline-flex min-h-[36px] items-center justify-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
@@ -2667,7 +2946,10 @@ export function PresetView({
                                 <button
                                   key={f.id}
                                   type="button"
-                                  onClick={() => setStFilterMode(f.id)}
+                                  onClick={() => {
+                                    setStFilterMode(f.id);
+                                    setStVisibleLimit(40);
+                                  }}
                                   className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-semibold transition-colors tabular-nums ${
                                     stFilterMode === f.id
                                       ? 'bg-sky-500/22 text-sky-100 ring-1 ring-inset ring-sky-400/40'
@@ -2711,272 +2993,80 @@ export function PresetView({
                           </div>
                         </div>
 
-                        {/* Prompt Items List */}
+                        {/* Prompt Items List (paginated & memoized per row to avoid lag with large ST packs) */}
                         {visibleItems.length === 0 ? (
                           <p className="py-4 text-center text-xs text-slate-500">
                             Không có mục prompt nào khớp bộ lọc hiện tại.
                           </p>
                         ) : (
-                          <div className="max-h-[460px] space-y-1.5 overflow-y-auto pr-0.5">
-                            {visibleItems.map(({ item, idx }) => {
-                              const promptKey = `${pack.id}::${item.identifier}`;
-                              const isPromptExpanded =
-                                expandedStPromptKey === promptKey;
-                              const isEmptyMarker =
-                                Boolean(item.isMarker) && !item.content.trim();
-                              const itemLen = item.content.trim().length;
-                              const itemTokens = estimateTextTokens(item.content);
-
-                              if (isEmptyMarker) {
-                                return (
-                                  <div
-                                    key={promptKey}
-                                    className="flex items-center gap-2 rounded-lg bg-white/[0.025] px-3 py-1.5 text-[11px] text-slate-500"
-                                  >
-                                    <span className="font-mono text-[10px] text-slate-600 tabular-nums">
-                                      #{idx + 1}
-                                    </span>
-                                    <span className="truncate font-medium text-slate-400">
-                                      — {item.name} —
-                                    </span>
-                                  </div>
-                                );
-                              }
-
-                              const roleBadgeClass =
-                                item.role === 'user'
-                                  ? 'bg-sky-500/18 text-sky-200 ring-sky-400/30'
-                                  : item.role === 'assistant'
-                                    ? 'bg-amber-500/18 text-amber-200 ring-amber-400/30'
-                                    : 'bg-slate-500/20 text-slate-300 ring-white/10';
-                              const roleShort =
-                                item.role === 'user'
-                                  ? 'USER'
-                                  : item.role === 'assistant'
-                                    ? 'AST'
-                                    : 'SYS';
-
-                              return (
-                                <div
-                                  key={promptKey}
-                                  className={`rounded-xl ring-1 transition-colors ${
-                                    item.enabled
-                                      ? 'bg-[#121e32]/90 ring-white/[0.1]'
-                                      : 'bg-[#0b1322]/70 ring-white/[0.05] opacity-75'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2 px-3 py-2">
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleOpenStPromptEditor(
-                                          pack.id,
-                                          item.identifier,
-                                          item,
-                                        )
-                                      }
-                                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                                    >
-                                      <span className="w-6 shrink-0 font-mono text-[10px] text-slate-500 tabular-nums">
-                                        #{idx + 1}
-                                      </span>
-                                      <div className="min-w-0 flex-1">
-                                        <div className="flex flex-wrap items-center gap-1.5">
-                                          <span
-                                            className={`truncate text-xs font-semibold ${
-                                              item.enabled
-                                                ? 'text-slate-100'
-                                                : 'text-slate-400'
-                                            }`}
-                                          >
-                                            {item.name}
-                                          </span>
-                                          <span
-                                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide ring-1 ring-inset ${roleBadgeClass}`}
-                                          >
-                                            {roleShort}
-                                          </span>
-                                          <span
-                                            className={`text-[10px] tabular-nums ${
-                                              itemLen > 1500
-                                                ? 'font-semibold text-amber-300'
-                                                : 'text-slate-500'
-                                            }`}
-                                          >
-                                            ~{itemTokens.toLocaleString('vi-VN')} tok
-                                          </span>
-                                        </div>
-                                        {!isPromptExpanded && item.content.trim() && (
-                                          <p className="mt-0.5 truncate text-[11px] text-slate-500">
-                                            {item.content
-                                              .replace(/\s+/g, ' ')
-                                              .trim()
-                                              .slice(0, 96)}
-                                          </p>
-                                        )}
-                                      </div>
-                                    </button>
-
-                                    {/* Per-item Enable/Disable Switch */}
-                                    <button
-                                      type="button"
-                                      role="switch"
-                                      aria-checked={item.enabled}
-                                      aria-label={`${item.enabled ? 'Tắt' : 'Bật'} mục ${item.name}`}
-                                      onClick={() =>
-                                        handleToggleStPromptEnabled(
-                                          pack.id,
-                                          item.identifier,
-                                        )
-                                      }
-                                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
-                                        item.enabled
-                                          ? 'bg-emerald-500/80'
-                                          : 'bg-slate-700/90'
-                                      }`}
-                                    >
-                                      <span
-                                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                                          item.enabled
-                                            ? 'translate-x-6'
-                                            : 'translate-x-1'
-                                        }`}
+                          (() => {
+                            const shouldLimit =
+                              !normalizedQuery && visibleItems.length > stVisibleLimit;
+                            const displayedVisibleItems = shouldLimit
+                              ? visibleItems.slice(0, stVisibleLimit)
+                              : visibleItems;
+                            const remainingCount =
+                              visibleItems.length - displayedVisibleItems.length;
+                            return (
+                              <div className="space-y-2">
+                                <div className="max-h-[460px] space-y-1.5 overflow-y-auto pr-0.5">
+                                  {displayedVisibleItems.map(({ item, idx }) => {
+                                    const promptKey = `${pack.id}::${item.identifier}`;
+                                    const isPromptExpanded =
+                                      expandedStPromptKey === promptKey;
+                                    return (
+                                      <StPromptItemRow
+                                        key={promptKey}
+                                        packId={pack.id}
+                                        item={item}
+                                        idx={idx}
+                                        isPromptExpanded={isPromptExpanded}
+                                        draft={
+                                          isPromptExpanded ? stPromptDraft : null
+                                        }
+                                        onOpenEditor={handleOpenStPromptEditor}
+                                        onToggleEnabled={
+                                          handleToggleStPromptEnabled
+                                        }
+                                        onChangeDraft={setStPromptDraft}
+                                        onCloseEditor={handleCloseStPromptEditor}
+                                        onSaveDraft={handleSaveStPromptDraft}
                                       />
-                                    </button>
-
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleOpenStPromptEditor(
-                                          pack.id,
-                                          item.identifier,
-                                          item,
-                                        )
-                                      }
-                                      aria-label={`Xem hoặc sửa nội dung ${item.name}`}
-                                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-white/[0.07] hover:text-slate-100"
-                                    >
-                                      {isPromptExpanded ? (
-                                        <ChevronUp className="h-4 w-4" />
-                                      ) : (
-                                        <ChevronDown className="h-4 w-4" />
-                                      )}
-                                    </button>
-                                  </div>
-
-                                  {/* Inline Content Viewer / Editor */}
-                                  {isPromptExpanded && stPromptDraft && (
-                                    <div className="border-t border-white/[0.07] bg-[#08101d]/90 p-3 space-y-2.5">
-                                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_140px]">
-                                        <div>
-                                          <label className="mb-1 block text-[11px] font-medium text-slate-400">
-                                            Tên mục
-                                          </label>
-                                          <input
-                                            type="text"
-                                            value={stPromptDraft.name}
-                                            onChange={(e) =>
-                                              setStPromptDraft((prev) =>
-                                                prev
-                                                  ? { ...prev, name: e.target.value }
-                                                  : prev,
-                                              )
-                                            }
-                                            className="min-h-[36px] w-full rounded-lg bg-[#0d1729] px-2.5 text-xs text-slate-100 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
-                                          />
-                                        </div>
-                                        <div>
-                                          <label className="mb-1 block text-[11px] font-medium text-slate-400">
-                                            Vai trò (Role)
-                                          </label>
-                                          <select
-                                            value={stPromptDraft.role}
-                                            onChange={(e) =>
-                                              setStPromptDraft((prev) =>
-                                                prev
-                                                  ? {
-                                                      ...prev,
-                                                      role: e.target
-                                                        .value as SillyTavernPromptRole,
-                                                    }
-                                                  : prev,
-                                              )
-                                            }
-                                            className="min-h-[36px] w-full rounded-lg bg-[#0d1729] px-2.5 text-xs text-slate-100 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
-                                          >
-                                            <option value="system">system</option>
-                                            <option value="user">user</option>
-                                            <option value="assistant">assistant</option>
-                                          </select>
-                                        </div>
-                                      </div>
-
-                                      <div>
-                                        <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-slate-400">
-                                          <span>
-                                            Nội dung Prompt (tự thay{' '}
-                                            <code className="text-emerald-300">{'{{user}}'}</code>{' '}
-                                            &amp;{' '}
-                                            <code className="text-emerald-300">{'{{char}}'}</code>)
-                                          </span>
-                                          <span className="tabular-nums text-slate-500">
-                                            {stPromptDraft.content.length.toLocaleString('vi-VN')} ký tự · ~
-                                            {estimateTextTokens(
-                                              stPromptDraft.content,
-                                            ).toLocaleString('vi-VN')}{' '}
-                                            tok
-                                          </span>
-                                        </div>
-                                        <textarea
-                                          value={stPromptDraft.content}
-                                          onChange={(e) =>
-                                            setStPromptDraft((prev) =>
-                                              prev
-                                                ? { ...prev, content: e.target.value }
-                                                : prev,
-                                            )
-                                          }
-                                          rows={7}
-                                          className="w-full rounded-xl bg-[#0d1729] p-2.5 font-mono text-[11px] leading-relaxed text-slate-100 ring-1 ring-white/[0.1] focus:outline-none focus:ring-sky-400/45"
-                                        />
-                                      </div>
-
-                                      <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <span className="font-mono text-[10px] text-slate-500 truncate max-w-[200px]">
-                                          id: {item.identifier}
-                                        </span>
-                                        <div className="flex items-center gap-2">
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              setExpandedStPromptKey(null);
-                                              setStPromptDraft(null);
-                                            }}
-                                            className="min-h-[34px] rounded-lg bg-white/[0.06] px-3 text-xs font-medium text-slate-300 hover:bg-white/[0.1]"
-                                          >
-                                            Đóng
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              handleSaveStPromptDraft(
-                                                pack.id,
-                                                item.identifier,
-                                              )
-                                            }
-                                            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-emerald-500/25 px-3 text-xs font-semibold text-emerald-100 ring-1 ring-inset ring-emerald-400/40 hover:bg-emerald-500/35"
-                                          >
-                                            <Save className="h-3.5 w-3.5" />
-                                            <span>Lưu mục này</span>
-                                          </button>
-                                        </div>
-                                      </div>
-                                    </div>
-                                  )}
+                                    );
+                                  })}
                                 </div>
-                              );
-                            })}
-                          </div>
+                                {remainingCount > 0 && (
+                                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/[0.03] px-3 py-2 text-[11px] text-slate-400">
+                                    <span className="tabular-nums">
+                                      Đang hiển thị {displayedVisibleItems.length}/
+                                      {visibleItems.length} mục (còn{' '}
+                                      {remainingCount} mục)
+                                    </span>
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setStVisibleLimit((n) => n + 60)
+                                        }
+                                        className="min-h-[30px] rounded-lg bg-sky-500/18 px-2.5 text-[11px] font-semibold text-sky-200 ring-1 ring-inset ring-sky-400/30 hover:bg-sky-500/28"
+                                      >
+                                        Hiển thị thêm (+60)
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setStVisibleLimit(visibleItems.length)
+                                        }
+                                        className="min-h-[30px] rounded-lg bg-white/[0.06] px-2.5 text-[11px] font-medium text-slate-300 hover:bg-white/[0.11]"
+                                      >
+                                        Hiện tất cả
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()
                         )}
                       </div>
                     )}
@@ -4572,4 +4662,4 @@ export function PresetView({
       )}
     </section>
   );
-}
+});

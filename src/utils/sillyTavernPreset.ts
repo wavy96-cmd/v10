@@ -720,17 +720,25 @@ export function estimateTextTokens(text: string): number {
   return Math.max(1, Math.ceil(len / 3.5));
 }
 
+const activePackTokensCache = new WeakMap<SillyTavernPresetPack, { promptsRef: SillyTavernPromptItem[]; tokens: number }>();
+
 export function estimateActivePackTokens(
   pack?: SillyTavernPresetPack | null,
 ): number {
   if (!pack || !Array.isArray(pack.prompts)) return 0;
+  const cached = activePackTokensCache.get(pack);
+  if (cached && cached.promptsRef === pack.prompts) {
+    return cached.tokens;
+  }
   let chars = 0;
   for (const p of pack.prompts) {
     if (p.enabled && !p.isMarker && p.content.trim()) {
       chars += p.content.trim().length;
     }
   }
-  return chars > 0 ? Math.ceil(chars / 3.5) : 0;
+  const tokens = chars > 0 ? Math.ceil(chars / 3.5) : 0;
+  activePackTokensCache.set(pack, { promptsRef: pack.prompts, tokens });
+  return tokens;
 }
 
 export interface SillyTavernMacroContext {
@@ -2298,6 +2306,29 @@ function applyRuleListInOrder(
 const CARD_REGEX_GENERATED_HTML_UI_RE =
   /<!DOCTYPE\b|<html[\s>]|<body[\s>]|<style\b|<script\b|<iframe\b[^>]*\bsrcdoc\s*=|<(?:div|section|article|main|form|button|input|select|textarea|table|dialog|details|fieldset)\b[^>]*>|\bonclick\s*=|\bonchange\s*=|\bonsubmit\s*=|\bdata-(?:modal|popup|tab|toggle|open|target|command|slash|send|step|fv)\s*=|```(?:html?|htm)\b/i;
 
+const ST_REGEX_RESULT_CACHE_MAX = 96;
+const stRegexResultCache = new Map<string, string>();
+const stCardDisplayCache = new Map<
+  string,
+  { text: string; transformedByCardRegex: boolean }
+>();
+
+function setBoundedCache<V>(map: Map<string, V>, key: string, value: V): void {
+  if (map.size >= ST_REGEX_RESULT_CACHE_MAX) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
+function buildRegexCacheSignature(
+  target: 'display' | 'prompt',
+  extraSig = '',
+): string {
+  const snap = liveArkContextProvider?.();
+  return `${regexStoreVersion}|${getTavernHelperVarsVersion()}|${target}|${snap?.playerName || ''}|${snap?.charName || ''}|${extraSig}`;
+}
+
 export function applyCardDisplayRegexFirst(
   text: string,
   cardRulesOverride?: SillyTavernRegexRule[] | null,
@@ -2317,6 +2348,17 @@ export function applyCardDisplayRegexFirst(
     };
   }
 
+  const cardRulesSig = Array.isArray(cardRulesOverride)
+    ? cardRulesOverride.map((r) => `${r.id}:${r.enabled ? 1 : 0}`).join(',')
+    : 'active';
+  const cacheKey = `${buildRegexCacheSignature('display', cardRulesSig)}|${input}`;
+  const cached = stCardDisplayCache.get(cacheKey);
+  if (cached) {
+    stCardDisplayCache.delete(cacheKey);
+    stCardDisplayCache.set(cacheKey, cached);
+    return cached;
+  }
+
   const afterCardRules = applyRuleListInOrder(
     input,
     'display',
@@ -2328,7 +2370,9 @@ export function applyCardDisplayRegexFirst(
 
   const globalRules = readStoredSillyTavernRegexRules();
   if (globalRules.length === 0) {
-    return { text: afterCardRules, transformedByCardRegex };
+    const res = { text: afterCardRules, transformedByCardRegex };
+    setBoundedCache(stCardDisplayCache, cacheKey, res);
+    return res;
   }
 
   const cardIds = new Set(effectiveCardRules.map((r) => r.id));
@@ -2340,17 +2384,21 @@ export function applyCardDisplayRegexFirst(
     return true;
   });
   if (remainingGlobals.length === 0) {
-    return { text: afterCardRules, transformedByCardRegex };
+    const res = { text: afterCardRules, transformedByCardRegex };
+    setBoundedCache(stCardDisplayCache, cacheKey, res);
+    return res;
   }
 
   const orderedGlobals = [
     ...remainingGlobals.filter((r) => r.id !== 'st_regex_kg_display_clean_hidden'),
     ...remainingGlobals.filter((r) => r.id === 'st_regex_kg_display_clean_hidden'),
   ];
-  return {
+  const res = {
     text: applyRuleListInOrder(afterCardRules, 'display', orderedGlobals),
     transformedByCardRegex,
   };
+  setBoundedCache(stCardDisplayCache, cacheKey, res);
+  return res;
 }
 
 export function applySillyTavernRegexRules(
@@ -2366,6 +2414,28 @@ export function applySillyTavernRegexRules(
   // never clobber card markup before the card's own rules match.
   if (!customRules && target === 'display' && activeCardRegexRules.length > 0) {
     return applyCardDisplayRegexFirst(input).text;
+  }
+
+  if (!customRules) {
+    const cacheKey = `${buildRegexCacheSignature(target)}|${input}`;
+    const cached = stRegexResultCache.get(cacheKey);
+    if (cached !== undefined) {
+      stRegexResultCache.delete(cacheKey);
+      stRegexResultCache.set(cacheKey, cached);
+      return cached;
+    }
+    const rules = getEffectiveSillyTavernRegexRules();
+    if (rules.length === 0) return input;
+    const orderedRules =
+      target === 'display'
+        ? [
+            ...rules.filter((r) => r.id !== 'st_regex_kg_display_clean_hidden'),
+            ...rules.filter((r) => r.id === 'st_regex_kg_display_clean_hidden'),
+          ]
+        : rules;
+    const result = applyRuleListInOrder(input, target, orderedRules);
+    setBoundedCache(stRegexResultCache, cacheKey, result);
+    return result;
   }
 
   const rules = getEffectiveSillyTavernRegexRules(customRules);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   BookMarked,
@@ -140,7 +140,7 @@ interface MemoryManagerPanelProps {
   onSelectCharacter?: (characterName: string) => void;
 }
 
-export function MemoryManagerPanel({
+export const MemoryManagerPanel = memo(function MemoryManagerPanel({
   memory,
   turns,
   turnCount,
@@ -2850,4 +2850,4 @@ export function MemoryManagerPanel({
       )}
     </div>
   );
-}
+});

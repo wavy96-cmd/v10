@@ -1081,7 +1081,7 @@ export const KinhGioiStudioModal = memo(function KinhGioiStudioModal({
                         flashNotice(
                           enabled
                             ? 'Đã tắt chế độ Chống cướp lời.'
-                            : 'Đã bật chế độ Chống cướp lời (cấm viết thay).',
+                            : 'Đã bật chế độ Chống cướp lời (cấm tự quyết định thay MC).',
                         );
                       }}
                       className={`flex min-h-[54px] w-full items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 text-left transition-colors active:scale-[0.99] ${
@@ -1096,7 +1096,7 @@ export const KinhGioiStudioModal = memo(function KinhGioiStudioModal({
                         </div>
                         <div className={`mt-0.5 text-[11px] ${enabled ? 'opacity-80' : theme.muted}`}>
                           {antiGodmodItem.desc ||
-                            'Cấm AI tự ý viết lời thoại hay hành động thay nhân vật chính'}
+                            'Cấm AI tự ý quyết định bước ngoặt hoặc chuyển cảnh thay MC, vẫn giữ đối thoại hai chiều tự nhiên'}
                         </div>
                       </div>
                       <span

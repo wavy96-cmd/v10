@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Brain,
@@ -58,6 +58,7 @@ import {
 import { prepareChatImageFile } from '../utils/chatImageUpload';
 import {
   buildSuggestedEntitiesNote,
+  COMPACT_PROSE_TARGET_LENGTH,
   detectEntitiesNoteMismatch,
 } from '../utils/contextNote';
 import {
@@ -301,7 +302,7 @@ interface ContextViewProps {
   onStopMemoryBackfill?: () => void;
 }
 
-export function ContextView({
+export const ContextView = memo(function ContextView({
   context,
   memory,
   memorySessionKey,
@@ -347,7 +348,7 @@ export function ContextView({
     String(context.historyTurns || 12),
   );
   const [targetLength, setTargetLength] = useState(
-    context.targetLength || '900 - 1800 từ',
+    context.targetLength || COMPACT_PROSE_TARGET_LENGTH,
   );
   const [entitiesNote, setEntitiesNote] = useState(context.entitiesNote || '');
   const [prevNoteBeforeSuggest, setPrevNoteBeforeSuggest] = useState<
@@ -589,7 +590,7 @@ export function ContextView({
 
   useEffect(() => {
     setHistoryTurns(String(context.historyTurns || 12));
-    setTargetLength(context.targetLength || '900 - 1800 từ');
+    setTargetLength(context.targetLength || COMPACT_PROSE_TARGET_LENGTH);
     setEntitiesNote(context.entitiesNote || '');
   }, [context]);
 
@@ -775,7 +776,7 @@ export function ContextView({
     );
     onSaveContext({
       historyTurns: parsedTurns,
-      targetLength: targetLength.trim() || '900 - 1800 từ',
+      targetLength: targetLength.trim() || COMPACT_PROSE_TARGET_LENGTH,
       entitiesNote,
     });
   };
@@ -793,7 +794,7 @@ export function ContextView({
     );
     onSaveContext({
       historyTurns: parsedTurns,
-      targetLength: targetLength.trim() || '900 - 1800 từ',
+      targetLength: targetLength.trim() || COMPACT_PROSE_TARGET_LENGTH,
       entitiesNote: suggestedEntitiesNote,
     });
   };
@@ -809,7 +810,7 @@ export function ContextView({
     );
     onSaveContext({
       historyTurns: parsedTurns,
-      targetLength: targetLength.trim() || '900 - 1800 từ',
+      targetLength: targetLength.trim() || COMPACT_PROSE_TARGET_LENGTH,
       entitiesNote: restored,
     });
   };
@@ -1991,4 +1992,4 @@ export function ContextView({
       )}
     </section>
   );
-}
+});

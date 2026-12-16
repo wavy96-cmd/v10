@@ -8306,10 +8306,39 @@ export const TurnAttachedImageItem = memo(function TurnAttachedImageItem({
   );
 });
 
+function buildLightweightPlainProseHtml(
+  rawText: string,
+  emptyPlaceholder = '(Chưa có nội dung)',
+): string {
+  const cleaned = stripTechnicalAiTags(String(rawText || ''))
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, ' ')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, ' ')
+    .replace(/<\/?(?:div|section|article|header|footer|aside|nav|table|thead|tbody|tr|td|th|details|summary|p|br|li|ul|ol|h[1-6]|blockquote)\b[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  if (!cleaned) {
+    return `<p class="text-slate-400 italic">${escapeHtml(emptyPlaceholder)}</p>`;
+  }
+
+  return cleaned
+    .split(/\n{2,}/)
+    .map((block) => block.trim())
+    .filter(Boolean)
+    .map(
+      (block) =>
+        `<p class="mb-3 last:mb-0 leading-[1.78]">${escapeHtml(block).replace(/\r?\n/g, '<br />')}</p>`,
+    )
+    .join('');
+}
+
 export interface ChatMessageProps {
   turn: Turn;
   safePage: number;
   totalTurns: number;
+  isRecentFullTurn?: boolean;
   storyCardSurfaceClass: string;
   zenMode: boolean;
   isEditingUser: boolean;
@@ -8398,6 +8427,7 @@ function areChatMessagePropsEqual(
     prev.turn === next.turn &&
     prev.safePage === next.safePage &&
     prev.totalTurns === next.totalTurns &&
+    prev.isRecentFullTurn === next.isRecentFullTurn &&
     prev.storyCardSurfaceClass === next.storyCardSurfaceClass &&
     prev.zenMode === next.zenMode &&
     prev.isEditingUser === next.isEditingUser &&
@@ -8438,6 +8468,7 @@ export const ChatMessage = memo(function ChatMessage({
   turn,
   safePage,
   totalTurns,
+  isRecentFullTurn = true,
   storyCardSurfaceClass,
   zenMode,
   isEditingUser,
@@ -8503,6 +8534,18 @@ export const ChatMessage = memo(function ChatMessage({
   const [localDraftExpanded, setLocalDraftExpanded] = useState(
     isStreamingCurrentPage ? isDraftExpanded : false,
   );
+  const [olderTurnFullRender, setOlderTurnFullRender] = useState(false);
+
+  const isFullRichRender =
+    isRecentFullTurn ||
+    olderTurnFullRender ||
+    isEditingAi ||
+    isStreamingCurrentPage ||
+    showRawTags;
+
+  useEffect(() => {
+    setOlderTurnFullRender(false);
+  }, [turn.id]);
 
   useEffect(() => {
     if (isStreamingCurrentPage) {
@@ -8579,6 +8622,9 @@ export const ChatMessage = memo(function ChatMessage({
 
   const regexFilteredMainText = useMemo(() => {
     if (showRawTags) return parsedAi.mainText;
+    if (!isFullRichRender) {
+      return sanitizeLeakedDisplayMarkers(stripTechnicalAiTags(parsedAi.mainText), true);
+    }
     const baseText =
       hasVarDependentCardContent || parsedAi.mainText.includes('{{')
         ? substituteDisplayCardMacros(
@@ -8603,6 +8649,7 @@ export const ChatMessage = memo(function ChatMessage({
   }, [
     parsedAi.mainText,
     showRawTags,
+    isFullRichRender,
     stRegexVersion,
     hasVarDependentCardContent,
     effectiveVarsVersion,
@@ -8616,7 +8663,9 @@ export const ChatMessage = memo(function ChatMessage({
   );
 
   const interactiveCardIframeHtml = useMemo<string | null>(() => {
-    if (showRawTags || isEditingAi || isStreamingCurrentPage) return null;
+    if (showRawTags || isEditingAi || isStreamingCurrentPage || !isFullRichRender) {
+      return null;
+    }
 
     const hasCardRules =
       (Array.isArray(cardRegexRules) && cardRegexRules.length > 0) ||
@@ -8705,17 +8754,10 @@ export const ChatMessage = memo(function ChatMessage({
     effectiveVarsVersion,
     stRegexVersion,
     isSillyTavernCard,
+    isFullRichRender,
     liveCardMacroNames,
     cardRegexRules,
   ]);
-
-  useEffect(() => {
-    const content = regexFilteredMainText || turn.assistant || '';
-    console.log('[CardRender]', {
-      hasIframe: Boolean(interactiveCardIframeHtml),
-      rawSnippet: content.slice(0, 300),
-    });
-  }, [interactiveCardIframeHtml, regexFilteredMainText, turn.assistant]);
 
   // Detect Kính Giới V2.1 (lkp-*) HTML/CSS produced by SillyTavern Regex
   // Extract legacy [Thế giới song song] & ALL Ark Lite FateUI cards (WeChat, Bank, News, Dashboard, etc.)
@@ -8724,7 +8766,7 @@ export const ChatMessage = memo(function ChatMessage({
   const lkpRendered = useMemo<
     (LkpCompiledDisplayResult & { legacyParallelWorldText: string }) | null
   >(() => {
-    if (showRawTags || isEditingAi || interactiveCardIframeHtml) return null;
+    if (showRawTags || isEditingAi || interactiveCardIframeHtml || !isFullRichRender) return null;
     let candidate = '';
     let preExtractedFateBlocks: LkpFateBlockList[] = [];
     let legacyParallelWorldText = '';
@@ -8804,6 +8846,7 @@ export const ChatMessage = memo(function ChatMessage({
     isStreamingCurrentPage,
     interactiveCardIframeHtml,
     isSillyTavernCard,
+    isFullRichRender,
     activeBookSkin,
   ]);
 
@@ -8871,10 +8914,10 @@ export const ChatMessage = memo(function ChatMessage({
 
   const regexFilteredMetaText = useMemo(
     () =>
-      showRawTags
+      !showPostMeta || showRawTags || !isFullRichRender
         ? parsedAi.metaText
         : applySillyTavernRegexRules(parsedAi.metaText, 'display'),
-    [parsedAi.metaText, showRawTags, stRegexVersion],
+    [parsedAi.metaText, showPostMeta, showRawTags, isFullRichRender, stRegexVersion],
   );
 
   const sidePanels = useMemo(
@@ -9280,8 +9323,12 @@ export const ChatMessage = memo(function ChatMessage({
   const hasMiddleBeatSlot = Boolean(beatSlots.middleSlot);
 
   const hasFateUiInStory = useMemo(
-    () => !showRawTags && !isEditingAi && hasFateUiMarkup(sidePanels.proseText),
-    [showRawTags, isEditingAi, sidePanels.proseText],
+    () =>
+      isFullRichRender &&
+      !showRawTags &&
+      !isEditingAi &&
+      hasFateUiMarkup(sidePanels.proseText),
+    [isFullRichRender, showRawTags, isEditingAi, sidePanels.proseText],
   );
 
   type CompiledStorySegment =
@@ -9336,7 +9383,7 @@ export const ChatMessage = memo(function ChatMessage({
     isStreamingMainStory,
   ]);
 
-  // Compile main story into 1 single static HTML string (only split when a middle beat image exists)
+  // Compile main story into 1 single static HTML string (lightweight plain prose on older turns until clicked)
   const mainStoryHtml = useMemo(() => {
     if (isEditingAi || hasFateUiInStory) {
       return { topHtml: '', bottomHtml: '' };
@@ -9344,6 +9391,26 @@ export const ChatMessage = memo(function ChatMessage({
     const emptyPlaceholder = isStreamingCurrentPage
       ? 'Đang nhận nội dung'
       : '(Chưa có nội dung)';
+    if (!isFullRichRender && !showRawTags) {
+      if (!hasMiddleBeatSlot) {
+        return {
+          topHtml: buildLightweightPlainProseHtml(
+            sidePanels.proseText,
+            emptyPlaceholder,
+          ),
+          bottomHtml: '',
+        };
+      }
+      const [topText, bottomText] = splitStoryTextForMiddleSlot(
+        sidePanels.proseText,
+      );
+      return {
+        topHtml: buildLightweightPlainProseHtml(topText, emptyPlaceholder),
+        bottomHtml: bottomText
+          ? buildLightweightPlainProseHtml(bottomText, emptyPlaceholder)
+          : '',
+      };
+    }
     if (!hasMiddleBeatSlot || showRawTags) {
       return {
         topHtml: compileStoryTextToHtml(sidePanels.proseText, {
@@ -9381,6 +9448,7 @@ export const ChatMessage = memo(function ChatMessage({
     sidePanels.proseText,
     isEditingAi,
     hasFateUiInStory,
+    isFullRichRender,
     showRawTags,
     trimmedQuery,
     charMatcher,
@@ -9902,6 +9970,20 @@ export const ChatMessage = memo(function ChatMessage({
               )
             ) : (
               <div className="min-w-0 max-w-full">
+                {!isFullRichRender && (
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/[0.035] px-3 py-2 text-[11px] text-slate-300 ring-1 ring-inset ring-white/[0.08]">
+                    <span>
+                      Trang cũ đang hiển thị ở chế độ đọc nhẹ để giảm giật lag.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setOlderTurnFullRender(true)}
+                      className="inline-flex min-h-[28px] shrink-0 items-center rounded-lg bg-sky-500/18 px-2.5 text-[11px] font-semibold text-sky-200 ring-1 ring-inset ring-sky-400/35 hover:bg-sky-500/28"
+                    >
+                      Tải đầy đủ HTML / Kính Giới / Thẻ
+                    </button>
+                  </div>
+                )}
                 {beatSlots.openingSlot && (
                   <div className="mb-4">{beatSlots.openingSlot}</div>
                 )}
