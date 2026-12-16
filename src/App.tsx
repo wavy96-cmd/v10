@@ -2909,6 +2909,12 @@ export default function App() {
                 location: st.location || cur.location,
                 mood: st.mood || cur.mood,
                 status: st.status || cur.status,
+                lastMetTime: st.lastMetTime || cur.lastMetTime,
+                lastMetLocation: st.lastMetLocation || cur.lastMetLocation,
+                lastMetWith:
+                  st.lastMetWith && st.lastMetWith.length > 0
+                    ? st.lastMetWith
+                    : cur.lastMetWith,
                 lastTurnIndex: st.lastTurnIndex ?? cur.lastTurnIndex,
                 updatedAt: nowTs + i,
               };
@@ -2920,6 +2926,13 @@ export default function App() {
                 location: st.location,
                 mood: st.mood,
                 status: st.status,
+                ...(st.lastMetTime ? { lastMetTime: st.lastMetTime } : {}),
+                ...(st.lastMetLocation
+                  ? { lastMetLocation: st.lastMetLocation }
+                  : {}),
+                ...(st.lastMetWith && st.lastMetWith.length > 0
+                  ? { lastMetWith: st.lastMetWith }
+                  : {}),
                 lastTurnIndex: st.lastTurnIndex,
                 updatedAt: nowTs + i,
               };

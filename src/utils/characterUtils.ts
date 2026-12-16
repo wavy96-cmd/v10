@@ -7173,6 +7173,18 @@ export function cleanAndDeduplicateCharacterStates(
           status: incomingNewer
             ? cleanedMc.status || cur.status
             : cur.status || cleanedMc.status,
+          lastMetTime: incomingNewer
+            ? cleanedMc.lastMetTime || cur.lastMetTime
+            : cur.lastMetTime || cleanedMc.lastMetTime,
+          lastMetLocation: incomingNewer
+            ? cleanedMc.lastMetLocation || cur.lastMetLocation
+            : cur.lastMetLocation || cleanedMc.lastMetLocation,
+          lastMetWith:
+            incomingNewer && cleanedMc.lastMetWith?.length
+              ? cleanedMc.lastMetWith
+              : cur.lastMetWith?.length
+                ? cur.lastMetWith
+                : cleanedMc.lastMetWith,
           lastTurnIndex:
             typeof cur.lastTurnIndex === 'number' &&
             typeof cleanedMc.lastTurnIndex === 'number'
@@ -7244,6 +7256,18 @@ export function cleanAndDeduplicateCharacterStates(
         status: incomingNewer
           ? cleanedState.status || cur.status
           : cur.status || cleanedState.status,
+        lastMetTime: incomingNewer
+          ? cleanedState.lastMetTime || cur.lastMetTime
+          : cur.lastMetTime || cleanedState.lastMetTime,
+        lastMetLocation: incomingNewer
+          ? cleanedState.lastMetLocation || cur.lastMetLocation
+          : cur.lastMetLocation || cleanedState.lastMetLocation,
+        lastMetWith:
+          incomingNewer && cleanedState.lastMetWith?.length
+            ? cleanedState.lastMetWith
+            : cur.lastMetWith?.length
+              ? cur.lastMetWith
+              : cleanedState.lastMetWith,
         lastTurnIndex:
           typeof cur.lastTurnIndex === 'number' &&
           typeof cleanedState.lastTurnIndex === 'number'

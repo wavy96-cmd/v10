@@ -1667,6 +1667,19 @@ export function sanitizeMemoryEntry(
     Array.isArray(entry.witnesses) ? entry.witnesses : [],
     MAX_WITNESSES_PER_ENTRY,
   );
+  const witnessKeySet = new Set(witnesses.map((w) => normalizeCharacterKey(w)));
+  const absentWitnesses = sanitizeEntityList(
+    Array.isArray(entry.absentWitnesses) ? entry.absentWitnesses : [],
+    MAX_WITNESSES_PER_ENTRY,
+  ).filter((w) => !witnessKeySet.has(normalizeCharacterKey(w)));
+  const eventTimeLabel = trimClean(
+    cleanJournalSummaryArtifactText(String(entry.eventTimeLabel || '')),
+    80,
+  );
+  const eventLocation = sanitizeMemoryLocation(
+    cleanJournalSummaryArtifactText(String(entry.eventLocation || '')),
+    96,
+  );
 
   const rawImp = entry.importance;
   const importance: MemoryImportance =
@@ -1706,6 +1719,9 @@ export function sanitizeMemoryEntry(
     status,
     event,
     witnesses,
+    ...(absentWitnesses.length ? { absentWitnesses } : {}),
+    ...(eventTimeLabel ? { eventTimeLabel } : {}),
+    ...(eventLocation ? { eventLocation } : {}),
     ...(typeof entry.turnIndex === 'number' && Number.isFinite(entry.turnIndex)
       ? { turnIndex: Math.max(0, Math.floor(entry.turnIndex)) }
       : {}),
@@ -1949,6 +1965,9 @@ export function mergeMemoryEntries(
         arc: raw.arc,
         status: raw.status,
         witnesses: raw.witnesses,
+        absentWitnesses: raw.absentWitnesses,
+        eventTimeLabel: raw.eventTimeLabel,
+        eventLocation: raw.eventLocation,
         category: raw.category,
         turnIndex: raw.turnIndex,
         pinned: Boolean(raw.pinned),
@@ -1982,6 +2001,15 @@ export function mergeMemoryEntries(
         [...(cur.witnesses || []), ...(candidate.witnesses || [])],
         MAX_WITNESSES_PER_ENTRY,
       );
+      const mergedWitnessKeySet = new Set(
+        mergedWitnesses.map((w) => normalizeCharacterKey(w)),
+      );
+      const mergedAbsentWitnesses = sanitizeEntityList(
+        [...(cur.absentWitnesses || []), ...(candidate.absentWitnesses || [])],
+        MAX_WITNESSES_PER_ENTRY,
+      ).filter((w) => !mergedWitnessKeySet.has(normalizeCharacterKey(w)));
+      const mergedTimeLabel = candidate.eventTimeLabel || cur.eventTimeLabel;
+      const mergedEventLoc = candidate.eventLocation || cur.eventLocation;
       const mergedImp = Math.max(
         cur.importance || 1,
         candidate.importance || 1,
@@ -2018,6 +2046,11 @@ export function mergeMemoryEntries(
           arc: mergedArc,
           status: mergedStatus,
           witnesses: mergedWitnesses,
+          ...(mergedAbsentWitnesses.length
+            ? { absentWitnesses: mergedAbsentWitnesses }
+            : {}),
+          ...(mergedTimeLabel ? { eventTimeLabel: mergedTimeLabel } : {}),
+          ...(mergedEventLoc ? { eventLocation: mergedEventLoc } : {}),
           category: candidate.category || cur.category,
           turnIndex: candidate.turnIndex ?? cur.turnIndex,
           pinned: cur.pinned || candidate.pinned,
@@ -2582,8 +2615,8 @@ export function buildActiveArcsPromptBlock(
   }
 
   const lines: string[] = [
-    '[ACTIVE ARCS MEMORY & DANH SÁCH NHÂN CHỨNG (WITNESSES) — GIỮ NGUYÊN 100%]',
-    '(Toàn bộ các tuyến truyện đang hoạt động dưới đây được giữ nguyên đầy đủ cùng danh sách nhân chứng có mặt. Đối chiếu BẮT BUỘC trước khi viết thoại hay phản ứng của NPC.)',
+    '[ACTIVE ARCS MEMORY & DANH SÁCH CÓ MẶT / VẮNG MẶT (WITNESSES) — KHÓA KÝ ỨC THEO HIỆN TRƯỜNG 100%]',
+    '(Toàn bộ các tuyến truyện đang mở dưới đây ghi rõ 100% tên người trực tiếp Có mặt vs. Vắng mặt / Rời đi sớm. CHỈ người trong danh sách "Có mặt" mới được phép nhớ sự kiện đó; TUYỆT ĐỐI CẤM gán ký ức sự kiện này cho người "Vắng mặt / về trước".)',
   ];
 
   for (const [arcName, entries] of grouped.entries()) {
@@ -2597,6 +2630,10 @@ export function buildActiveArcsPromptBlock(
     for (const item of ordered) {
       const pageTag =
         typeof item.turnIndex === 'number' ? `[T${item.turnIndex + 1}] ` : '';
+      const timeLocBits = [item.eventTimeLabel || '', item.eventLocation || '']
+        .filter(Boolean)
+        .join(' · ');
+      const timeLocTag = timeLocBits ? `(${timeLocBits}) ` : '';
       const eventText = trimClean(
         item.event || item.content || item.title,
         MAX_ENTRY_CONTENT_CHARS,
@@ -2607,8 +2644,12 @@ export function buildActiveArcsPromptBlock(
           : item.entities && item.entities.length > 0
             ? item.entities.join(', ')
             : 'Chưa ghi nhận rõ';
+      const absentTag =
+        item.absentWitnesses && item.absentWitnesses.length > 0
+          ? ` | Vắng mặt / về trước: [${item.absentWitnesses.join(', ')}]`
+          : '';
       lines.push(
-        `  - ${pageTag}${item.title}: ${eventText} | witnesses: [${witnessList}]`,
+        `  - ${pageTag}${timeLocTag}${item.title}: ${eventText} | Có mặt: [${witnessList}]${absentTag}`,
       );
     }
   }
@@ -2733,10 +2774,18 @@ export function buildLongTermMemoryContextBlock(params: {
       const closedTag = entry.status === 'closed' ? ' · Đã đóng' : '';
       const pageTag =
         typeof entry.turnIndex === 'number' ? ` · T${entry.turnIndex + 1}` : '';
+      const timeLocTag =
+        entry.eventTimeLabel || entry.eventLocation
+          ? ` · ${[entry.eventTimeLabel, entry.eventLocation].filter(Boolean).join(' @ ')}`
+          : '';
       const pinTag = entry.pinned ? ' · Ghim' : '';
       const witnessList =
         entry.witnesses && entry.witnesses.length > 0
-          ? ` · witnesses: [${entry.witnesses.join(', ')}]`
+          ? ` · Có mặt: [${entry.witnesses.join(', ')}]`
+          : '';
+      const absentList =
+        entry.absentWitnesses && entry.absentWitnesses.length > 0
+          ? ` · Vắng mặt / về trước: [${entry.absentWitnesses.join(', ')}]`
           : '';
       const entityTag =
         matchedEntities.length > 0
@@ -2746,7 +2795,7 @@ export function buildLongTermMemoryContextBlock(params: {
             : '';
       const contentCap = compactMode ? 280 : 560;
       const snippet = trimClean(entry.event || entry.content, contentCap);
-      const line = `- (${catLabel}${arcLabel}${closedTag}${pageTag}${pinTag}${entityTag}${witnessList}) ${entry.title}: ${snippet}`;
+      const line = `- (${catLabel}${arcLabel}${closedTag}${pageTag}${timeLocTag}${pinTag}${entityTag}${witnessList}${absentList}) ${entry.title}: ${snippet}`;
       if (linesChars + line.length + 1 > remainingBudget && lines.length >= 2) {
         break;
       }
@@ -3402,6 +3451,15 @@ export function sanitizeAutoMemoryBookEntry(
     Array.isArray(raw.witnesses) ? raw.witnesses : [],
     MAX_WITNESSES_PER_ENTRY,
   );
+  const witnessKeySet = new Set(witnesses.map((w) => normalizeCharacterKey(w)));
+  const absentWitnesses = sanitizeEntityList(
+    Array.isArray(raw.absentWitnesses) ? raw.absentWitnesses : [],
+    MAX_WITNESSES_PER_ENTRY,
+  ).filter((w) => !witnessKeySet.has(normalizeCharacterKey(w)));
+  const eventTimeLabel = trimClean(
+    cleanJournalSummaryArtifactText(String(raw.eventTimeLabel || '')),
+    80,
+  );
   const turnIndex =
     typeof raw.turnIndex === 'number' && Number.isFinite(raw.turnIndex)
       ? Math.max(0, Math.floor(raw.turnIndex))
@@ -3415,6 +3473,8 @@ export function sanitizeAutoMemoryBookEntry(
     keywords,
     content,
     ...(witnesses.length ? { witnesses } : {}),
+    ...(absentWitnesses.length ? { absentWitnesses } : {}),
+    ...(eventTimeLabel ? { eventTimeLabel } : {}),
     ...(typeof turnIndex === 'number' ? { turnIndex } : {}),
     updatedAt:
       typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt)
@@ -3472,11 +3532,19 @@ export function mergeAutoMemoryBooks(
         [...(prev.witnesses || []), ...(clean.witnesses || [])],
         MAX_WITNESSES_PER_ENTRY,
       );
+      const mergedWitKeys = new Set(mergedWit.map((w) => normalizeCharacterKey(w)));
+      const mergedAbsent = sanitizeEntityList(
+        [...(prev.absentWitnesses || []), ...(clean.absentWitnesses || [])],
+        MAX_WITNESSES_PER_ENTRY,
+      ).filter((w) => !mergedWitKeys.has(normalizeCharacterKey(w)));
+      const mergedTimeLabel = clean.eventTimeLabel || prev.eventTimeLabel;
       byKey.set(dedupKey, {
         ...prev,
         ...clean,
         keywords: mergedKw,
         ...(mergedWit.length ? { witnesses: mergedWit } : {}),
+        ...(mergedAbsent.length ? { absentWitnesses: mergedAbsent } : {}),
+        ...(mergedTimeLabel ? { eventTimeLabel: mergedTimeLabel } : {}),
         updatedAt: Math.max(prev.updatedAt || 0, clean.updatedAt || 0),
       });
     }
@@ -3612,15 +3680,22 @@ export function buildAutoMemoryBooksPromptBlock(
   const lines = matchedBooks.map((b) => {
     const pageTag =
       typeof b.turnIndex === 'number' ? `[Trang ${b.turnIndex + 1}] ` : '';
+    const timeTag = b.eventTimeLabel ? `[${b.eventTimeLabel}] ` : '';
     const witnessTag =
       b.witnesses && b.witnesses.length > 0
-        ? ` (witnesses: [${b.witnesses.join(', ')}])`
-        : '';
-    return `- [${b.keywords.slice(0, 4).join(', ')}] ${pageTag}${b.content}${witnessTag}`;
+        ? ` (Có mặt: [${b.witnesses.join(', ')}]${
+            b.absentWitnesses && b.absentWitnesses.length > 0
+              ? ` | Vắng mặt / về trước: [${b.absentWitnesses.join(', ')}]`
+              : ''
+          })`
+        : b.absentWitnesses && b.absentWitnesses.length > 0
+          ? ` (Vắng mặt / về trước: [${b.absentWitnesses.join(', ')}])`
+          : '';
+    return `- [${b.keywords.slice(0, 4).join(', ')}] ${pageTag}${timeTag}${b.content}${witnessTag}`;
   });
   return [
     '[AUTO MEMORY BOOKS — HỒ SƠ KÍCH HOẠT TỪ KHÓA TỪ CÁC LƯỢT CŨ]',
-    '(Các thẻ dữ kiện về nhân vật phụ, vật phẩm, địa điểm hoặc bí mật khớp với hành động & bối cảnh hiện tại):',
+    '(Các thẻ dữ kiện về nhân vật phụ, vật phẩm, địa điểm hoặc bí mật khớp với bối cảnh hiện tại; CHỈ nhân vật có tên trong "Có mặt" mới biết sự kiện tương ứng):',
     ...lines,
   ].join('\n');
 }
@@ -3949,9 +4024,11 @@ export function createEmptyWorkingScratchpad(
   lastTurnNumber = 0,
 ): WorkingScratchpadState {
   return {
+    currentTimeAndLocation: '',
     mcLocationAndStatus: '',
     immediateGoal: '',
     presentNpcs: [],
+    absentNpcs: [],
     activeItems: [],
     activePromises: [],
     lastTurnNumber: Math.max(0, Math.floor(lastTurnNumber || 0)),
@@ -4562,6 +4639,10 @@ export function sanitizeWorkingScratchpad(
   if (!raw || typeof raw !== 'object') {
     return createEmptyWorkingScratchpad(0);
   }
+  const currentTimeAndLocation = trimClean(
+    cleanJournalSummaryArtifactText(String(raw.currentTimeAndLocation || '')),
+    180,
+  );
   const mcLocationAndStatus = trimClean(
     cleanJournalSummaryArtifactText(String(raw.mcLocationAndStatus || '')),
     240,
@@ -4582,6 +4663,11 @@ export function sanitizeWorkingScratchpad(
     mcName: options?.mcName,
     maxItems: WORKING_SCRATCHPAD_MAX_NPCS,
   });
+  const presentKeySet = new Set(presentNpcs.map((n) => normalizeCharacterKey(n)));
+  const absentNpcs = filterScratchpadPresentNpcs(raw.absentNpcs, {
+    mcName: options?.mcName,
+    maxItems: WORKING_SCRATCHPAD_MAX_NPCS,
+  }).filter((n) => !presentKeySet.has(normalizeCharacterKey(n)));
   const activeItems = sanitizeScratchpadItemList(raw.activeItems, {
     maxItems: WORKING_SCRATCHPAD_MAX_ITEMS,
   });
@@ -4599,11 +4685,13 @@ export function sanitizeWorkingScratchpad(
       ? raw.updatedAt
       : 0;
   return {
+    ...(currentTimeAndLocation ? { currentTimeAndLocation } : {}),
     mcLocationAndStatus,
     ...(vrLayer ? { vrLayer } : {}),
     ...(irlLayer ? { irlLayer } : {}),
     immediateGoal,
     presentNpcs,
+    ...(absentNpcs.length ? { absentNpcs } : {}),
     activeItems,
     activePromises,
     lastTurnNumber,
@@ -4616,11 +4704,13 @@ export function hasWorkingScratchpadContent(
 ): boolean {
   if (!pad) return false;
   return Boolean(
-    (pad.mcLocationAndStatus && pad.mcLocationAndStatus.trim().length > 0) ||
+    (pad.currentTimeAndLocation && pad.currentTimeAndLocation.trim().length > 0) ||
+      (pad.mcLocationAndStatus && pad.mcLocationAndStatus.trim().length > 0) ||
       (pad.vrLayer && pad.vrLayer.trim().length > 0) ||
       (pad.irlLayer && pad.irlLayer.trim().length > 0) ||
       (pad.immediateGoal && pad.immediateGoal.trim().length > 0) ||
       (pad.presentNpcs && pad.presentNpcs.length > 0) ||
+      (pad.absentNpcs && pad.absentNpcs.length > 0) ||
       (pad.activeItems && pad.activeItems.length > 0) ||
       (pad.activePromises && pad.activePromises.length > 0),
   );
@@ -4937,6 +5027,9 @@ export function buildWorkingScratchpadPromptBlock(
     `[BẢNG NHÁP HIỆN TRƯỜNG (WORKING SCRATCHPAD${
       clean.lastTurnNumber ? ` · hết Trang ${clean.lastTurnNumber}` : ''
     }${options?.extendedVrMode ? ' · VRMMO SONG TẦNG' : ''}) — GHIM NGAY TRƯỚC LƯỢT MỚI]`,
+    ...(clean.currentTimeAndLocation
+      ? [`[Thời gian & Địa điểm hiện tại]: ${clean.currentTimeAndLocation}`]
+      : []),
     `[Vị trí & trạng thái nhân vật chính]: ${mcLabel}${mcLineValue}`,
     ...(showDualVrLayers
       ? [
@@ -4955,11 +5048,16 @@ export function buildWorkingScratchpadPromptBlock(
         ]
       : []),
     `a) Mục tiêu ngay trước mắt: ${clean.immediateGoal || 'Tiếp tục diễn biến tự nhiên theo tình huống hiện tại'}`,
-    `b) Các NPC đang có mặt trực tiếp tại hiện trường: ${
+    `b) Có mặt trực tiếp tại hiện trường (100% tên đầy đủ): ${
       clean.presentNpcs.length
         ? clean.presentNpcs.join(', ')
         : 'Chưa ghi nhận NPC đứng cạnh (cảnh riêng / mới chuyển cảnh)'
     }`,
+    ...(clean.absentNpcs && clean.absentNpcs.length > 0
+      ? [
+          `b2) Vắng mặt / Vừa rời đi trước (CẤM gán ký ức sự việc xảy ra sau khi họ rời đi): ${clean.absentNpcs.join(', ')}`,
+        ]
+      : []),
     `c) Vật phẩm / vũ khí vừa rút ra hoặc thay đổi: ${
       clean.activeItems.length ? clean.activeItems.join('; ') : 'Không có biến động vật phẩm'
     }`,
@@ -5842,11 +5940,30 @@ export function extractLocalWorkingScratchpad(options: {
     }
   }
 
+  const presentKeySetLocal = new Set(
+    presentNpcs.map((n) => normalizeCharacterKey(n)),
+  );
+  const absentNpcs = filterScratchpadPresentNpcs(
+    prevClean.presentNpcs.filter(
+      (n) => !presentKeySetLocal.has(normalizeCharacterKey(n)),
+    ),
+    {
+      mcName,
+      mvuState,
+      maxItems: WORKING_SCRATCHPAD_MAX_NPCS,
+    },
+  );
+  const currentTimeAndLocation = cleanDefaultLoc
+    ? `Tại ${cleanDefaultLoc}`
+    : prevClean.currentTimeAndLocation || '';
+
   return sanitizeWorkingScratchpad({
+    ...(currentTimeAndLocation ? { currentTimeAndLocation } : {}),
     mcLocationAndStatus,
     ...(extendedVrMode ? { vrLayer, irlLayer } : {}),
     immediateGoal,
     presentNpcs,
+    ...(absentNpcs.length ? { absentNpcs } : {}),
     activeItems,
     activePromises,
     lastTurnNumber: turnNumber,
@@ -5889,7 +6006,12 @@ export function buildLocalMicroJournalEntry(options: {
     const cleanUser = cleanNarrativePreserveParagraphs(t.user || '')
       .replace(/\s+/g, ' ')
       .trim();
-    for (const name of detectMentionedEntities(`${cleanUser} ${cleanAssist}`, knownNames, 8)) {
+    const pageActors = detectMentionedEntities(
+      `${cleanUser} ${cleanAssist}`,
+      knownNames,
+      12,
+    );
+    for (const name of pageActors) {
       allActors.add(name);
     }
     if (cleanAssist || cleanUser) {
@@ -5901,12 +6023,16 @@ export function buildLocalMicroJournalEntry(options: {
           maxChars: 320,
         });
       if (body) {
-        bullets.push(`Trang ${pageNum}: ${body}`);
+        const presentLabel =
+          pageActors.length > 0 ? ` [Có mặt: ${pageActors.join(', ')}]` : '';
+        bullets.push(`Trang ${pageNum}: ${body}${presentLabel}`);
       }
     }
   }
   if (allActors.size > 0 && bullets.length < maxBullets) {
-    bullets.push(`Nhân vật xuất hiện trong chặng: ${Array.from(allActors).slice(0, 12).join(', ')}.`);
+    bullets.push(
+      `Tổng hợp nhân vật xuất hiện trong chặng (đầy đủ tên): ${Array.from(allActors).slice(0, 14).join(', ')}.`,
+    );
   }
   if (!bullets.length) {
     bullets.push(`Diễn biến chặng Trang ${fromPage}–${toPage}.`);
@@ -6193,8 +6319,17 @@ export function sanitizeLongTermMemoryShard(
       : 1;
   const sessionId = String(raw.sessionId || fallbackSessionId || '').trim();
   const location = sanitizeMemoryLocation(raw.location, 88) || undefined;
-  const npcs = sanitizeEntityList(raw.npcs, 8).filter(
+  const eventTimeLabel =
+    trimClean(
+      cleanJournalSummaryArtifactText(String(raw.eventTimeLabel || '')),
+      80,
+    ) || undefined;
+  const npcs = sanitizeEntityList(raw.npcs, 12).filter(
     (n) => !isGarbageOrFakeNpcName(n),
+  );
+  const npcKeySet = new Set(npcs.map((n) => normalizeCharacterKey(n)));
+  const absentNpcs = sanitizeEntityList(raw.absentNpcs, 12).filter(
+    (n) => !isGarbageOrFakeNpcName(n) && !npcKeySet.has(normalizeCharacterKey(n)),
   );
   const rawKeywords = Array.isArray(raw.keywords)
     ? raw.keywords
@@ -6235,7 +6370,9 @@ export function sanitizeLongTermMemoryShard(
     pageNumber,
     content,
     ...(location ? { location } : {}),
+    ...(eventTimeLabel ? { eventTimeLabel } : {}),
     ...(npcs.length > 0 ? { npcs } : {}),
+    ...(absentNpcs.length > 0 ? { absentNpcs } : {}),
     ...(keywords.length > 0 ? { keywords } : {}),
     importance,
     ...(vector && vector.length > 0 ? { vector } : {}),
@@ -6822,18 +6959,24 @@ export function buildHybridLongTermRagPromptBlock(
   const lines = sliced.map((h) => {
     const s = h.shard;
     const adjTag = h.isAdjacentNeighbor ? ' · Liền kề' : '';
+    const timeTag = s.eventTimeLabel ? ` · ${s.eventTimeLabel}` : '';
     const locTag = s.location ? ` [${s.location}]` : '';
-    const npcTag = s.npcs && s.npcs.length > 0 ? ` (${s.npcs.slice(0, 4).join(', ')})` : '';
+    const npcTag =
+      s.npcs && s.npcs.length > 0 ? ` (Có mặt: ${s.npcs.join(', ')})` : '';
+    const absentTag =
+      s.absentNpcs && s.absentNpcs.length > 0
+        ? ` (Vắng mặt / về trước: ${s.absentNpcs.join(', ')})`
+        : '';
     const cleanParagraph = cleanNarrativePreserveParagraphs(s.content);
-    return `- [Tr. ${s.pageNumber}${adjTag}]${locTag}${npcTag}: ${trimCleanMultiline(cleanParagraph, maxShardChars)}`;
+    return `- [Tr. ${s.pageNumber}${adjTag}${timeTag}]${locTag}${npcTag}${absentTag}: ${trimCleanMultiline(cleanParagraph, maxShardChars)}`;
   });
   return [
     options?.extendedVrMode
       ? `[NGĂN 2 · SỰ KIỆN CỐT TRUYỆN: KÝ ỨC DÀI HẠN ĐƯỢC GỢI NHỚ (CHẾ ĐỘ VRMMO · TOP ${sliced.length})]`
       : `[NGĂN 2 · SỰ KIỆN CỐT TRUYỆN: KÝ ỨC DÀI HẠN ĐƯỢC GỢI NHỚ (TOP ${sliced.length} ĐOẠN VĂN HOÀN CHỈNH + MẠCH LIỀN KỀ)]`,
     options?.extendedVrMode
-      ? '(Chuỗi nhiệm vụ ẩn, trang bị/pháp bảo & phẩm cấp, công pháp/kỹ năng, tổ đội/bang hội, danh vọng và quan hệ VR/IRL liên quan trực tiếp tới bối cảnh hiện tại):'
-      : '(Các sự kiện, lời hứa, vật phẩm, bí mật và mạch trước/sau liền kề liên quan trực tiếp tới bối cảnh/hành động hiện tại):',
+      ? '(Chuỗi nhiệm vụ ẩn, trang bị/pháp bảo & phẩm cấp, công pháp/kỹ năng, tổ đội/bang hội, danh vọng và quan hệ VR/IRL liên quan trực tiếp tới bối cảnh hiện tại; CHỈ nhân vật có tên trong "Có mặt" mới nhớ sự kiện tương ứng):'
+      : '(Các sự kiện, lời hứa, vật phẩm, bí mật và mạch trước/sau liền kề liên quan trực tiếp tới bối cảnh/hành động hiện tại; CHỈ nhân vật có tên trong "Có mặt" mới có ký ức về sự kiện đó):',
     ...lines,
   ].join('\n');
 }
@@ -8168,6 +8311,14 @@ function mergeTwoNpcDossierCards(
         s.chronologicalTimeline,
       );
       const mKeyEvents = pickLongerCleanText(s.keyEvents, prevSnap.keyEvents);
+      const newerSnap = s.pageNumber >= prevSnap.pageNumber ? s : prevSnap;
+      const olderSnap = newerSnap === s ? prevSnap : s;
+      const mLastMetTime = newerSnap.lastMetTime || olderSnap.lastMetTime;
+      const mLastMetLocation = newerSnap.lastMetLocation || olderSnap.lastMetLocation;
+      const mLastMetWith =
+        newerSnap.lastMetWith && newerSnap.lastMetWith.length > 0
+          ? newerSnap.lastMetWith
+          : olderSnap.lastMetWith;
       snapMap.set(s.pageNumber, {
         pageNumber: s.pageNumber,
         ...(mIdentity ? { identity: mIdentity } : {}),
@@ -8188,6 +8339,9 @@ function mergeTwoNpcDossierCards(
           sanitizeMemoryLocation(s.location, 120) ||
           sanitizeMemoryLocation(prevSnap.location, 120) ||
           UNKNOWN_NPC_LOCATION_LABEL,
+        ...(mLastMetTime ? { lastMetTime: mLastMetTime } : {}),
+        ...(mLastMetLocation ? { lastMetLocation: mLastMetLocation } : {}),
+        ...(mLastMetWith?.length ? { lastMetWith: mLastMetWith } : {}),
         ...(s.vrIdentityAndLocation || prevSnap.vrIdentityAndLocation
           ? { vrIdentityAndLocation: s.vrIdentityAndLocation || prevSnap.vrIdentityAndLocation }
           : {}),
@@ -8214,6 +8368,12 @@ function mergeTwoNpcDossierCards(
     newer.chronologicalTimeline,
   );
   const mergedKeyEvents = pickLongerCleanText(newer.keyEvents, older.keyEvents);
+  const mergedLastMetTime = newer.lastMetTime || older.lastMetTime;
+  const mergedLastMetLocation = newer.lastMetLocation || older.lastMetLocation;
+  const mergedLastMetWith =
+    newer.lastMetWith && newer.lastMetWith.length > 0
+      ? newer.lastMetWith
+      : older.lastMetWith;
   return {
     ...newer,
     id: `npcd_${key.replace(/\s+/g, '_').slice(0, 24)}`,
@@ -8227,6 +8387,9 @@ function mergeTwoNpcDossierCards(
       : {}),
     ...(mergedKeyEvents ? { keyEvents: mergedKeyEvents } : {}),
     location: bestLoc,
+    ...(mergedLastMetTime ? { lastMetTime: mergedLastMetTime } : {}),
+    ...(mergedLastMetLocation ? { lastMetLocation: mergedLastMetLocation } : {}),
+    ...(mergedLastMetWith?.length ? { lastMetWith: mergedLastMetWith } : {}),
     latestImpression: newer.latestImpression || older.latestImpression,
     activeGoalOrSecret:
       (newer.activeGoalOrSecret || '').length >= (older.activeGoalOrSecret || '').length
@@ -8308,6 +8471,12 @@ export function sanitizeDynamicNpcDossier(
   const location = validLocation || UNKNOWN_NPC_LOCATION_LABEL;
   const vrIdentityAndLocation = cleanField(raw.vrIdentityAndLocation, 260);
   const irlIdentityAndLocation = cleanField(raw.irlIdentityAndLocation, 260);
+  const lastMetTime = cleanField(raw.lastMetTime, 120);
+  const lastMetLocation = sanitizeMemoryLocation(
+    cleanJournalSummaryArtifactText(String(raw.lastMetLocation || '')),
+    120,
+  );
+  const lastMetWith = sanitizeEntityList(raw.lastMetWith, 12);
   if (
     !identity &&
     !personality &&
@@ -8319,6 +8488,9 @@ export function sanitizeDynamicNpcDossier(
     !activeGoalOrSecret &&
     !resources &&
     !validLocation &&
+    !lastMetTime &&
+    !lastMetLocation &&
+    lastMetWith.length === 0 &&
     !vrIdentityAndLocation &&
     !irlIdentityAndLocation
   ) {
@@ -8355,6 +8527,12 @@ export function sanitizeDynamicNpcDossier(
       cleanJournalSummaryArtifactText(String(snap.location || '')),
       120,
     );
+    const snapLastMetTime = cleanField(snap.lastMetTime, 120);
+    const snapLastMetLocation = sanitizeMemoryLocation(
+      cleanJournalSummaryArtifactText(String(snap.lastMetLocation || '')),
+      120,
+    );
+    const snapLastMetWith = sanitizeEntityList(snap.lastMetWith, 12);
     const snapVr = cleanField(snap.vrIdentityAndLocation, 260);
     const snapIrl = cleanField(snap.irlIdentityAndLocation, 260);
     snapMap.set(p, {
@@ -8369,6 +8547,9 @@ export function sanitizeDynamicNpcDossier(
       activeGoalOrSecret: cleanField(snap.activeGoalOrSecret, 480),
       ...(snapResources ? { resources: snapResources } : {}),
       location: snapValidLoc || UNKNOWN_NPC_LOCATION_LABEL,
+      ...(snapLastMetTime ? { lastMetTime: snapLastMetTime } : {}),
+      ...(snapLastMetLocation ? { lastMetLocation: snapLastMetLocation } : {}),
+      ...(snapLastMetWith.length ? { lastMetWith: snapLastMetWith } : {}),
       ...(snapVr ? { vrIdentityAndLocation: snapVr } : {}),
       ...(snapIrl ? { irlIdentityAndLocation: snapIrl } : {}),
     });
@@ -8386,6 +8567,9 @@ export function sanitizeDynamicNpcDossier(
       activeGoalOrSecret,
       ...(resources ? { resources } : {}),
       location,
+      ...(lastMetTime ? { lastMetTime } : {}),
+      ...(lastMetLocation ? { lastMetLocation } : {}),
+      ...(lastMetWith.length ? { lastMetWith } : {}),
       ...(vrIdentityAndLocation ? { vrIdentityAndLocation } : {}),
       ...(irlIdentityAndLocation ? { irlIdentityAndLocation } : {}),
     });
@@ -8407,6 +8591,9 @@ export function sanitizeDynamicNpcDossier(
     activeGoalOrSecret,
     ...(resources ? { resources } : {}),
     location,
+    ...(lastMetTime ? { lastMetTime } : {}),
+    ...(lastMetLocation ? { lastMetLocation } : {}),
+    ...(lastMetWith.length ? { lastMetWith } : {}),
     ...(vrIdentityAndLocation ? { vrIdentityAndLocation } : {}),
     ...(irlIdentityAndLocation ? { irlIdentityAndLocation } : {}),
     lastSeenPage,
@@ -8489,6 +8676,9 @@ export function mergeUpdatedNpcDossiers(
     activeGoalOrSecret?: string;
     resources?: string;
     location?: string;
+    lastMetTime?: string;
+    lastMetLocation?: string;
+    lastMetWith?: string[];
     vrIdentityAndLocation?: string;
     irlIdentityAndLocation?: string;
   }>,
@@ -8625,6 +8815,21 @@ export function mergeUpdatedNpcDossiers(
       sanitizeMemoryLocation(cleanJournalSummaryArtifactText(String(upd.location || '')), 120) ||
       sanitizeMemoryLocation(prev?.location, 120) ||
       UNKNOWN_NPC_LOCATION_LABEL;
+    const nextLastMetTime =
+      cleanUpdText(upd.lastMetTime, 120) ||
+      prev?.lastMetTime ||
+      '';
+    const nextLastMetLocation =
+      sanitizeMemoryLocation(
+        cleanJournalSummaryArtifactText(String(upd.lastMetLocation || '')),
+        120,
+      ) ||
+      (nextLocation !== UNKNOWN_NPC_LOCATION_LABEL ? nextLocation : '') ||
+      prev?.lastMetLocation ||
+      '';
+    const updMetWith = sanitizeEntityList(upd.lastMetWith, 12);
+    const nextLastMetWith =
+      updMetWith.length > 0 ? updMetWith : prev?.lastMetWith || [];
     const nextVr =
       cleanUpdText(upd.vrIdentityAndLocation, 260) ||
       prev?.vrIdentityAndLocation ||
@@ -8650,6 +8855,9 @@ export function mergeUpdatedNpcDossiers(
       !nextGoal &&
       !nextResources &&
       nextLocation === UNKNOWN_NPC_LOCATION_LABEL &&
+      !nextLastMetTime &&
+      !nextLastMetLocation &&
+      nextLastMetWith.length === 0 &&
       !nextVr &&
       !nextIrl
     ) {
@@ -8674,6 +8882,9 @@ export function mergeUpdatedNpcDossiers(
               activeGoalOrSecret: prev.activeGoalOrSecret,
               ...(prev.resources ? { resources: prev.resources } : {}),
               location: sanitizeMemoryLocation(prev.location, 120) || UNKNOWN_NPC_LOCATION_LABEL,
+              ...(prev.lastMetTime ? { lastMetTime: prev.lastMetTime } : {}),
+              ...(prev.lastMetLocation ? { lastMetLocation: prev.lastMetLocation } : {}),
+              ...(prev.lastMetWith?.length ? { lastMetWith: prev.lastMetWith } : {}),
               ...(prev.vrIdentityAndLocation
                 ? { vrIdentityAndLocation: prev.vrIdentityAndLocation }
                 : {}),
@@ -8698,6 +8909,9 @@ export function mergeUpdatedNpcDossiers(
       activeGoalOrSecret: nextGoal,
       ...(nextResources ? { resources: nextResources } : {}),
       location: nextLocation,
+      ...(nextLastMetTime ? { lastMetTime: nextLastMetTime } : {}),
+      ...(nextLastMetLocation ? { lastMetLocation: nextLastMetLocation } : {}),
+      ...(nextLastMetWith.length ? { lastMetWith: nextLastMetWith } : {}),
       ...(nextVr ? { vrIdentityAndLocation: nextVr } : {}),
       ...(nextIrl ? { irlIdentityAndLocation: nextIrl } : {}),
     });
@@ -8718,6 +8932,9 @@ export function mergeUpdatedNpcDossiers(
       activeGoalOrSecret: nextGoal,
       ...(nextResources ? { resources: nextResources } : {}),
       location: nextLocation,
+      ...(nextLastMetTime ? { lastMetTime: nextLastMetTime } : {}),
+      ...(nextLastMetLocation ? { lastMetLocation: nextLastMetLocation } : {}),
+      ...(nextLastMetWith.length ? { lastMetWith: nextLastMetWith } : {}),
       ...(nextVr ? { vrIdentityAndLocation: nextVr } : {}),
       ...(nextIrl ? { irlIdentityAndLocation: nextIrl } : {}),
       lastSeenPage: Math.max(prev?.lastSeenPage || 1, safePage),
@@ -8881,6 +9098,9 @@ export interface LocalNpcDossierExtractedUpdate {
   latestImpression: string;
   activeGoalOrSecret: string;
   location?: string;
+  lastMetTime?: string;
+  lastMetLocation?: string;
+  lastMetWith?: string[];
   resources?: string;
 }
 
@@ -9545,6 +9765,17 @@ export function extractLocalNpcDossierUpdatesFromTurns(options: {
             470,
           );
 
+    const pageCompanions: string[] = [];
+    for (const [otherKey, otherLedger] of npcLedger.entries()) {
+      if (otherKey === key) continue;
+      if (otherLedger.pages.has(latestMention.pageNumber)) {
+        pageCompanions.push(otherLedger.displayName);
+      }
+    }
+    const lastMetLoc =
+      finalLocation !== UNKNOWN_NPC_LOCATION_LABEL ? finalLocation : undefined;
+    const lastMetTime = `Trang ${latestMention.pageNumber}`;
+
     updates.push({
       name: ledger.displayName,
       lastSeenPage: Math.max(latestMention.pageNumber, existing?.lastSeenPage || 1),
@@ -9559,6 +9790,9 @@ export function extractLocalNpcDossierUpdatesFromTurns(options: {
       latestImpression: finalImpression,
       activeGoalOrSecret: finalEvents,
       location: finalLocation,
+      lastMetTime,
+      ...(lastMetLoc ? { lastMetLocation: lastMetLoc } : {}),
+      ...(pageCompanions.length ? { lastMetWith: pageCompanions.slice(0, 10) } : {}),
     });
   }
 
@@ -9596,6 +9830,9 @@ export function rollbackNpcDossiersToPage(
       const nextKeyEvents = latest.keyEvents ?? item.keyEvents;
       const nextResources = latest.resources ?? item.resources;
       const nextLocation = latest.location ?? item.location;
+      const nextLastMetTime = latest.lastMetTime ?? item.lastMetTime;
+      const nextLastMetLocation = latest.lastMetLocation ?? item.lastMetLocation;
+      const nextLastMetWith = latest.lastMetWith ?? item.lastMetWith;
       const nextVr = latest.vrIdentityAndLocation ?? item.vrIdentityAndLocation;
       const nextIrl = latest.irlIdentityAndLocation ?? item.irlIdentityAndLocation;
       next.push({
@@ -9610,6 +9847,9 @@ export function rollbackNpcDossiersToPage(
         activeGoalOrSecret: latest.activeGoalOrSecret || item.activeGoalOrSecret,
         ...(nextResources ? { resources: nextResources } : {}),
         ...(nextLocation ? { location: nextLocation } : {}),
+        ...(nextLastMetTime ? { lastMetTime: nextLastMetTime } : {}),
+        ...(nextLastMetLocation ? { lastMetLocation: nextLastMetLocation } : {}),
+        ...(nextLastMetWith?.length ? { lastMetWith: nextLastMetWith } : {}),
         ...(nextVr ? { vrIdentityAndLocation: nextVr } : {}),
         ...(nextIrl ? { irlIdentityAndLocation: nextIrl } : {}),
         lastSeenPage: latest.pageNumber,
@@ -9646,6 +9886,9 @@ export function reindexNpcDossiersOnPageDelete(
       const nextKeyEvents = latest.keyEvents ?? item.keyEvents;
       const nextResources = latest.resources ?? item.resources;
       const nextLocation = latest.location ?? item.location;
+      const nextLastMetTime = latest.lastMetTime ?? item.lastMetTime;
+      const nextLastMetLocation = latest.lastMetLocation ?? item.lastMetLocation;
+      const nextLastMetWith = latest.lastMetWith ?? item.lastMetWith;
       const nextVr = latest.vrIdentityAndLocation ?? item.vrIdentityAndLocation;
       const nextIrl = latest.irlIdentityAndLocation ?? item.irlIdentityAndLocation;
       next.push({
@@ -9660,6 +9903,9 @@ export function reindexNpcDossiersOnPageDelete(
         activeGoalOrSecret: latest.activeGoalOrSecret || item.activeGoalOrSecret,
         ...(nextResources ? { resources: nextResources } : {}),
         ...(nextLocation ? { location: nextLocation } : {}),
+        ...(nextLastMetTime ? { lastMetTime: nextLastMetTime } : {}),
+        ...(nextLastMetLocation ? { lastMetLocation: nextLastMetLocation } : {}),
+        ...(nextLastMetWith?.length ? { lastMetWith: nextLastMetWith } : {}),
         ...(nextVr ? { vrIdentityAndLocation: nextVr } : {}),
         ...(nextIrl ? { irlIdentityAndLocation: nextIrl } : {}),
         lastSeenPage: latest.pageNumber,
@@ -9721,13 +9967,21 @@ export function buildLocalPageShardsFallback(options: {
 
   const knownNames = options.knownNames || [];
   const combined = `${cleanUserJoined}\n${cleanAssistantJoined}`;
-  const npcs = detectMentionedEntities(combined, knownNames, 8);
+  const npcs = detectMentionedEntities(combined, knownNames, 12);
   const resolvedFocusNpc =
     trimClean(String(options.cutawayNpcName || ''), 64) ||
     (options.isCutawayNpcScene ? npcs[0] || 'Nhân vật phụ' : '');
   const mergedNpcs = sanitizeEntityList(
     resolvedFocusNpc ? [resolvedFocusNpc, ...npcs] : npcs,
-    8,
+    12,
+  );
+  const mergedNpcKeys = new Set(mergedNpcs.map((n) => normalizeCharacterKey(n)));
+  const fallbackAbsentNpcs = sanitizeEntityList(
+    knownNames.filter((n) => {
+      const k = normalizeCharacterKey(n);
+      return Boolean(k) && !mergedNpcKeys.has(k);
+    }),
+    10,
   );
 
   // Preserve intact paragraph blocks (never chop isolated single sentences):
@@ -9795,7 +10049,7 @@ export function buildLocalPageShardsFallback(options: {
     if (options.isCutawayNpcScene && resolvedFocusNpc) {
       content = ensureNpcRouteShardPrefix(content, resolvedFocusNpc);
     }
-    const segNpcs = detectMentionedEntities(content, mergedNpcs, 6);
+    const segNpcs = detectMentionedEntities(content, mergedNpcs, 12);
     const effectiveNpcs = segNpcs.length > 0 ? segNpcs : mergedNpcs;
     const importance: LongTermShardImportance =
       block.score >= 16 ? 4 : block.score >= 9 || effectiveNpcs.length > 0 ? 3 : 2;
@@ -9807,6 +10061,7 @@ export function buildLocalPageShardsFallback(options: {
         content,
         ...(resolvedLocation ? { location: resolvedLocation } : {}),
         npcs: effectiveNpcs,
+        ...(fallbackAbsentNpcs.length ? { absentNpcs: fallbackAbsentNpcs } : {}),
         keywords: extractProperNounKeywords(
           `${resolvedLocation} ${content}`.trim(),
           effectiveNpcs,
@@ -9924,12 +10179,22 @@ export function buildDynamicNpcDossierPromptBlock(
       d.keyEvents && d.activeGoalOrSecret && d.activeGoalOrSecret !== d.keyEvents
         ? d.activeGoalOrSecret
         : '';
+    const lastMetSummary = [
+      d.lastMetTime ? `${d.lastMetTime}` : '',
+      d.lastMetLocation ? `tại ${d.lastMetLocation}` : '',
+      d.lastMetWith && d.lastMetWith.length > 0
+        ? `(đi cùng: ${d.lastMetWith.join(', ')})`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
     const parts = extendedVrMode
       ? [
           identityStr ? `Thân phận: ${identityStr}` : '',
           personalityStr ? `Tính cách: ${personalityStr}` : '',
           firstEncStr ? `Lần đầu gặp: ${firstEncStr}` : '',
           timelineStr ? `Tiến trình gặp gỡ: ${timelineStr}` : '',
+          lastMetSummary ? `Gặp gần nhất: ${lastMetSummary}` : '',
           relStr ? `Quan hệ hiện tại: ${relStr}` : '',
           eventsStr ? `Sự kiện quan trọng: ${eventsStr}` : '',
           extraGoal ? `Mục tiêu/Bí mật: ${extraGoal}` : '',
@@ -9948,6 +10213,7 @@ export function buildDynamicNpcDossierPromptBlock(
           personalityStr ? `Tính cách: ${personalityStr}` : '',
           firstEncStr ? `Lần đầu gặp: ${firstEncStr}` : '',
           timelineStr ? `Tiến trình gặp gỡ: ${timelineStr}` : '',
+          lastMetSummary ? `Gặp gần nhất: ${lastMetSummary}` : '',
           relStr ? `Quan hệ hiện tại: ${relStr}` : '',
           eventsStr ? `Sự kiện quan trọng: ${eventsStr}` : '',
           extraGoal ? `Mục tiêu/Bí mật: ${extraGoal}` : '',
@@ -10316,7 +10582,10 @@ export function buildCanonFactsPromptBlock(options: {
       d.firstEncounter ||
         (d.chronologicalTimeline && d.chronologicalTimeline.length > 0) ||
         d.keyEvents ||
-        d.relationship,
+        d.relationship ||
+        d.lastMetTime ||
+        d.lastMetLocation ||
+        (d.lastMetWith && d.lastMetWith.length > 0),
     );
   });
 
@@ -10376,7 +10645,7 @@ export function buildCanonFactsPromptBlock(options: {
 
   if (relevantNpcTimelines.length > 0) {
     lines.push(
-      `5. DÒNG THỜI GIAN GẶP GỠ & QUAN HỆ THEO THỨ TỰ THỜI GIAN CỦA CÁC NPC LIÊN QUAN (CẤM GỘP NHẦM LẦN GẶP SAU THÀNH LẦN ĐẦU):`,
+      `5. DÒNG THỜI GIAN GẶP GỠ & MỐC GẶP MẶT GẦN NHẤT CỦA TỪNG NPC (ĐỐI CHIẾU TRƯỚC KHI VIẾT THOẠI, CẤM CHÀO "LÂU QUÁ KHÔNG GẶP" NẾU MỚI GẶP & KHÔNG QUÊN NGƯỜI ĐI CÙNG):`,
     );
     for (const d of relevantNpcTimelines.slice(0, 14)) {
       const steps: string[] = [];
@@ -10389,6 +10658,20 @@ export function buildCanonFactsPromptBlock(options: {
         );
       } else if (d.keyEvents) {
         steps.push(`Các mốc sự kiện: ${d.keyEvents}`);
+      }
+      const lastMetDetail = [
+        d.lastMetTime ? `${d.lastMetTime}` : '',
+        d.lastMetLocation ? `tại ${d.lastMetLocation}` : '',
+        d.lastMetWith && d.lastMetWith.length > 0
+          ? `(đi cùng: ${d.lastMetWith.join(', ')})`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      if (lastMetDetail) {
+        steps.push(
+          `Gặp gần nhất (đối chiếu TRƯỚC khi viết thoại, CẤM chào "lâu quá không gặp" nếu mới gặp): ${lastMetDetail} [Tr. ${d.lastSeenPage}]`,
+        );
       }
       const curRel = d.relationship || d.latestImpression;
       if (curRel) {

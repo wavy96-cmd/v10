@@ -6072,6 +6072,12 @@ export interface MemoryEntry {
   status?: MemoryArcStatus;
   event?: string;
   witnesses?: string[];
+  /** Danh sách nhân vật liên quan nhưng vắng mặt hoặc đã rời đi trước sự kiện này */
+  absentWitnesses?: string[];
+  /** Mốc thời gian truyện khi sự kiện diễn ra */
+  eventTimeLabel?: string;
+  /** Địa điểm cụ thể diễn ra sự kiện */
+  eventLocation?: string;
   turnIndex?: number;
   pinned: boolean;
   entities?: string[];
@@ -6088,6 +6094,12 @@ export interface CharacterStateSnapshot {
   location: string;
   mood: string;
   status: string;
+  /** Mốc thời gian truyện gặp mặt trực tiếp gần nhất của riêng nhân vật này */
+  lastMetTime?: string;
+  /** Địa điểm gặp mặt trực tiếp gần nhất của riêng nhân vật này */
+  lastMetLocation?: string;
+  /** Những cá nhân khác cùng có mặt trong lần gặp gần nhất của nhân vật này */
+  lastMetWith?: string[];
   lastTurnIndex?: number;
   updatedAt: number;
 }
@@ -6111,11 +6123,17 @@ export interface AutoMemoryBookEntry {
   keywords: string[];
   content: string;
   witnesses?: string[];
+  /** Nhân vật liên quan nhưng vắng mặt / rời đi sớm */
+  absentWitnesses?: string[];
+  /** Mốc thời gian truyện khi thẻ sự kiện xảy ra */
+  eventTimeLabel?: string;
   turnIndex?: number;
   updatedAt?: number;
 }
 
 export interface WorkingScratchpadState {
+  /** Mốc thời gian & địa điểm hiện tại của cảnh đang diễn ra */
+  currentTimeAndLocation?: string;
   /** Vị trí & trạng thái hiện tại của nhân vật chính (luôn giữ cố định cả khi cắt cảnh sang NPC khác) */
   mcLocationAndStatus?: string;
   /** [Tầng Trong Game (VR)] — chỉ dùng cho chế độ VRMMO mở rộng: bản đồ/tông môn/phó bản, trạng thái avatar, nhiệm vụ đang nhận, tổ đội/NPC đi cùng */
@@ -6126,6 +6144,8 @@ export interface WorkingScratchpadState {
   immediateGoal: string;
   /** b) Các NPC đang có mặt trực tiếp tại hiện trường */
   presentNpcs: string[];
+  /** Nhân vật liên quan nhưng vừa rời đi trước hoặc vắng mặt khỏi hiện trường này */
+  absentNpcs?: string[];
   /** c) Vật phẩm / vũ khí vừa rút ra hoặc thay đổi */
   activeItems: string[];
   /** d) Lời hứa / kèo vừa chốt */
@@ -6480,7 +6500,11 @@ export interface LongTermMemoryShard {
   /** 2-3 concise sentences preserving core event, clues, and relationships */
   content: string;
   location?: string;
+  /** Mốc thời gian truyện khi đoạn ký ức diễn ra */
+  eventTimeLabel?: string;
   npcs?: string[];
+  /** Nhân vật liên quan nhưng vắng mặt hoặc đã rời đi trước sự kiện này */
+  absentNpcs?: string[];
   /** Proper nouns, rare items, techniques, organizations, or clues */
   keywords?: string[];
   /** 1 (minor) to 5 (pivotal) */
@@ -6509,6 +6533,12 @@ export interface NpcDossierSnapshot {
   activeGoalOrSecret: string;
   resources?: string;
   location?: string;
+  /** Mốc thời gian gặp mặt trực tiếp gần nhất của riêng NPC này */
+  lastMetTime?: string;
+  /** Địa điểm gặp mặt trực tiếp gần nhất của riêng NPC này */
+  lastMetLocation?: string;
+  /** Những cá nhân đi cùng trong lần gặp gần nhất của NPC này */
+  lastMetWith?: string[];
   /** Tên & Vị trí Trong Game (VR) — chế độ VRMMO mở rộng */
   vrIdentityAndLocation?: string;
   /** Thân phận & Vị trí Đời Thực (IRL) — CHỈ ghi nếu truyện đã từng tiết lộ */
@@ -6538,6 +6568,12 @@ export interface DynamicNpcDossier {
   resources?: string;
   /** Vị trí địa lý hiện tại (Vùng/Châu lục + Địa điểm cụ thể) */
   location?: string;
+  /** Mốc thời gian gặp mặt trực tiếp gần nhất của riêng NPC này */
+  lastMetTime?: string;
+  /** Địa điểm gặp mặt trực tiếp gần nhất của riêng NPC này */
+  lastMetLocation?: string;
+  /** Những cá nhân đi cùng trong lần gặp gần nhất của NPC này */
+  lastMetWith?: string[];
   /** Tên & Vị trí Trong Game (VR) — chế độ VRMMO mở rộng */
   vrIdentityAndLocation?: string;
   /** Thân phận & Vị trí Đời Thực (IRL) — CHỈ ghi nếu truyện đã từng tiết lộ */
