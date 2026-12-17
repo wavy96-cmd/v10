@@ -264,6 +264,9 @@ export const ConfigView = memo(function ConfigView({
   const [requestSaverMode, setRequestSaverMode] = useState<boolean>(
     config.requestSaverMode !== false,
   );
+  const [force3kAntiSkipEnabled, setForce3kAntiSkipEnabled] = useState<boolean>(
+    config.force3kAntiSkipEnabled !== false,
+  );
   const [proxyQuickSwitchHint, setProxyQuickSwitchHint] = useState<
     'switch_direct' | 'switch_server_proxy' | null
   >(null);
@@ -449,6 +452,7 @@ export const ConfigView = memo(function ConfigView({
       config.chatImageAutoClearAfterReply !== false,
     );
     setRequestSaverMode(config.requestSaverMode !== false);
+    setForce3kAntiSkipEnabled(config.force3kAntiSkipEnabled !== false);
     setImageProvider(
       config.imageProvider === 'comfyui'
         ? 'comfyui'
@@ -591,6 +595,7 @@ export const ConfigView = memo(function ConfigView({
     chatImageQuality?: number;
     chatImageAutoClearAfterReply?: boolean;
     requestSaverMode?: boolean;
+    force3kAntiSkipEnabled?: boolean;
     imageProvider?: ImageProvider;
     customImageUseServerProxy?: boolean;
     customImageFormatMode?: CustomImageFormatMode;
@@ -709,6 +714,8 @@ export const ConfigView = memo(function ConfigView({
           overrides?.chatImageAutoClearAfterReply ??
           chatImageAutoClearAfterReply,
         requestSaverMode: overrides?.requestSaverMode ?? requestSaverMode,
+        force3kAntiSkipEnabled:
+          overrides?.force3kAntiSkipEnabled ?? force3kAntiSkipEnabled,
         imageProvider: overrides?.imageProvider ?? imageProvider,
         seedreamUrl: seedreamUrl.trim(),
         seedreamApiKey: seedreamApiKey.trim(),
@@ -2356,6 +2363,61 @@ export const ConfigView = memo(function ConfigView({
             <span
               className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
                 autoStoryBeatsEnabled ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+
+        {/* Force 3k+ Words & Anti-Skip OOC Toggle */}
+        <div className="mt-2.5 flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0e1625]/70 px-3 py-2.5">
+          <div className="flex min-w-0 items-start gap-2.5">
+            <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-300 ring-1 ring-inset ring-emerald-400/25">
+              <Sparkles className="h-3.5 w-3.5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-slate-100">
+                  Ép 3k+ chữ &amp; Chống tua
+                </span>
+                <span
+                  className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${
+                    force3kAntiSkipEnabled
+                      ? 'bg-emerald-500/15 text-emerald-200 ring-emerald-400/30'
+                      : 'bg-slate-500/15 text-slate-300 ring-white/[0.12]'
+                  }`}
+                >
+                  {force3kAntiSkipEnabled ? 'Đang bật (Mặc định)' : 'Đã tắt'}
+                </span>
+              </div>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
+                Khi bật, hệ thống tự động nối ngầm lệnh OOC ép chỉ diễn 1 phân cảnh (tối đa 15 phút), chống tua nhanh/tóm tắt và yêu cầu viết chính văn &gt;= 3.200 chữ tiếng Việt vào cuối tin nhắn user trước khi gửi lên model (không làm thay đổi nội dung hiển thị trên UI).
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={force3kAntiSkipEnabled}
+            aria-label="Ép 3k+ chữ & Chống tua"
+            onClick={() => {
+              const next = !force3kAntiSkipEnabled;
+              setForce3kAntiSkipEnabled(next);
+              onSaveConfig(buildCurrentPayload({ force3kAntiSkipEnabled: next }));
+              onNotify(
+                next
+                  ? 'Đã bật "Ép 3k+ chữ & Chống tua".'
+                  : 'Đã tắt "Ép 3k+ chữ & Chống tua".',
+              );
+            }}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-400/40 ${
+              force3kAntiSkipEnabled
+                ? 'bg-emerald-500 ring-1 ring-inset ring-emerald-300/40'
+                : 'bg-slate-700/90 ring-1 ring-inset ring-white/[0.12]'
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                force3kAntiSkipEnabled ? 'translate-x-6' : 'translate-x-1'
               }`}
             />
           </button>

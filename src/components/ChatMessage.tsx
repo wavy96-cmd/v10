@@ -6498,6 +6498,11 @@ function findComposerSendButton(
       container.querySelectorAll<HTMLButtonElement>('button'),
     ).filter((b) => !b.disabled && b.getClientRects().length > 0);
 
+    const explicitSendBtn = buttons.find(
+      (b) => b.getAttribute('data-ark-send-btn') === 'true',
+    );
+    if (explicitSendBtn) return explicitSendBtn;
+
     const submitBtn = buttons.find((b) => b.type === 'submit');
     if (submitBtn) return submitBtn;
 

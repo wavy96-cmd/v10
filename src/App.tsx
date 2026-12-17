@@ -215,6 +215,7 @@ import {
   getTurnAttachedImages,
   getTurnStoryImages,
   hasImageGeneratorConfigured,
+  isForce3kAntiSkipEnabled,
   isRequestSaverModeEnabled,
   MAX_PENDING_CHAT_IMAGES,
   resolveEnabledStoryImagePositions,
@@ -13481,6 +13482,26 @@ export default function App() {
     );
   }, [showBanner]);
 
+  const handleToggleForce3kAntiSkip = useCallback(() => {
+    const nextEnabled = !isForce3kAntiSkipEnabled(stateRef.current.config);
+    setState((prev) => {
+      const nextState: ArkState = {
+        ...prev,
+        config: {
+          ...prev.config,
+          force3kAntiSkipEnabled: nextEnabled,
+        },
+      };
+      stateRef.current = nextState;
+      return nextState;
+    });
+    showBanner(
+      nextEnabled
+        ? 'Đã BẬT "Ép 3k+ chữ & Chống tua" — tự động nối ngầm lệnh OOC chống tua nhanh & viết >= 3.200 chữ khi gọi API.'
+        : 'Đã TẮT "Ép 3k+ chữ & Chống tua".',
+    );
+  }, [showBanner]);
+
   const handleStopChatGeneration = useCallback(() => {
     handleStopGeneration(false);
   }, [handleStopGeneration]);
@@ -14287,6 +14308,7 @@ export default function App() {
                       currentPage={state.currentPage}
                 streamEnabled={state.streamEnabled}
                 longProseEnabled={Boolean(state.longProseEnabled)}
+                force3kAntiSkipEnabled={isForce3kAntiSkipEnabled(state.config)}
                 showRawTags={state.showRawTags}
                 showPostMeta={state.showPostMeta}
                 hideBottomNav={state.hideBottomNav}
@@ -14353,6 +14375,7 @@ export default function App() {
                   onPageChange={handleChatPageChange}
                   onToggleStream={handleToggleStream}
                   onToggleLongProse={handleToggleLongProse}
+                  onToggleForce3kAntiSkip={handleToggleForce3kAntiSkip}
                   onStopGeneration={handleStopChatGeneration}
                   onRegenerateCurrent={handleRegenerateCurrent}
                   onContinueCurrent={handleContinueCurrentTurn}

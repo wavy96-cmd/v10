@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import {
   getTurnAttachedImages,
   getTurnStoryImages,
+  isForce3kAntiSkipEnabled,
   isRequestSaverModeEnabled,
   resolveEnabledStoryImagePositions,
   STORY_IMAGE_POSITION_META,
@@ -51,7 +52,10 @@ import {
   normalizeChatImageForVisionApi,
 } from './chatImageUpload';
 import { formatCharacterPersonalRulesAndAssetsNote } from './characterPreset';
-import { getTargetLengthForProseMode } from './contextNote';
+import {
+  getTargetLengthForProseMode,
+  LONG_PROSE_TARGET_LENGTH,
+} from './contextNote';
 import {
   buildLorebookSystemPromptBlock,
   buildLorebookWorldSetupBlock,
@@ -2045,14 +2049,41 @@ function sanitizePresetModuleForLengthFreedom(content: string): string {
   return next;
 }
 
+function parseMaxTargetWordCount(targetLengthText?: string): number {
+  const nums = Array.from((targetLengthText || '').matchAll(/\d[\d.,]*/g))
+    .map((m) => Number(m[0].replace(/[.,]/g, '')))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  return nums.length ? Math.max(...nums) : 0;
+}
+
+function resolveTargetLengthForPayload(state: ArkState): string {
+  const cleanTarget = (state.context?.targetLength || '').trim();
+  const baseTarget =
+    cleanTarget || getTargetLengthForProseMode(Boolean(state.longProseEnabled));
+  if (!isForce3kAntiSkipEnabled(state.config)) {
+    return baseTarget;
+  }
+  return parseMaxTargetWordCount(baseTarget) >= 3200
+    ? baseTarget
+    : LONG_PROSE_TARGET_LENGTH;
+}
+
 function buildFinalUserLengthDirective(
   targetLengthRaw?: string,
   longProseEnabled?: boolean,
+  force3kAntiSkipEnabled?: boolean,
 ): string {
   const cleanTarget = (targetLengthRaw || '').trim();
-  const resolvedTarget =
+  const baseTarget =
     cleanTarget || getTargetLengthForProseMode(Boolean(longProseEnabled));
-  return `[CHỈ THỊ ĐỘ DÀI BẮT BUỘC — ƯU TIÊN TỐI CAO]: Độ dài phần chính văn hồi đáp lần này BẮT BUỘC đạt đúng khoảng ${resolvedTarget}. Triển khai tự nhiên, giàu chi tiết, đủ chiều sâu và nhịp đối thoại tương xứng mục tiêu này (không cắt ngắn sớm, cũng không kéo dài lê thê vượt khung), đồng thời luôn chừa đủ dư địa ở cuối lượt để xuất trọn vẹn các thẻ hệ thống/Preset cuối lượt (nếu có).`;
+  if (force3kAntiSkipEnabled) {
+    const resolvedTarget =
+      parseMaxTargetWordCount(baseTarget) >= 3200
+        ? baseTarget
+        : LONG_PROSE_TARGET_LENGTH;
+    return `[CHỈ THỊ ĐỘ DÀI BẮT BUỘC — ƯU TIÊN TỐI CAO]: Độ dài phần CHÍNH VĂN hồi đáp lần này BẮT BUỘC phải đạt tối thiểu 3.200 chữ tiếng Việt (mục tiêu ${resolvedTarget}; KHÔNG tính <lk_cot>, <lk_status>, <scene_audit>, <mvu_state> hay Tuyến Ngầm). Triển khai vi mô sâu sắc, giàu chi tiết, đủ chiều sâu và nhịp đối thoại nhiều qua lại tương xứng mục tiêu này (TUYỆT ĐỐI không cắt ngắn sớm, không tóm tắt phản ứng, không đóng lượt trước 3.200 chữ), đồng thời luôn chừa đủ dư địa ở cuối lượt để xuất trọn vẹn các thẻ hệ thống/Preset cuối lượt (nếu có).`;
+  }
+  return `[CHỈ THỊ ĐỘ DÀI BẮT BUỘC — ƯU TIÊN TỐI CAO]: Độ dài phần chính văn hồi đáp lần này BẮT BUỘC đạt đúng khoảng ${baseTarget}. Triển khai tự nhiên, giàu chi tiết, đủ chiều sâu và nhịp đối thoại tương xứng mục tiêu này (không cắt ngắn sớm, cũng không kéo dài lê thê vượt khung), đồng thời luôn chừa đủ dư địa ở cuối lượt để xuất trọn vẹn các thẻ hệ thống/Preset cuối lượt (nếu có).`;
 }
 
 function buildTwoWayInteractivePacingDirective(mcLabel?: string): string {
@@ -5179,6 +5210,7 @@ export function buildMessagesPayload(
   const tailLengthCue = buildFinalUserLengthDirective(
     state.context?.targetLength,
     state.longProseEnabled,
+    isForce3kAntiSkipEnabled(state.config),
   );
   // POST-HISTORY IMMUTABLE ANCHOR (highest LLM recency attention slot on BOTH OpenAI & Gemini):
   // Placed IMMEDIATELY BEFORE the player's newest action message after the 8–10 turn raw history window.
@@ -5520,6 +5552,184 @@ export function normalizeMessagesForRequest(
   }
 
   return merged;
+}
+
+export const FORCE_3K_ANTI_SKIP_OOC_SUFFIX =
+  '\n\n[OOC: QUY TẮC BẮT BUỘC CHO LƯỢT NÀY — KHÔNG ĐƯỢC BỎ QUA:\n1. KHÓA THỜI GIAN & HÀNH ĐỘNG: Chỉ diễn 1 phân cảnh duy nhất (tối đa 15 phút). Nếu input/gợi ý có nhiều ý, CHỈ làm chi tiết ý đầu tiên, giữ các ý sau cho lượt tiếp theo. Cấm tua nhanh, cấm tóm tắt phản ứng.\n2. TRIỂN KHAI VI MÔ: Đào sâu cảm quan không gian, âm thanh, ánh sáng, cử chỉ nhỏ, ánh mắt, đối thoại nhiều qua lại (tối thiểu 4-5 lượt lời) và nội tâm cụ thể của từng nhân vật có mặt. Không chia nhỏ cảnh thành kiểu điểm tin.\n3. NGƯỠNG ĐỘ DÀI CỨNG: Phần CHÍNH VĂN (KHÔNG tính <lk_cot>, <lk_status>, Tuyến Ngầm hay Tiểu Kịch Trường) BẮT BUỘC phải dài tối thiểu 3.200 chữ tiếng Việt (mục tiêu 3.500–4.200 chữ). KHÔNG ĐƯỢC xuất thẻ <lk_status> hoặc kết thúc lượt nếu chính văn chưa đạt đủ 3.200 chữ — nếu thấy sắp ngắn, bắt buộc viết tiếp diễn biến chi tiết ngay bên trong cùng phân cảnh đó.]';
+
+function appendForce3kAntiSkipOocToLastUserMessage(
+  messages: ChatMessage[],
+  config?: Partial<AppConfig> | null,
+): ChatMessage[] {
+  if (!isForce3kAntiSkipEnabled(config) || !messages.length) {
+    return messages;
+  }
+  const marker = FORCE_3K_ANTI_SKIP_OOC_SUFFIX.trim();
+  let lastUserIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]?.role === 'user') {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  if (lastUserIdx < 0) return messages;
+  return messages.map((msg, idx) => {
+    if (idx !== lastUserIdx) return msg;
+    if (typeof msg.content === 'string') {
+      if (msg.content.includes(marker)) return msg;
+      return {
+        ...msg,
+        content: `${msg.content}${FORCE_3K_ANTI_SKIP_OOC_SUFFIX}`,
+      };
+    }
+    if (Array.isArray(msg.content)) {
+      let lastTextPartIdx = -1;
+      for (let p = msg.content.length - 1; p >= 0; p -= 1) {
+        if (msg.content[p]?.type === 'text') {
+          lastTextPartIdx = p;
+          break;
+        }
+      }
+      if (lastTextPartIdx >= 0) {
+        const nextParts = msg.content.map((part, pIdx) => {
+          if (pIdx !== lastTextPartIdx || part.type !== 'text') return part;
+          const prevText = part.text || '';
+          if (prevText.includes(marker)) return part;
+          return {
+            ...part,
+            text: `${prevText}${FORCE_3K_ANTI_SKIP_OOC_SUFFIX}`,
+          };
+        });
+        return { ...msg, content: nextParts };
+      }
+      return {
+        ...msg,
+        content: [
+          ...msg.content,
+          { type: 'text', text: marker },
+        ],
+      };
+    }
+    return msg;
+  });
+}
+
+function finalizePayloadWithForce3kAntiSkip<T extends Record<string, unknown>>(params: {
+  body: T;
+  isGemini: boolean;
+  config?: Partial<AppConfig> | null;
+  stream: boolean;
+  branchLabel: string;
+  oocSuffix?: string;
+}): T {
+  const { body, isGemini, config, stream, branchLabel } = params;
+  const enabled = isForce3kAntiSkipEnabled(config);
+  const rawSuffix = params.oocSuffix ?? FORCE_3K_ANTI_SKIP_OOC_SUFFIX;
+  const marker = rawSuffix.trim();
+  let finalUserText = '';
+
+  if (isGemini) {
+    const contents = Array.isArray(body.contents)
+      ? (body.contents as Array<Record<string, unknown>>)
+      : [];
+    let lastUserIdx = -1;
+    for (let i = contents.length - 1; i >= 0; i -= 1) {
+      if (contents[i]?.role === 'user') {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    if (lastUserIdx >= 0) {
+      const targetMsg = contents[lastUserIdx];
+      const parts = Array.isArray(targetMsg.parts)
+        ? (targetMsg.parts as Array<Record<string, unknown>>)
+        : [];
+      let textPartIdx = -1;
+      if (parts.length > 0 && typeof parts[0]?.text === 'string') {
+        textPartIdx = 0;
+      } else {
+        for (let p = parts.length - 1; p >= 0; p -= 1) {
+          if (typeof parts[p]?.text === 'string') {
+            textPartIdx = p;
+            break;
+          }
+        }
+      }
+      if (textPartIdx >= 0) {
+        const prevText = String(parts[textPartIdx].text || '');
+        const nextText =
+          enabled && marker && !prevText.includes(marker)
+            ? prevText
+              ? `${prevText}${rawSuffix}`
+              : marker
+            : prevText;
+        parts[textPartIdx] = { ...parts[textPartIdx], text: nextText };
+        finalUserText = nextText;
+      } else if (enabled && marker) {
+        parts.unshift({ text: marker });
+        targetMsg.parts = parts;
+        finalUserText = marker;
+      }
+    }
+  } else {
+    const messages = Array.isArray(body.messages)
+      ? (body.messages as Array<Record<string, unknown>>)
+      : [];
+    let lastUserIdx = -1;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i]?.role === 'user') {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    if (lastUserIdx >= 0) {
+      const targetMsg = messages[lastUserIdx];
+      if (typeof targetMsg.content === 'string') {
+        const prevText = targetMsg.content;
+        const nextText =
+          enabled && marker && !prevText.includes(marker)
+            ? prevText
+              ? `${prevText}${rawSuffix}`
+              : marker
+            : prevText;
+        targetMsg.content = nextText;
+        finalUserText = nextText;
+      } else if (Array.isArray(targetMsg.content)) {
+        const parts = targetMsg.content as Array<Record<string, unknown>>;
+        let lastTextIdx = -1;
+        for (let p = parts.length - 1; p >= 0; p -= 1) {
+          if (parts[p]?.type === 'text' && typeof parts[p]?.text === 'string') {
+            lastTextIdx = p;
+            break;
+          }
+        }
+        if (lastTextIdx >= 0) {
+          const prevText = String(parts[lastTextIdx].text || '');
+          const nextText =
+            enabled && marker && !prevText.includes(marker)
+              ? prevText
+                ? `${prevText}${rawSuffix}`
+                : marker
+              : prevText;
+          parts[lastTextIdx] = { ...parts[lastTextIdx], text: nextText };
+          finalUserText = nextText;
+        } else if (enabled && marker) {
+          parts.push({ type: 'text', text: marker });
+          finalUserText = marker;
+        }
+      } else if (enabled && marker) {
+        targetMsg.content = marker;
+        finalUserText = marker;
+      }
+    }
+  }
+
+  console.log(
+    '[ANTI_RUSH] applied:',
+    enabled,
+    `| protocol=${isGemini ? 'gemini' : 'openai'} | mode=${stream ? 'stream' : 'non-stream'} | branch=${branchLabel} | last60=${JSON.stringify(finalUserText.slice(-60))}`,
+  );
+  return body;
 }
 
 function isThinkingContentPart(rec: Record<string, unknown>): boolean {
@@ -5925,10 +6135,7 @@ function buildContinueFragmentMessages(
       ? buildDefaultMcPersonalityRuleBlock(mcName, { compact: true })
       : '',
     isExpandedContinueBudget
-      ? `3. Triển khai nối tiếp tự nhiên, có chiều sâu tương xứng mục tiêu độ dài (${
-          (state.context?.targetLength || '').trim() ||
-          getTargetLengthForProseMode(Boolean(state.longProseEnabled))
-        }) để hoàn tất trọn vẹn cảnh hiện tại (tả sâu không gian, đối thoại hai chiều và tâm lý xen kẽ; không vội tóm tắt kết cảnh).`
+      ? `3. Triển khai nối tiếp tự nhiên, có chiều sâu tương xứng mục tiêu độ dài (${resolveTargetLengthForPayload(state)}) để hoàn tất trọn vẹn cảnh hiện tại (tả sâu không gian, đối thoại hai chiều và tâm lý xen kẽ; không vội tóm tắt kết cảnh).`
       : '3. Giữ độ dài phần nối tiếp cân đối, liền mạch để hoàn tất trọn vẹn cảnh hiện tại.',
     `4. Sau khi kết thúc phần chính văn nối tiếp, xuất đầy đủ thẻ cuối lượt còn thiếu (${
       mvuEligibility.eligible
@@ -6053,10 +6260,7 @@ function buildContinueFragmentMessages(
     content: existingTail,
   });
   const continueInstruction = isExpandedContinueBudget
-    ? `Hãy viết nối tiếp ngay lập tức từ đúng chỗ câu/đoạn trên đang bị ngắt dở (không lặp lại phần đã viết), triển khai tự nhiên đạt mục tiêu độ dài (${
-        (state.context?.targetLength || '').trim() ||
-        getTargetLengthForProseMode(Boolean(state.longProseEnabled))
-      }) rồi hoàn tất bảng HUD (nếu có), khối [Thế giới song song] ngay dưới HUD và các thẻ cuối lượt.`
+    ? `Hãy viết nối tiếp ngay lập tức từ đúng chỗ câu/đoạn trên đang bị ngắt dở (không lặp lại phần đã viết), triển khai tự nhiên đạt mục tiêu độ dài (${resolveTargetLengthForPayload(state)}) rồi hoàn tất bảng HUD (nếu có), khối [Thế giới song song] ngay dưới HUD và các thẻ cuối lượt.`
     : 'Hãy viết nối tiếp ngay lập tức từ đúng chỗ câu/đoạn trên đang bị ngắt dở để hoàn tất trọn vẹn lượt này (không lặp lại phần đã viết).';
   msgs.push({
     role: 'user',
@@ -6335,10 +6539,7 @@ function buildSeamlessAutoResumeMessages(options: {
     `1. Viết nối tiếp NGAY LẬP TỨC từ đúng ký tự cuối cùng của đoạn trợ lý đang dở ("...${exactTail}").`,
     '2. TUYỆT ĐỐI KHÔNG lặp lại bất kỳ câu, ý hay thẻ mở nào đã xuất ở đoạn trên; KHÔNG tóm tắt lại, KHÔNG mở lại <wave_mind>/<lk_mind> và KHÔNG viết suy nghĩ tiếng Anh.',
     keepExpandedResumeDepth
-      ? `3. GIỮ NHỊP TỰ NHIÊN THEO MỤC TIÊU ĐỘ DÀI: Phần luồng vừa nối lại không cần kết cảnh vội vã — hãy tiếp tục triển khai trọn vẹn cảnh, đối thoại hai chiều và diễn biến tương xứng mục tiêu độ dài (${
-          (state.context?.targetLength || '').trim() ||
-          getTargetLengthForProseMode(Boolean(state.longProseEnabled))
-        }) rồi hoàn tất bảng HUD (nếu có) và khối [Thế giới song song] ngay dưới HUD.`
+      ? `3. GIỮ NHỊP TỰ NHIÊN THEO MỤC TIÊU ĐỘ DÀI: Phần luồng vừa nối lại không cần kết cảnh vội vã — hãy tiếp tục triển khai trọn vẹn cảnh, đối thoại hai chiều và diễn biến tương xứng mục tiêu độ dài (${resolveTargetLengthForPayload(state)}) rồi hoàn tất bảng HUD (nếu có) và khối [Thế giới song song] ngay dưới HUD.`
       : '',
     missingTags.length > 0
       ? `${keepExpandedResumeDepth ? '4' : '3'}. Sau khi hoàn tất trọn vẹn chính văn (hoặc đóng phần thẻ đang dở), BẮT BUỘC ${missingTags.join(' rồi ')} và DỪNG NGAY lập tức.`
@@ -6474,10 +6675,7 @@ function buildSeamlessAutoResumeMessages(options: {
   const resumePromptText = hasUnclosedUpdateVariable
     ? `Luồng vừa bị ngắt ngay bên trong thẻ <UpdateVariable>. Hãy tiếp tục xuất chính xác phần JSONPatch và thẻ đóng </UpdateVariable>${!/<\/lk_choices>/i.test(accumulatedRaw) ? ' cùng <lk_choices>...</lk_choices>' : ''} ngay từ ký tự cuối cùng ở trên, không lặp lại phần đã xuất.`
     : keepExpandedResumeDepth
-      ? `Luồng mạng vừa bị ngắt giữa chừng ngay sau đoạn "...${exactTail}". Hãy viết nối tiếp liền mạch ngay từ đúng ký tự cuối cùng đó (không lặp lại chữ/ý đã xuất), triển khai tự nhiên tương xứng mục tiêu độ dài (${
-          (state.context?.targetLength || '').trim() ||
-          getTargetLengthForProseMode(Boolean(state.longProseEnabled))
-        }) cho tới khi hoàn tất trọn vẹn cảnh, HUD (nếu có), khối [Thế giới song song] ngay dưới HUD${missingTags.length > 0 ? ' và đầy đủ thẻ cuối lượt' : ''}.`
+      ? `Luồng mạng vừa bị ngắt giữa chừng ngay sau đoạn "...${exactTail}". Hãy viết nối tiếp liền mạch ngay từ đúng ký tự cuối cùng đó (không lặp lại chữ/ý đã xuất), triển khai tự nhiên tương xứng mục tiêu độ dài (${resolveTargetLengthForPayload(state)}) cho tới khi hoàn tất trọn vẹn cảnh, HUD (nếu có), khối [Thế giới song song] ngay dưới HUD${missingTags.length > 0 ? ' và đầy đủ thẻ cuối lượt' : ''}.`
       : `Luồng mạng vừa bị ngắt giữa chừng ngay sau đoạn "...${exactTail}". Hãy viết nối tiếp liền mạch ngay từ đúng ký tự cuối cùng đó (không lặp lại chữ/ý đã xuất) cho đến khi hoàn tất trọn vẹn lượt truyện${missingTags.length > 0 ? ' và đầy đủ thẻ cuối lượt' : ''}.`;
   msgs.push({
     role: 'user',
@@ -6887,15 +7085,21 @@ export async function executeModelTurn(options: {
     const msgsWithNormalizedImages = hasAttachedImages
       ? replaceAttachedImageUrlsInMessages(rawMessages, imageUrls)
       : rawMessages;
-    const primaryMsgs = normalizeMessagesForRequest(
-      state,
-      msgsWithNormalizedImages,
-      hasPrefill || hasGeminiSafety,
+    const primaryMsgs = appendForce3kAntiSkipOocToLastUserMessage(
+      normalizeMessagesForRequest(
+        state,
+        msgsWithNormalizedImages,
+        hasPrefill || hasGeminiSafety,
+      ),
+      state.config,
     );
-    const compatMsgs = normalizeMessagesForRequest(
-      state,
-      msgsWithNormalizedImages,
-      false,
+    const compatMsgs = appendForce3kAntiSkipOocToLastUserMessage(
+      normalizeMessagesForRequest(
+        state,
+        msgsWithNormalizedImages,
+        false,
+      ),
+      state.config,
     );
     const list: Array<{
       msgs: ChatMessage[];
@@ -6931,17 +7135,16 @@ export async function executeModelTurn(options: {
     return list;
   };
 
-  // Always use continuous SSE streaming (stream: true) as primary so browser and proxy
-  // keep long generations (20+ <wave_mind> blocks + prose) alive without cutting off mid-flight.
-  // If this turn has attached images and streaming fails/returns empty, automatically fall back
-  // to non-stream (stream: false) so multimodal proxies that choke on SSE still succeed.
+  // Respect user's Stream toggle (state.streamEnabled); default is continuous SSE streaming (stream: true).
+  // When streaming is active on an image turn and fails/returns empty, fall back to non-stream.
+  const preferStream = state.streamEnabled !== false;
   const modeQueue: Array<{ useStream: boolean; modeLabel: string }> = [
     {
-      useStream: true,
-      modeLabel: 'stream',
+      useStream: preferStream,
+      modeLabel: preferStream ? 'stream' : 'non-stream',
     },
   ];
-  if (hasAttachedImages) {
+  if (preferStream && hasAttachedImages) {
     modeQueue.push({
       useStream: false,
       modeLabel: 'non-stream dự phòng',
@@ -7040,13 +7243,19 @@ export async function executeModelTurn(options: {
             reqUseStream: boolean,
             reqThinkingMode: 'capped_1536' | 'effort_only' | 'none',
             reqWithSafety: boolean,
+            reqBranchLabel = 'turn',
           ) => {
-            const sysPrompts = reqMessages
+            const oocPreparedMessages =
+              appendForce3kAntiSkipOocToLastUserMessage(
+                reqMessages,
+                state.config,
+              );
+            const sysPrompts = oocPreparedMessages
               .filter((m) => m.role === 'system')
               .map((m) => extractTextFromStructuredContent(m.content).trim())
               .filter(Boolean);
-            const nonSys = reqMessages.filter((m) => m.role !== 'system');
-            const sanitizedOpenAiMessages = reqMessages.map((m) =>
+            const nonSys = oocPreparedMessages.filter((m) => m.role !== 'system');
+            const sanitizedOpenAiMessages = oocPreparedMessages.map((m) =>
               Array.isArray(m.content)
                 ? {
                     ...m,
@@ -7067,7 +7276,7 @@ export async function executeModelTurn(options: {
                   }
                 : {}),
             };
-            return isGemini
+            const builtBody: Record<string, unknown> = isGemini
               ? {
                   ...(sysPrompts.length
                     ? {
@@ -7156,6 +7365,13 @@ export async function executeModelTurn(options: {
                       }
                     : {}),
                 };
+            return finalizePayloadWithForce3kAntiSkip({
+              body: builtBody,
+              isGemini,
+              config: state.config,
+              stream: Boolean(reqUseStream),
+              branchLabel: reqBranchLabel,
+            });
           };
 
           const hasCompletedUpdateVariable = (raw: string): boolean =>
@@ -7544,6 +7760,7 @@ export async function executeModelTurn(options: {
             mode.useStream,
             variant.thinkingMode,
             variant.withSafety,
+            isContinueMode ? `continue:${mode.modeLabel}` : `turn:${mode.modeLabel}`,
           );
 
           const { res, releaseAbortLink, abortRequest } =
@@ -7728,10 +7945,13 @@ export async function executeModelTurn(options: {
                 missingUpdateVariable: completion.missingUpdateVariable,
                 hasUnclosedUpdateVariable: completion.hasUnclosedUpdateVariable,
               });
-              const resumeNormalizedMsgs = normalizeMessagesForRequest(
-                state,
-                resumeRawMsgs,
-                false,
+              const resumeNormalizedMsgs = appendForce3kAntiSkipOocToLastUserMessage(
+                normalizeMessagesForRequest(
+                  state,
+                  resumeRawMsgs,
+                  false,
+                ),
+                state.config,
               );
               const resumeThinkingMode =
                 resumeAttempt >= 2 ? 'none' : variant.thinkingMode;
@@ -7742,6 +7962,7 @@ export async function executeModelTurn(options: {
                 true,
                 resumeThinkingMode,
                 resumeWithSafety,
+                `auto-resume:${resumeAttempt}`,
               );
 
               try {
@@ -30617,7 +30838,7 @@ export async function generateTurnSuggestionsWithAi(options: {
           .filter(Boolean);
         const nonSys = messages.filter((m) => m.role !== 'system');
 
-        const body = isGemini
+        const rawBody: Record<string, unknown> = isGemini
           ? {
               ...(sysPrompts.length
                 ? {
@@ -30649,12 +30870,22 @@ export async function generateTurnSuggestionsWithAi(options: {
             }
           : {
               model,
-              messages,
+              messages: messages.map((m) => ({ ...m })),
               ...(targetMaxTokens !== undefined
                 ? { max_tokens: targetMaxTokens }
                 : {}),
               stream: false,
             };
+
+        const body = finalizePayloadWithForce3kAntiSkip({
+          body: rawBody,
+          isGemini,
+          config: state.config,
+          stream: false,
+          branchLabel: 'ai-suggestions',
+          oocSuffix:
+            '\n\n[OOC: Chỉ gợi ý hành động/lời thoại cho 1 phân cảnh đơn (tối đa 15 phút), không gộp nhiều ý chuyển cảnh hay tua nhanh; giữ nguyên định dạng JSON {"suggestions":[...]} bắt buộc.]',
+        });
 
         const res = await fetchProxyTarget({
           url,

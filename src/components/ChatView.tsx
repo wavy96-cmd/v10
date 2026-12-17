@@ -429,6 +429,7 @@ interface ChatViewProps {
   currentPage: number;
   streamEnabled: boolean;
   longProseEnabled?: boolean;
+  force3kAntiSkipEnabled?: boolean;
   showRawTags: boolean;
   showPostMeta: boolean;
   hideBottomNav: boolean;
@@ -495,6 +496,7 @@ interface ChatViewProps {
   ) => void;
   onToggleStream: () => void;
   onToggleLongProse?: () => void;
+  onToggleForce3kAntiSkip?: () => void;
   onStopGeneration: () => void;
   onRegenerateCurrent: () => void;
   onContinueCurrent?: () => void;
@@ -604,6 +606,7 @@ export const ChatView = memo(function ChatView({
   currentPage,
   streamEnabled,
   longProseEnabled = false,
+  force3kAntiSkipEnabled = true,
   showRawTags,
   showPostMeta,
   hideBottomNav,
@@ -660,6 +663,7 @@ export const ChatView = memo(function ChatView({
   onPageChange,
   onToggleStream,
   onToggleLongProse,
+  onToggleForce3kAntiSkip,
   onStopGeneration,
   onRegenerateCurrent,
   onContinueCurrent,
@@ -6948,6 +6952,8 @@ export const ChatView = memo(function ChatView({
           onOpenLightbox={handleOpenLightbox}
           isGenerating={isGenerating}
           genPhase={genPhase}
+          force3kAntiSkipEnabled={force3kAntiSkipEnabled}
+          onToggleForce3kAntiSkip={onToggleForce3kAntiSkip}
           onInputTypingPrewarm={onInputTypingPrewarm}
           onSend={handleSubmit}
         />

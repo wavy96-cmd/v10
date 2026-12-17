@@ -7009,6 +7009,8 @@ export interface AppConfig {
   chatImageAutoClearAfterReply?: boolean;
   /** Chế độ Tiết kiệm Request: tắt toàn bộ các cuộc gọi AI chạy ngầm sau mỗi lượt (mặc định BẬT để tiết kiệm quota) */
   requestSaverMode?: boolean;
+  /** Ép 3k+ chữ & Chống tua: tự động nối ngầm lệnh OOC chống tua nhanh & ép >= 3.200 chữ vào cuối tin nhắn user cuối cùng trong payload API (mặc định BẬT) */
+  force3kAntiSkipEnabled?: boolean;
   safetySettings: SafetySetting[];
 }
 
@@ -7016,6 +7018,12 @@ export function isRequestSaverModeEnabled(
   config?: Partial<AppConfig> | null,
 ): boolean {
   return config?.requestSaverMode !== false;
+}
+
+export function isForce3kAntiSkipEnabled(
+  config?: Partial<AppConfig> | null,
+): boolean {
+  return config?.force3kAntiSkipEnabled !== false;
 }
 
 export function hasImageGeneratorConfigured(

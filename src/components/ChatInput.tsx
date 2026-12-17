@@ -102,6 +102,8 @@ export interface ChatInputProps {
   onOpenLightbox: (src: string, label: string) => void;
   isGenerating: boolean;
   genPhase: 'idle' | 'connecting' | 'receiving';
+  force3kAntiSkipEnabled?: boolean;
+  onToggleForce3kAntiSkip?: () => void;
   onInputTypingPrewarm?: () => void;
   onSend: (trimmedText: string, captionText?: string) => void;
 }
@@ -144,6 +146,8 @@ const ChatInputInner = forwardRef<ChatInputHandle, ChatInputProps>(
       onOpenLightbox,
       isGenerating,
       genPhase,
+      force3kAntiSkipEnabled = true,
+      onToggleForce3kAntiSkip,
       onInputTypingPrewarm,
       onSend,
     },
@@ -916,31 +920,67 @@ const ChatInputInner = forwardRef<ChatInputHandle, ChatInputProps>(
               </button>
             </div>
 
-            <button
-              type="button"
-              disabled={isGenerating || isPreparingChatImages}
-              onClick={handleSubmit}
-              className={`inline-flex min-h-[44px] min-w-[84px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-[13px] font-semibold text-white ring-1 ring-inset ring-white/20 transition-colors active:scale-[0.98] disabled:opacity-85 whitespace-nowrap sm:min-w-[108px] sm:px-5 ${
-                isGenerating
-                  ? genPhase === 'receiving'
-                    ? 'bg-gradient-to-b from-emerald-500 to-teal-600 shadow-[0_8px_20px_-6px_rgba(16,185,129,0.5)]'
-                    : 'bg-gradient-to-b from-amber-500 to-orange-600 shadow-[0_8px_20px_-6px_rgba(245,158,11,0.45)]'
-                  : 'bg-gradient-to-b from-sky-400 to-blue-600 shadow-[0_8px_20px_-6px_rgba(14,165,233,0.55)] hover:from-sky-300 hover:to-blue-500'
-              }`}
-            >
-              {isGenerating ? (
-                <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
-              ) : (
-                <Send className="h-4 w-4 shrink-0" />
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+              {onToggleForce3kAntiSkip && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={force3kAntiSkipEnabled}
+                  onClick={onToggleForce3kAntiSkip}
+                  title="Tự động nối ngầm lệnh OOC chống tua nhanh, chỉ diễn 1 phân cảnh (tối đa 15 phút) và ép >= 3.200 chữ tiếng Việt vào cuối tin nhắn gửi lên model (không hiện trong lịch sử chat)."
+                  className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl px-2.5 text-[11px] font-semibold ring-1 ring-inset transition-colors active:scale-[0.98] whitespace-nowrap sm:px-3 ${
+                    force3kAntiSkipEnabled
+                      ? 'bg-emerald-500/14 text-emerald-200 ring-emerald-400/35 hover:bg-emerald-500/22'
+                      : 'bg-white/[0.045] text-slate-400 ring-white/[0.10] hover:bg-white/[0.08] hover:text-slate-200'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                      force3kAntiSkipEnabled
+                        ? 'bg-emerald-500'
+                        : 'bg-slate-600/90'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition-transform ${
+                        force3kAntiSkipEnabled
+                          ? 'translate-x-3.5'
+                          : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                  <span>Ép 3k+ chữ &amp; Chống tua</span>
+                </button>
               )}
-              <span>
-                {isGenerating
-                  ? genPhase === 'receiving'
-                    ? 'Đang nhận dữ liệu...'
-                    : 'Đang kết nối máy chủ...'
-                  : 'Gửi'}
-              </span>
-            </button>
+
+              <button
+                type="button"
+                data-ark-send-btn="true"
+                disabled={isGenerating || isPreparingChatImages}
+                onClick={handleSubmit}
+                className={`inline-flex min-h-[44px] min-w-[84px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-[13px] font-semibold text-white ring-1 ring-inset ring-white/20 transition-colors active:scale-[0.98] disabled:opacity-85 whitespace-nowrap sm:min-w-[108px] sm:px-5 ${
+                  isGenerating
+                    ? genPhase === 'receiving'
+                      ? 'bg-gradient-to-b from-emerald-500 to-teal-600 shadow-[0_8px_20px_-6px_rgba(16,185,129,0.5)]'
+                      : 'bg-gradient-to-b from-amber-500 to-orange-600 shadow-[0_8px_20px_-6px_rgba(245,158,11,0.45)]'
+                    : 'bg-gradient-to-b from-sky-400 to-blue-600 shadow-[0_8px_20px_-6px_rgba(14,165,233,0.55)] hover:from-sky-300 hover:to-blue-500'
+                }`}
+              >
+                {isGenerating ? (
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4 shrink-0" />
+                )}
+                <span>
+                  {isGenerating
+                    ? genPhase === 'receiving'
+                      ? 'Đang nhận dữ liệu...'
+                      : 'Đang kết nối máy chủ...'
+                    : 'Gửi'}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

@@ -3936,6 +3936,7 @@ export function createInitialState(): ArkState {
       chatImageQuality: DEFAULT_CHAT_IMAGE_QUALITY,
       chatImageAutoClearAfterReply: true,
       requestSaverMode: true,
+      force3kAntiSkipEnabled: true,
       safetySettings: DEFAULT_SAFETY.map((s) => ({ ...s })),
     },
     tawaPreset: {
@@ -4537,6 +4538,10 @@ export function hydrateArkStateFromPayload(
         requestSaverMode:
           typeof parsedConfig.requestSaverMode === 'boolean'
             ? parsedConfig.requestSaverMode
+            : true,
+        force3kAntiSkipEnabled:
+          typeof parsedConfig.force3kAntiSkipEnabled === 'boolean'
+            ? parsedConfig.force3kAntiSkipEnabled
             : true,
         taskModels: sanitizeTaskModels(parsedConfig.taskModels),
         showbizPhoneConfig: sanitizeShowbizPhoneApiConfig(
