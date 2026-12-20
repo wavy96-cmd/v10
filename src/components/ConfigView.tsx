@@ -112,8 +112,12 @@ import {
   STEP_RESPONSE_LENGTH_SLIDER,
   clampContextSizeTokens,
   clampResponseLengthTokens,
+  readCachedProxyModels,
+  readCachedSeedreamModels,
   resolveEffectiveContextSize,
   resolveEffectiveResponseLength,
+  writeCachedProxyModels,
+  writeCachedSeedreamModels,
   writeStoredContextSize,
   writeStoredProxyMaxTokens,
   writeStoredResponseLength,
@@ -153,6 +157,58 @@ interface ConfigViewProps {
   onAttachSeedreamToChat: (imgUrl: string, caption: string) => void;
   onOpenWallpaperModal?: () => void;
 }
+
+interface ProxyModelSelectorProps {
+  model: string;
+  discoveredModels: string[];
+  onChangeModel: (value: string) => void;
+}
+
+const ProxyModelSelector = memo(function ProxyModelSelector({
+  model,
+  discoveredModels,
+  onChangeModel,
+}: ProxyModelSelectorProps) {
+  return (
+    <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 md:gap-5 lg:gap-6">
+      <div>
+        <label className="mb-1.5 block text-xs font-medium text-slate-300">
+          Model
+        </label>
+        <input
+          type="text"
+          value={model}
+          onChange={(e) => onChangeModel(e.target.value)}
+          placeholder="VD: gemini-2.5-flash, gemini-2.5-pro, gpt-4o..."
+          className="w-full rounded-xl border border-white/[0.09] bg-[#0e1625]/85 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-sky-400/75 focus:outline-none focus:ring-2 focus:ring-sky-400/20"
+        />
+      </div>
+      <div>
+        <label className="mb-1.5 block text-xs font-medium text-slate-300">
+          Danh sách model (cache / mặc định)
+        </label>
+        <select
+          value={discoveredModels.includes(model) ? model : ''}
+          onChange={(e) => {
+            if (e.target.value) onChangeModel(e.target.value);
+          }}
+          className="w-full rounded-xl border border-white/[0.09] bg-[#0e1625]/85 px-3 py-2 text-sm text-slate-100 focus:border-sky-400/75 focus:outline-none focus:ring-2 focus:ring-sky-400/20"
+        >
+          <option value="">
+            {discoveredModels.length
+              ? `-- Chọn model (${discoveredModels.length}) --`
+              : '-- Chọn model --'}
+          </option>
+          {discoveredModels.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
+});
 
 export const ConfigView = memo(function ConfigView({
   appState,
@@ -270,7 +326,11 @@ export const ConfigView = memo(function ConfigView({
   const [proxyQuickSwitchHint, setProxyQuickSwitchHint] = useState<
     'switch_direct' | 'switch_server_proxy' | null
   >(null);
-  const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
+  const [discoveredModels, setDiscoveredModels] = useState<string[]>(() => {
+    const cached = readCachedProxyModels();
+    const cur = (config.model || '').trim();
+    return cur && !cached.includes(cur) ? [cur, ...cached] : cached;
+  });
 
   const [safeSex, setSafeSex] = useState(
     config.safetySettings?.[0]?.threshold || 'BLOCK_NONE',
@@ -413,7 +473,11 @@ export const ConfigView = memo(function ConfigView({
   const probeAbortRef = useRef<AbortController | null>(null);
   const [discoveredSeedreamModels, setDiscoveredSeedreamModels] = useState<
     string[]
-  >([]);
+  >(() => {
+    const cached = readCachedSeedreamModels();
+    const cur = (config.seedreamModel || '').trim();
+    return cur && !cached.includes(cur) ? [cur, ...cached] : cached;
+  });
   const [seedreamLogs, setSeedreamLogs] = useState<string[]>([
     'Sẵn sàng tạo ảnh (Latent.moe / Seedream 5 Pro / ComfyUI / Custom Image API)...',
   ]);
@@ -938,6 +1002,11 @@ export const ConfigView = memo(function ConfigView({
   };
 
   const PROBE_TIMEOUT_MS = 20_000;
+  const MODEL_DISCOVERY_TIMEOUT_MS = 5_000;
+
+  const handleModelChange = useCallback((nextModel: string) => {
+    setModel(nextModel);
+  }, []);
 
   const startNewProbeController = () => {
     probeAbortRef.current?.abort();
@@ -989,18 +1058,27 @@ export const ConfigView = memo(function ConfigView({
     asyncActionLockRef.current = true;
     setProxyQuickSwitchHint(null);
     const probeCtrl = startNewProbeController();
+    const timeoutCtrl = new AbortController();
+    let timedOut = false;
+    const onParentAbort = () => timeoutCtrl.abort();
+    probeCtrl.signal.addEventListener('abort', onParentAbort, { once: true });
+    const timeoutTimer = window.setTimeout(() => {
+      timedOut = true;
+      timeoutCtrl.abort();
+    }, MODEL_DISCOVERY_TIMEOUT_MS);
+
     setBusyAction('discoverProxy');
     let saw403 = false;
     let sawDirectNetworkErr = false;
     try {
       for (const url of candidates) {
-        const timed = createTimedAbortSignal(probeCtrl.signal, PROBE_TIMEOUT_MS);
+        if (timeoutCtrl.signal.aborted) break;
         try {
           const res = await fetchProxyTarget({
             url,
             method: 'GET',
             headers: buildProxyAuthHeaders(key, false, isGemini),
-            signal: timed.signal,
+            signal: timeoutCtrl.signal,
             useServerProxy: viaServer,
           });
           if (!res.ok) {
@@ -1030,32 +1108,34 @@ export const ConfigView = memo(function ConfigView({
                 .filter(Boolean),
             ),
           );
-          setDiscoveredModels(names);
-          setProxyQuickSwitchHint(null);
           if (names.length > 0) {
-            onAppendProxyLog(`Tải được ${names.length} model từ ${url}`);
+            setDiscoveredModels(names);
+            writeCachedProxyModels(names);
+            onAppendProxyLog(`Đã làm mới ${names.length} model từ ${url}`);
           } else {
             onAppendProxyLog(
-              `Endpoint ${url} trả về danh sách rỗng. Bạn vẫn có thể nhập tên model thủ công và bấm Test Proxy.`,
+              `Endpoint ${url} trả về danh sách rỗng. Giữ nguyên danh sách cache/mặc định.`,
             );
           }
+          setProxyQuickSwitchHint(null);
           return;
         } catch (e) {
-          if (probeCtrl.signal.aborted) return;
-          if (!viaServer && !timed.didTimeout()) {
+          if (probeCtrl.signal.aborted && !timedOut) return;
+          if (!viaServer && !timedOut) {
             sawDirectNetworkErr = true;
           }
-          const msg = timed.didTimeout()
-            ? `Quá thời gian chờ (${Math.round(PROBE_TIMEOUT_MS / 1000)}s)`
+          const msg = timedOut
+            ? `Quá thời gian chờ (${Math.round(MODEL_DISCOVERY_TIMEOUT_MS / 1000)}s)`
             : e instanceof Error
               ? e.message
               : String(e);
           onAppendProxyLog(`Lỗi tải model tại ${url}: ${msg}`);
-        } finally {
-          timed.cleanup();
+          if (timedOut) break;
         }
       }
-      if (saw403 && viaServer) {
+      if (timedOut) {
+        onNotify('Làm mới danh sách model quá thời gian (5s). Đang giữ danh sách cache/mặc định.', 'err');
+      } else if (saw403 && viaServer) {
         setProxyQuickSwitchHint('switch_direct');
         onAppendProxyLog(
           'Gợi ý (HTTP 403): Server đích có thể đang chặn IP/WAF của Server Proxy. Hãy thử tắt "Đi qua Server Proxy (/api/proxy)" để chuyển sang gọi trực tiếp từ trình duyệt (Direct Fetch), hoặc kiểm tra lại API Key.',
@@ -1067,10 +1147,12 @@ export const ConfigView = memo(function ConfigView({
         );
       } else {
         onAppendProxyLog(
-          'Endpoint /models không khả dụng. Bạn vẫn có thể nhập tên model thủ công vào ô Model và bấm "Test Proxy".',
+          'Endpoint /models không khả dụng. Bạn vẫn có thể chọn từ danh sách mặc định hoặc nhập tên model thủ công.',
         );
       }
     } finally {
+      window.clearTimeout(timeoutTimer);
+      probeCtrl.signal.removeEventListener('abort', onParentAbort);
       asyncActionLockRef.current = false;
       if (probeAbortRef.current === probeCtrl) {
         probeAbortRef.current = null;
@@ -1289,7 +1371,6 @@ export const ConfigView = memo(function ConfigView({
   const handleDiscoverSeedreamModels = async () => {
     if (asyncActionLockRef.current) return;
     const current = buildCurrentPayload();
-    onSaveConfig(current);
     const endpointRaw = (
       current.config.seedreamUrl ||
       current.config.proxyUrl ||
@@ -1305,19 +1386,28 @@ export const ConfigView = memo(function ConfigView({
         'Lỗi: Chưa nhập Seedream 5 Pro Endpoint (hoặc Proxy URL).',
       );
       onNotify(
-        'Hãy nhập Seedream 5 Pro Endpoint trước khi tải model.',
+        'Hãy nhập Seedream 5 Pro Endpoint trước khi làm mới model.',
         'err',
       );
       return;
     }
     asyncActionLockRef.current = true;
     const candidates = buildSeedreamModelEndpoints(endpointRaw);
-    appendSeedreamLog('Đang tải danh sách model ảnh...');
+    appendSeedreamLog('Đang làm mới danh sách model ảnh (timeout 5s)...');
     const probeCtrl = startNewProbeController();
+    const timeoutCtrl = new AbortController();
+    let timedOut = false;
+    const onParentAbort = () => timeoutCtrl.abort();
+    probeCtrl.signal.addEventListener('abort', onParentAbort, { once: true });
+    const timeoutTimer = window.setTimeout(() => {
+      timedOut = true;
+      timeoutCtrl.abort();
+    }, MODEL_DISCOVERY_TIMEOUT_MS);
+
     setBusyAction('discoverSeedream');
     try {
       for (const url of candidates) {
-        const timed = createTimedAbortSignal(probeCtrl.signal, PROBE_TIMEOUT_MS);
+        if (timeoutCtrl.signal.aborted) break;
         try {
           const headers: Record<string, string> = {};
           if (apiKey) {
@@ -1328,7 +1418,7 @@ export const ConfigView = memo(function ConfigView({
             url,
             method: 'GET',
             headers,
-            signal: timed.signal,
+            signal: timeoutCtrl.signal,
             useServerProxy: shouldUseServerProxy(current.config),
           });
           if (!res.ok) {
@@ -1351,26 +1441,32 @@ export const ConfigView = memo(function ConfigView({
               String(x?.id ?? x?.name ?? '').replace(/^models\//, ''),
             )
             .filter(Boolean);
-          setDiscoveredSeedreamModels(names);
-          appendSeedreamLog(`Tải được ${names.length} model từ ${url}`);
+          if (names.length > 0) {
+            setDiscoveredSeedreamModels(names);
+            writeCachedSeedreamModels(names);
+          }
+          appendSeedreamLog(`Đã làm mới ${names.length} model từ ${url}`);
           return;
         } catch (e) {
-          if (probeCtrl.signal.aborted) return;
-          const msg = timed.didTimeout()
-            ? `Quá thời gian chờ (${Math.round(PROBE_TIMEOUT_MS / 1000)}s)`
+          if (probeCtrl.signal.aborted && !timedOut) return;
+          const msg = timedOut
+            ? `Quá thời gian chờ (${Math.round(MODEL_DISCOVERY_TIMEOUT_MS / 1000)}s)`
             : e instanceof Error
               ? e.message
               : String(e);
           appendSeedreamLog(`Lỗi tải model tại ${url}: ${msg}`);
-        } finally {
-          timed.cleanup();
+          if (timedOut) break;
         }
       }
       onNotify(
-        'Không tải được danh sách model Seedream. Xem chi tiết lỗi tại ô log.',
+        timedOut
+          ? 'Làm mới model Seedream quá thời gian (5s).'
+          : 'Không tải được danh sách model Seedream. Xem chi tiết lỗi tại ô log.',
         'err',
       );
     } finally {
+      window.clearTimeout(timeoutTimer);
+      probeCtrl.signal.removeEventListener('abort', onParentAbort);
       asyncActionLockRef.current = false;
       if (probeAbortRef.current === probeCtrl) {
         probeAbortRef.current = null;
@@ -2511,7 +2607,7 @@ export const ConfigView = memo(function ConfigView({
                 }`}
               />
               <span>
-                {busyAction === 'discoverProxy' ? 'Đang tải...' : 'Tải Model'}
+                {busyAction === 'discoverProxy' ? 'Đang làm mới...' : 'Làm mới'}
               </span>
             </button>
             <button
@@ -2572,39 +2668,11 @@ export const ConfigView = memo(function ConfigView({
           </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 md:gap-5 lg:gap-6">
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
-              Model
-            </label>
-            <input
-              type="text"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              placeholder="VD: gemini-2.5-flash, gemini-2.5-pro, gpt-4o..."
-              className="w-full rounded-xl border border-white/[0.09] bg-[#0e1625]/85 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-sky-400/75 focus:outline-none focus:ring-2 focus:ring-sky-400/20"
-            />
-          </div>
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">
-              Danh sách model phát hiện
-            </label>
-            <select
-              value=""
-              onChange={(e) => {
-                if (e.target.value) setModel(e.target.value);
-              }}
-              className="w-full rounded-xl border border-white/[0.09] bg-[#0e1625]/85 px-3 py-2 text-sm text-slate-100 focus:border-sky-400/75 focus:outline-none focus:ring-2 focus:ring-sky-400/20"
-            >
-              <option value="">
-                {discoveredModels.length
-                  ? `-- Chọn model (${discoveredModels.length}) --`
-                  : '-- Chọn model --'}
-              </option>
-              {discoveredModelOptions}
-            </select>
-          </div>
-        </div>
+        <ProxyModelSelector
+          model={model}
+          discoveredModels={discoveredModels}
+          onChangeModel={handleModelChange}
+        />
 
         <div className="mt-3">
           <label className="mb-1.5 block text-xs font-medium text-slate-300">
@@ -3530,8 +3598,8 @@ export const ConfigView = memo(function ConfigView({
                 />
                 <span>
                   {busyAction === 'discoverSeedream'
-                    ? 'Đang tải...'
-                    : 'Tải Model'}
+                    ? 'Đang làm mới...'
+                    : 'Làm mới'}
                 </span>
               </button>
             )}

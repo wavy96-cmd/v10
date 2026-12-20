@@ -128,7 +128,21 @@ class LazyViewErrorBoundary extends Component<
 
 const ChatView = lazyWithRetry(() =>
   import('./components/ChatView').then((m) => ({
-    default: memo(m.ChatView),
+    default: memo(m.ChatView, (prev, next) => {
+      // Keep the mounted background ChatView frozen while Settings or other views cover it
+      // unless it becomes active again or is actively generating.
+      if (!prev.isViewActive && !next.isViewActive && !next.isGenerating) {
+        return true;
+      }
+      const prevKeys = Object.keys(prev) as Array<keyof typeof prev>;
+      const nextKeys = Object.keys(next) as Array<keyof typeof next>;
+      if (prevKeys.length !== nextKeys.length) return false;
+      for (let i = 0; i < prevKeys.length; i += 1) {
+        const key = prevKeys[i];
+        if (!Object.is(prev[key], next[key])) return false;
+      }
+      return true;
+    }),
   })),
 );
 const CompanionView = lazyWithRetry(() =>
@@ -421,6 +435,7 @@ import {
 } from './utils/saveParser';
 import {
   applyAutoGenreProseStyleToPreset,
+  applyLightSystemConfigOverlay,
   cancelPendingBackgroundStorageTimers,
   checkAppVersionAndCleanStaleCaches,
   clearAllComposerDrafts,
@@ -443,6 +458,7 @@ import {
   hasSubstantialShowbizPhoneData,
   IDB_PERSIST_DEBOUNCE_MS,
   inferWorldGenreFromBackupPayload,
+  LIGHT_CONFIG_STORAGE_KEY,
   loadAutoSaveFromIndexedDb,
   loadBackupTrackingMeta,
   loadBackupTrackingMetaFromIndexedDb,
@@ -463,6 +479,7 @@ import {
   resolvePersistableActiveView,
   sanitizeShowbizPhoneApiConfig,
   saveAutoSaveToIndexedDb,
+  saveLightSystemConfig,
   STORAGE_KEY,
   syncAvatarsTwoWayBetweenPortraitBankAndPhone,
   syncPortraitBankWithCompanion,
@@ -683,7 +700,6 @@ function extractPersistWatchFields(target: ArkState): unknown[] {
   return [
     target.player,
     target.world,
-    target.config,
     target.tawaPreset,
     target.context,
     target.turns,
@@ -2215,12 +2231,16 @@ export default function App() {
               sanitizedRestored.state.tawaPreset,
               extractWorldStyleContextFromArkState(sanitizedRestored.state),
             );
-            const restored = restoredStyleSync.changed
+            const restoredWithStyle = restoredStyleSync.changed
               ? {
                   ...sanitizedRestored.state,
                   tawaPreset: restoredStyleSync.preset,
                 }
               : sanitizedRestored.state;
+            const restored = applyLightSystemConfigOverlay(
+              restoredWithStyle,
+              idbRecord.savedAt,
+            );
             const preparedRestored =
               await prepareRestoredStateForInstantRender(restored);
             if (cancelled) return;
@@ -12804,6 +12824,7 @@ export default function App() {
         turnPreClockRef.current.clear();
         try {
           localStorage.removeItem(STORAGE_KEY);
+          localStorage.removeItem(LIGHT_CONFIG_STORAGE_KEY);
         } catch {
           // ignore
         }
@@ -13408,6 +13429,27 @@ export default function App() {
     ],
   );
 
+  // Keep appState passed to ConfigView stable across system config / prefill saves
+  // and unrelated top-bar / UI toggles so saving settings never forces heavy downstream re-renders.
+  const configViewAppState = useMemo<ArkState>(
+    () => state,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      state.player,
+      state.world,
+      state.context,
+      state.turns,
+      state.currentPage,
+      state.storyImage,
+      state.memory,
+      state.portraitBank,
+      state.companions,
+      state.companionPortraits,
+      state.activeCompanionId,
+      state.activeStoryCompanionId,
+    ],
+  );
+
   const handleOpenWallpaperModal = useCallback(() => {
     setWallpaperModalOpen(true);
   }, []);
@@ -13484,6 +13526,11 @@ export default function App() {
 
   const handleToggleForce3kAntiSkip = useCallback(() => {
     const nextEnabled = !isForce3kAntiSkipEnabled(stateRef.current.config);
+    const nextConfig: AppConfig = {
+      ...stateRef.current.config,
+      force3kAntiSkipEnabled: nextEnabled,
+    };
+    saveLightSystemConfig({ config: nextConfig });
     setState((prev) => {
       const nextState: ArkState = {
         ...prev,
@@ -13819,48 +13866,120 @@ export default function App() {
     void handleDownloadFullBackup();
   }, [handleDownloadFullBackup]);
 
+  const syncLightPresetInPersistBaseline = useCallback(
+    (
+      prevPreset: ArkState['tawaPreset'],
+      nextPreset: ArkState['tawaPreset'],
+    ) => {
+      const baseline = lastPersistedFieldsRef.current;
+      if (!baseline) return;
+      const idx = baseline.indexOf(prevPreset);
+      if (idx !== -1) {
+        const nextBaseline = baseline.slice();
+        nextBaseline[idx] = nextPreset;
+        lastPersistedFieldsRef.current = nextBaseline;
+      }
+    },
+    [],
+  );
+
   const handleSaveConfigFromView = useCallback(
     ({ config, prefill }: { config: AppConfig; prefill: string }) => {
-      setState((prev) => ({
-        ...prev,
+      const cur = stateRef.current;
+      const nextPreset: ArkState['tawaPreset'] = {
+        ...cur.tawaPreset,
+        prefill,
+      };
+      syncLightPresetInPersistBaseline(cur.tawaPreset, nextPreset);
+      saveLightSystemConfig({
         config,
-        tawaPreset: { ...prev.tawaPreset, prefill },
-      }));
+        prefill,
+        prefillEnabled: nextPreset.prefillEnabled,
+      });
+      setState((prev) => {
+        const updatedPreset: ArkState['tawaPreset'] =
+          prev.tawaPreset === cur.tawaPreset
+            ? nextPreset
+            : { ...prev.tawaPreset, prefill };
+        if (prev.tawaPreset !== cur.tawaPreset) {
+          syncLightPresetInPersistBaseline(prev.tawaPreset, updatedPreset);
+        }
+        const nextState: ArkState = {
+          ...prev,
+          config,
+          tawaPreset: updatedPreset,
+        };
+        stateRef.current = nextState;
+        return nextState;
+      });
       showBanner(
         'Đã lưu Cấu hình hệ thống (Proxy API, Prefill, Safety Settings và Seedream 5 Pro).',
       );
     },
-    [showBanner],
+    [showBanner, syncLightPresetInPersistBaseline],
   );
 
   const handleTogglePrefillFromView = useCallback(
     (currentPrefill: string) => {
-      const nextEnabled = !stateRef.current.tawaPreset.prefillEnabled;
-      setState((prev) => ({
-        ...prev,
-        tawaPreset: {
-          ...prev.tawaPreset,
-          prefillEnabled: nextEnabled,
-          prefill: currentPrefill,
-        },
-      }));
+      const cur = stateRef.current;
+      const nextEnabled = !cur.tawaPreset.prefillEnabled;
+      const nextPreset: ArkState['tawaPreset'] = {
+        ...cur.tawaPreset,
+        prefillEnabled: nextEnabled,
+        prefill: currentPrefill,
+      };
+      syncLightPresetInPersistBaseline(cur.tawaPreset, nextPreset);
+      saveLightSystemConfig({
+        config: cur.config,
+        prefill: currentPrefill,
+        prefillEnabled: nextEnabled,
+      });
+      setState((prev) => {
+        const updatedPreset: ArkState['tawaPreset'] =
+          prev.tawaPreset === cur.tawaPreset
+            ? nextPreset
+            : {
+                ...prev.tawaPreset,
+                prefillEnabled: nextEnabled,
+                prefill: currentPrefill,
+              };
+        if (prev.tawaPreset !== cur.tawaPreset) {
+          syncLightPresetInPersistBaseline(prev.tawaPreset, updatedPreset);
+        }
+        const nextState: ArkState = {
+          ...prev,
+          tawaPreset: updatedPreset,
+        };
+        stateRef.current = nextState;
+        return nextState;
+      });
       showBanner(
         nextEnabled
           ? 'Đã BẬT gửi Prefill khi gọi AI.'
           : 'Đã TẮT gửi Prefill khi gọi AI.',
       );
     },
-    [showBanner],
+    [showBanner, syncLightPresetInPersistBaseline],
   );
 
   const handleResetSafetyFromView = useCallback(() => {
-    setState((prev) => ({
-      ...prev,
-      config: {
-        ...prev.config,
-        safetySettings: DEFAULT_SAFETY.map((s) => ({ ...s })),
-      },
-    }));
+    const nextSafety = DEFAULT_SAFETY.map((s) => ({ ...s }));
+    const nextConfig: AppConfig = {
+      ...stateRef.current.config,
+      safetySettings: nextSafety,
+    };
+    saveLightSystemConfig({ config: nextConfig });
+    setState((prev) => {
+      const nextState: ArkState = {
+        ...prev,
+        config: {
+          ...prev.config,
+          safetySettings: nextSafety,
+        },
+      };
+      stateRef.current = nextState;
+      return nextState;
+    });
     showBanner('Đã khôi phục Safety Settings về BLOCK_NONE.');
   }, [showBanner]);
 
@@ -14455,7 +14574,7 @@ export default function App() {
 
             {state.activeView === 'config' && (
               <ConfigView
-                appState={state}
+                appState={configViewAppState}
                 config={state.config}
                 storyImageConfig={state.storyImage}
                 tawaPreset={state.tawaPreset}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Code2,
@@ -80,7 +80,7 @@ function deriveNameFromFilename(filename: string): string {
     .trim();
 }
 
-export function ComfyWorkflowManagerModal({
+export const ComfyWorkflowManagerModal = memo(function ComfyWorkflowManagerModal({
   workflows,
   activeWorkflowId,
   initialDraftJson = '',
@@ -1089,4 +1089,4 @@ export function ComfyWorkflowManagerModal({
       </div>
     </div>
   );
-}
+});

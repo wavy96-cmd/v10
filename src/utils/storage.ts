@@ -1,5 +1,6 @@
 import type {
   AiTaskModelSlots,
+  AppConfig,
   ArkState,
   CharacterPortrait,
   CharacterStartingStats,
@@ -463,7 +464,226 @@ import { filterWorldLorebookForGenre } from './lorebook';
 export const STORAGE_KEY = 'ARK_LITE_AI_STUDIO_V1';
 export const BOOT_META_STORAGE_KEY = 'ARK_LITE_BOOT_META_V1';
 export const APP_VERSION_STORAGE_KEY = 'ARK_LITE_APP_VERSION_V1';
+export const LIGHT_CONFIG_STORAGE_KEY = 'ARK_LITE_SYSTEM_CONFIG_V1';
+export const CACHED_MODELS_STORAGE_KEY = 'ARK_LITE_CACHED_MODELS_V1';
+export const CACHED_SEEDREAM_MODELS_STORAGE_KEY =
+  'ARK_LITE_CACHED_SEEDREAM_MODELS_V1';
 const APP_VERSION_RELOAD_GUARD_KEY = 'ark_lite_reloaded_for_version';
+
+export const DEFAULT_PROXY_MODEL_LIST: readonly string[] = [
+  'gemini-2.5-flash',
+  'gemini-2.5-pro',
+  'gemini-3.5-flash-lite',
+  'gemini-3.8',
+  'pg-gemini-3.8-flash',
+  'gpt-4o',
+  'gpt-4.1',
+  'claude-sonnet-4-5',
+];
+
+export const DEFAULT_SEEDREAM_MODEL_LIST: readonly string[] = [
+  'seedream-5.0-pro',
+];
+
+export function readCachedProxyModels(): string[] {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return [...DEFAULT_PROXY_MODEL_LIST];
+    }
+    const raw = localStorage.getItem(CACHED_MODELS_STORAGE_KEY);
+    if (!raw) return [...DEFAULT_PROXY_MODEL_LIST];
+    const parsed = JSON.parse(raw) as unknown;
+    const arr = Array.isArray(parsed)
+      ? parsed
+      : parsed &&
+          typeof parsed === 'object' &&
+          Array.isArray((parsed as { models?: unknown }).models)
+        ? (parsed as { models: unknown[] }).models
+        : [];
+    const clean = Array.from(
+      new Set(
+        arr
+          .map((item) => (typeof item === 'string' ? item.trim() : ''))
+          .filter(Boolean),
+      ),
+    );
+    return clean.length > 0 ? clean : [...DEFAULT_PROXY_MODEL_LIST];
+  } catch {
+    return [...DEFAULT_PROXY_MODEL_LIST];
+  }
+}
+
+export function writeCachedProxyModels(models: string[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const clean = Array.from(
+      new Set(
+        (models || [])
+          .map((m) => (typeof m === 'string' ? m.trim() : ''))
+          .filter(Boolean),
+      ),
+    ).slice(0, 300);
+    localStorage.setItem(
+      CACHED_MODELS_STORAGE_KEY,
+      JSON.stringify({ updatedAt: Date.now(), models: clean }),
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function readCachedSeedreamModels(): string[] {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return [...DEFAULT_SEEDREAM_MODEL_LIST];
+    }
+    const raw = localStorage.getItem(CACHED_SEEDREAM_MODELS_STORAGE_KEY);
+    if (!raw) return [...DEFAULT_SEEDREAM_MODEL_LIST];
+    const parsed = JSON.parse(raw) as unknown;
+    const arr = Array.isArray(parsed)
+      ? parsed
+      : parsed &&
+          typeof parsed === 'object' &&
+          Array.isArray((parsed as { models?: unknown }).models)
+        ? (parsed as { models: unknown[] }).models
+        : [];
+    const clean = Array.from(
+      new Set(
+        arr
+          .map((item) => (typeof item === 'string' ? item.trim() : ''))
+          .filter(Boolean),
+      ),
+    );
+    return clean.length > 0 ? clean : [...DEFAULT_SEEDREAM_MODEL_LIST];
+  } catch {
+    return [...DEFAULT_SEEDREAM_MODEL_LIST];
+  }
+}
+
+export function writeCachedSeedreamModels(models: string[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const clean = Array.from(
+      new Set(
+        (models || [])
+          .map((m) => (typeof m === 'string' ? m.trim() : ''))
+          .filter(Boolean),
+      ),
+    ).slice(0, 120);
+    localStorage.setItem(
+      CACHED_SEEDREAM_MODELS_STORAGE_KEY,
+      JSON.stringify({ updatedAt: Date.now(), models: clean }),
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export interface LightSystemConfigPayload {
+  updatedAt: number;
+  config: AppConfig;
+  prefill?: string;
+  prefillEnabled?: boolean;
+}
+
+export function saveLightSystemConfig(payload: {
+  config: AppConfig;
+  prefill?: string;
+  prefillEnabled?: boolean;
+}): number {
+  const updatedAt = Date.now();
+  try {
+    if (typeof payload.config.contextSize === 'number') {
+      writeStoredContextSize(payload.config.contextSize);
+    }
+    if (typeof payload.config.responseLength === 'number') {
+      writeStoredResponseLength(payload.config.responseLength);
+      writeStoredProxyMaxTokens(payload.config.responseLength);
+    }
+    if (typeof localStorage !== 'undefined') {
+      const record: LightSystemConfigPayload = {
+        updatedAt,
+        config: payload.config,
+        ...(typeof payload.prefill === 'string'
+          ? { prefill: payload.prefill }
+          : {}),
+        ...(typeof payload.prefillEnabled === 'boolean'
+          ? { prefillEnabled: payload.prefillEnabled }
+          : {}),
+      };
+      localStorage.setItem(LIGHT_CONFIG_STORAGE_KEY, JSON.stringify(record));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+  return updatedAt;
+}
+
+export function readLightSystemConfig(): LightSystemConfigPayload | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(LIGHT_CONFIG_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LightSystemConfigPayload> | null;
+    if (!parsed || typeof parsed !== 'object' || !parsed.config || typeof parsed.config !== 'object') {
+      return null;
+    }
+    return {
+      updatedAt:
+        typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt)
+          ? parsed.updatedAt
+          : 0,
+      config: parsed.config as AppConfig,
+      ...(typeof parsed.prefill === 'string' ? { prefill: parsed.prefill } : {}),
+      ...(typeof parsed.prefillEnabled === 'boolean'
+        ? { prefillEnabled: parsed.prefillEnabled }
+        : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function applyLightSystemConfigOverlay(
+  state: ArkState,
+  baseSavedAt?: number | null,
+): ArkState {
+  const light = readLightSystemConfig();
+  if (!light) return state;
+  if (
+    typeof baseSavedAt === 'number' &&
+    Number.isFinite(baseSavedAt) &&
+    baseSavedAt > 0 &&
+    light.updatedAt > 0 &&
+    light.updatedAt < baseSavedAt
+  ) {
+    return state;
+  }
+  const nextConfig: AppConfig = {
+    ...state.config,
+    ...light.config,
+    contextSize: resolveEffectiveContextSize(light.config),
+    responseLength: resolveEffectiveResponseLength(light.config),
+    maxTokens: resolveEffectiveResponseLength(light.config),
+  };
+  const hasPrefillPatch =
+    typeof light.prefill === 'string' ||
+    typeof light.prefillEnabled === 'boolean';
+  const nextPreset: TawaPreset = hasPrefillPatch
+    ? {
+        ...state.tawaPreset,
+        ...(typeof light.prefill === 'string' ? { prefill: light.prefill } : {}),
+        ...(typeof light.prefillEnabled === 'boolean'
+          ? { prefillEnabled: light.prefillEnabled }
+          : {}),
+      }
+    : state.tawaPreset;
+  return {
+    ...state,
+    config: nextConfig,
+    tawaPreset: nextPreset,
+  };
+}
 
 declare const __APP_VERSION__: string | undefined;
 
@@ -4938,13 +5158,14 @@ export function hydrateArkStateFromPayload(
   } catch {
     // Keep existing tawaPreset on hydration error
   }
-  return { state: base, savedAt, reason, restoredChatView };
+  const overlayed = applyLightSystemConfigOverlay(base, savedAt);
+  return { state: overlayed, savedAt, reason, restoredChatView };
 }
 
 export function loadPersistedStateWithMeta(options?: {
   lazySlots?: boolean;
 }): LoadedPersistedStateMeta {
-  const base = createInitialState();
+  const base = applyLightSystemConfigOverlay(createInitialState(), null);
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
@@ -6119,6 +6340,7 @@ export async function clearAutoSaveFromIndexedDb(): Promise<void> {
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem(BACKUP_META_STORAGE_KEY);
     localStorage.removeItem(COMPOSER_DRAFT_STORAGE_KEY);
+    localStorage.removeItem(LIGHT_CONFIG_STORAGE_KEY);
   } catch {
     // ignore localStorage removal errors
   }
