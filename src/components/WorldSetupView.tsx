@@ -248,6 +248,7 @@ import {
   normalizeTycoonCashbackProfile,
   resolveTycoonCashbackDramaLevel,
   resolveTycoonCashbackIdentity,
+  resolveTycoonCashbackOpeningBalance,
   stripTycoonCashbackBuiltInLorebook,
   TYCOON_CASHBACK_BUILTIN_ENTRY_PREFIX,
   TYCOON_CASHBACK_BUILTIN_LOREBOOK_META,
@@ -664,6 +665,13 @@ export function WorldSetupView({
         : '';
     },
   );
+  const [tycoonOpeningBalanceInput, setTycoonOpeningBalanceInput] =
+    useState<string>(() => {
+      const initProfile = normalizeTycoonCashbackProfile(
+        state.world?.tycoonCashbackProfile,
+      );
+      return initProfile.openingBalanceCustom || '';
+    });
 
   // Dedicated Chăn Nuôi Toàn Nhân Loại · Sa Bàn Sáng Thế Profile
   const [sandboxGodProfile, setSandboxGodProfile] = useState<SandboxGodProfile>(
@@ -1576,6 +1584,9 @@ export function WorldSetupView({
     setDouluoEra(DEFAULT_DOULUO_ERA);
     setTycoonProfile({ ...DEFAULT_TYCOON_PROFILE });
     setTycoonCashbackProfile({ ...DEFAULT_TYCOON_CASHBACK_PROFILE });
+    setTycoonCustomCityMode(false);
+    setTycoonCustomCityInput('');
+    setTycoonOpeningBalanceInput('');
     setSandboxGodProfile({ ...DEFAULT_SANDBOX_GOD_PROFILE });
     setBeastTamerProfile({ ...DEFAULT_BEAST_TAMER_PROFILE });
     setRealWorldSimProfile(normalizeRealWorldSimProfile(DEFAULT_REAL_WORLD_SIM_PROFILE));
@@ -1966,6 +1977,7 @@ export function WorldSetupView({
               : tycoonCashbackProfile.city,
             isCustomCity:
               tycoonCustomCityMode && Boolean(tycoonCustomCityInput.trim()),
+            openingBalanceCustom: tycoonOpeningBalanceInput.trim() || undefined,
           })
         : undefined;
 
@@ -3286,6 +3298,9 @@ export function WorldSetupView({
                 ? tycoonCashbackProfile.currencyCode
                 : undefined,
             );
+            const activeOpeningBalance = resolveTycoonCashbackOpeningBalance(
+              tycoonCashbackProfile,
+            );
             const activeIdentityId =
               tycoonCashbackProfile.identityId || 'student';
             return (
@@ -3460,74 +3475,137 @@ export function WorldSetupView({
                         })}
                       </div>
                     </div>
+                  </div>
+                )}
 
-                    {/* Currency selector */}
-                    <div>
-                      <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
-                        <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                          Đơn vị tiền tệ địa phương ({tycoonCashbackProfile.currencyCustomOverride ? 'Tự chọn' : 'Tự nhận diện'})
+                {/* Currency selector + Custom opening balance + Regional ecosystem preview */}
+                <div className="mt-2.5 space-y-2.5 rounded-xl border border-white/[0.08] bg-[#0b101c]/75 p-2.5">
+                  {/* Currency selector */}
+                  <div>
+                    <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Đơn vị tiền tệ địa phương ({tycoonCashbackProfile.currencyCustomOverride ? 'Tự chọn' : 'Tự nhận diện'})
+                      </span>
+                      {tycoonCashbackProfile.currencyCustomOverride && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const autoCode = detectTycoonCashbackRegion(
+                              tycoonCustomCityMode
+                                ? tycoonCustomCityInput.trim() ||
+                                    DEFAULT_TYCOON_CASHBACK_PROFILE.city
+                                : tycoonCashbackProfile.city,
+                            ).currency.code;
+                            applyTycoonCashbackProfileChange((prev) => ({
+                              ...prev,
+                              currencyCode: autoCode,
+                              currencyCustomOverride: false,
+                            }));
+                          }}
+                          className="text-[10px] font-semibold text-sky-300 underline-offset-2 hover:underline"
+                        >
+                          Khôi phục tự nhận diện
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {TYCOON_CASHBACK_CURRENCY_OPTIONS.map((cur) => {
+                        const curActive = activeRegion.currency.code === cur.code;
+                        return (
+                          <button
+                            key={cur.code}
+                            type="button"
+                            onClick={() =>
+                              applyTycoonCashbackProfileChange((prev) => ({
+                                ...prev,
+                                currencyCode: cur.code,
+                                currencyCustomOverride: true,
+                              }))
+                            }
+                            className={`min-h-[26px] rounded-md px-2 text-[10.5px] font-semibold ring-1 ring-inset transition-all ${
+                              curActive
+                                ? 'bg-amber-500/22 text-amber-100 ring-amber-400/60'
+                                : 'bg-white/[0.03] text-slate-300 ring-white/[0.08] hover:bg-white/[0.08]'
+                            }`}
+                          >
+                            {cur.code} ({cur.symbol})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Custom opening balance input */}
+                  <div>
+                    <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
+                      <label
+                        htmlFor="tycoon-cashback-opening-balance"
+                        className="text-[10.5px] font-semibold uppercase tracking-wide text-slate-300"
+                      >
+                        Số dư mở màn (tùy chỉnh)
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] text-amber-200/85">
+                          {activeOpeningBalance.isCustom
+                            ? `Đang áp dụng: ${activeOpeningBalance.formatted}`
+                            : `Mặc định tự động: ${activeOpeningBalance.defaultFormatted}`}
                         </span>
-                        {tycoonCashbackProfile.currencyCustomOverride && (
+                        {tycoonOpeningBalanceInput.trim() && (
                           <button
                             type="button"
                             onClick={() => {
-                              const autoCode = detectTycoonCashbackRegion(
-                                tycoonCustomCityInput.trim() ||
-                                  DEFAULT_TYCOON_CASHBACK_PROFILE.city,
-                              ).currency.code;
+                              setTycoonOpeningBalanceInput('');
                               applyTycoonCashbackProfileChange((prev) => ({
                                 ...prev,
-                                currencyCode: autoCode,
-                                currencyCustomOverride: false,
+                                openingBalanceCustom: undefined,
                               }));
                             }}
                             className="text-[10px] font-semibold text-sky-300 underline-offset-2 hover:underline"
                           >
-                            Khôi phục tự nhận diện
+                            Dùng mặc định
                           </button>
                         )}
                       </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {TYCOON_CASHBACK_CURRENCY_OPTIONS.map((cur) => {
-                          const curActive = activeRegion.currency.code === cur.code;
-                          return (
-                            <button
-                              key={cur.code}
-                              type="button"
-                              onClick={() =>
-                                applyTycoonCashbackProfileChange((prev) => ({
-                                  ...prev,
-                                  currencyCode: cur.code,
-                                  currencyCustomOverride: true,
-                                }))
-                              }
-                              className={`min-h-[26px] rounded-md px-2 text-[10.5px] font-semibold ring-1 ring-inset transition-all ${
-                                curActive
-                                  ? 'bg-amber-500/22 text-amber-100 ring-amber-400/60'
-                                  : 'bg-white/[0.03] text-slate-300 ring-white/[0.08] hover:bg-white/[0.08]'
-                              }`}
-                            >
-                              {cur.code} ({cur.symbol})
-                            </button>
-                          );
-                        })}
-                      </div>
                     </div>
-
-                    {/* Auto-detected regional ecosystem preview */}
-                    <div className="rounded-lg border border-white/[0.06] bg-black/25 px-2.5 py-2 text-[11px] leading-relaxed text-slate-300">
-                      <div>
-                        <span className="font-semibold text-amber-200">
-                          Hệ sinh thái khu vực ({activeRegion.countryLabel}):
-                        </span>{' '}
-                        Tiền tệ <span className="font-semibold text-white">{activeRegion.currency.label}</span> (mở màn còn <span className="text-rose-300">{activeRegion.currency.lowBalanceText}</span>)
-                      </div>
-                      <div className="mt-0.5 text-[10.5px] text-slate-400">
-                        MXH: {activeRegion.socialApps} · Ngân hàng/Ví: {activeRegion.bankingApps}
-                      </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="tycoon-cashback-opening-balance"
+                        type="text"
+                        inputMode="decimal"
+                        value={tycoonOpeningBalanceInput}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setTycoonOpeningBalanceInput(val);
+                          applyTycoonCashbackProfileChange((prev) => ({
+                            ...prev,
+                            openingBalanceCustom: val.trim() || undefined,
+                          }));
+                        }}
+                        placeholder={`Mặc định: ${activeOpeningBalance.defaultAmount.toLocaleString('vi-VN')} (${activeOpeningBalance.defaultFormatted}) — VD: 0, 100, 500, 5000000...`}
+                        className="min-h-[34px] w-full rounded-lg border border-white/[0.12] bg-[#070b14] px-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400/70 focus:outline-none"
+                      />
+                      <span className="shrink-0 rounded-lg border border-amber-400/25 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-100">
+                        {activeRegion.currency.code} ({activeRegion.currency.symbol})
+                      </span>
+                    </div>
+                    <div className="mt-1 text-[10px] text-slate-400">
+                      Để trống sẽ tự dùng mức mặc định quy đổi theo tiền tệ ({activeOpeningBalance.defaultFormatted}). Nhập số bất kỳ (kể cả 0) để đồng bộ ngay vào bối cảnh mở màn và MVU lượt đầu.
                     </div>
                   </div>
-                )}
+
+                  {/* Auto-detected regional ecosystem preview */}
+                  <div className="rounded-lg border border-white/[0.06] bg-black/25 px-2.5 py-2 text-[11px] leading-relaxed text-slate-300">
+                    <div>
+                      <span className="font-semibold text-amber-200">
+                        Hệ sinh thái khu vực ({activeRegion.countryLabel}):
+                      </span>{' '}
+                      Tiền tệ <span className="font-semibold text-white">{activeRegion.currency.label}</span> (mở màn còn <span className="font-semibold text-rose-300">{activeOpeningBalance.formatted}</span>)
+                    </div>
+                    <div className="mt-0.5 text-[10.5px] text-slate-400">
+                      MXH: {activeRegion.socialApps} · Ngân hàng/Ví: {activeRegion.bankingApps}
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {/* 2. Chế độ Hệ Thống Thuần Tiền */}

@@ -25,6 +25,7 @@ import {
   getTycoonCashbackModeMeta,
   normalizeTycoonCashbackProfile,
   resolveTycoonCashbackIdentity,
+  resolveTycoonCashbackOpeningBalance,
 } from '../data/tycoonCashbackBuiltInLorebook';
 
 export interface TycoonCashbackBranchRules {
@@ -100,8 +101,10 @@ export function resolveTycoonCashbackSystemType(options?: {
 
 export function getTycoonCashbackBranchRules(
   systemType?: TycoonCashbackModeId | null,
+  openingBalanceFormatted?: string,
 ): TycoonCashbackBranchRules {
   const mode = systemType || 'self_spending';
+  const balLabel = (openingBalanceFormatted || '').trim();
   if (mode === 'drama_disbursement') {
     return {
       systemType: 'drama_disbursement',
@@ -131,8 +134,9 @@ export function getTycoonCashbackBranchRules(
           id: 'sys_msg_init_1',
           sender: 'system',
           category: 'dialogue',
-          content:
-            '【Đinh! Hệ Thống Quỹ Giải Ngân Cẩu Huyết đã liên kết】 Số dư chạm đáy thật thảm thương, nhưng càng bị nhìn bằng nửa con mắt, Quỹ Hệ Thống càng ting ting mạnh tay. Đã nạp quỹ khởi đầu chờ Ký chủ xuất chiêu!',
+          content: balLabel
+            ? `【Đinh! Hệ Thống Quỹ Giải Ngân Cẩu Huyết đã liên kết】 Số dư cá nhân mở màn hiện tại: ${balLabel}. Càng bị nhìn bằng nửa con mắt, Quỹ Hệ Thống càng ting ting mạnh tay. Đã nạp quỹ khởi đầu chờ Ký chủ xuất chiêu!`
+            : '【Đinh! Hệ Thống Quỹ Giải Ngân Cẩu Huyết đã liên kết】 Số dư chạm đáy thật thảm thương, nhưng càng bị nhìn bằng nửa con mắt, Quỹ Hệ Thống càng ting ting mạnh tay. Đã nạp quỹ khởi đầu chờ Ký chủ xuất chiêu!',
           timestampLabel: 'Khởi tạo',
         },
         {
@@ -176,8 +180,9 @@ export function getTycoonCashbackBranchRules(
           id: 'sys_msg_init_1',
           sender: 'system',
           category: 'dialogue',
-          content:
-            '【Đinh! Thẻ Đen Vô Hạn Theo Ngày đã kích hoạt】 Đã cấp hạn mức Quỹ Hệ Thống hôm nay: ¥500,000. Lưu ý: 00:00 đêm nay toàn bộ hạn mức chưa tiêu sẽ tự xóa sạch!',
+          content: balLabel
+            ? `【Đinh! Thẻ Đen Vô Hạn Theo Ngày đã kích hoạt】 Số dư cá nhân mở màn: ${balLabel}. Đã cấp hạn mức Quỹ Hệ Thống hôm nay: ¥500,000. Lưu ý: 00:00 đêm nay toàn bộ hạn mức chưa tiêu sẽ tự xóa sạch!`
+            : '【Đinh! Thẻ Đen Vô Hạn Theo Ngày đã kích hoạt】 Đã cấp hạn mức Quỹ Hệ Thống hôm nay: ¥500,000. Lưu ý: 00:00 đêm nay toàn bộ hạn mức chưa tiêu sẽ tự xóa sạch!',
           timestampLabel: 'Khởi tạo',
         },
         {
@@ -221,8 +226,9 @@ export function getTycoonCashbackBranchRules(
           id: 'sys_msg_init_1',
           sender: 'system',
           category: 'dialogue',
-          content:
-            '【Đinh! Hệ Thống Hoàn Tiền Tiêu Xài x2–x10 đã kích hoạt】 Quỹ Hệ Thống đã nạp ¥100,000. Tiêu càng sảng khoái, hoàn tiền về Tiền Mặt Cá Nhân càng đậm!',
+          content: balLabel
+            ? `【Đinh! Hệ Thống Hoàn Tiền Tiêu Xài x2–x10 đã kích hoạt】 Số dư cá nhân mở màn: ${balLabel}. Quỹ Hệ Thống đã nạp ¥100,000. Tiêu càng sảng khoái, hoàn tiền về Tiền Mặt Cá Nhân càng đậm!`
+            : '【Đinh! Hệ Thống Hoàn Tiền Tiêu Xài x2–x10 đã kích hoạt】 Quỹ Hệ Thống đã nạp ¥100,000. Tiêu càng sảng khoái, hoàn tiền về Tiền Mặt Cá Nhân càng đậm!',
           timestampLabel: 'Khởi tạo',
         },
       ],
@@ -259,8 +265,9 @@ export function getTycoonCashbackBranchRules(
         id: 'sys_msg_init_1',
         sender: 'system',
         category: 'dialogue',
-        content:
-          '【Đinh! Hệ Thống Thần Hào — Nhánh "Tiêu Cho Bản Thân" đã kích hoạt】 Tài khoản cá nhân của Ký chủ vừa chạm đáy, vừa hay Quỹ Hệ Thống đã giải ngân sẵn hạn mức khởi đầu. Nhắc trước: từng xu trong Quỹ này chỉ được tính nếu Ký chủ tiêu cho CHÍNH MÌNH!',
+        content: balLabel
+          ? `【Đinh! Hệ Thống Thần Hào — Nhánh "Tiêu Cho Bản Thân" đã kích hoạt】 Số dư cá nhân mở màn của Ký chủ là ${balLabel}, vừa hay Quỹ Hệ Thống đã giải ngân sẵn hạn mức khởi đầu. Nhắc trước: từng xu trong Quỹ này chỉ được tính nếu Ký chủ tiêu cho CHÍNH MÌNH!`
+          : '【Đinh! Hệ Thống Thần Hào — Nhánh "Tiêu Cho Bản Thân" đã kích hoạt】 Tài khoản cá nhân của Ký chủ vừa chạm đáy, vừa hay Quỹ Hệ Thống đã giải ngân sẵn hạn mức khởi đầu. Nhắc trước: từng xu trong Quỹ này chỉ được tính nếu Ký chủ tiêu cho CHÍNH MÌNH!',
         timestampLabel: 'Khởi tạo',
       },
       {
@@ -620,7 +627,11 @@ export function createDefaultTycoonCashbackMeta(
     worldRules: world?.rules,
     personalRules: player?.personalRules,
   });
-  const branch = getTycoonCashbackBranchRules(resolvedSystemType);
+  const openingBal = resolveTycoonCashbackOpeningBalance(normalized);
+  const branch = getTycoonCashbackBranchRules(
+    resolvedSystemType,
+    openingBal.formatted,
+  );
 
   return {
     systemType: resolvedSystemType,
@@ -630,7 +641,7 @@ export function createDefaultTycoonCashbackMeta(
     dramaMode: normalized.dramaMode,
     storyDate: clockLabel || 'Thứ Ba · 12/05/2026 · 09:30',
     systemFund: branch.starterFundRmb,
-    personalCash: 138,
+    personalCash: openingBal.amount,
     totalAssetsValue: 0,
     systemLevel: 1,
     systemPoints: 0,
@@ -978,19 +989,21 @@ export function buildTycoonCashbackProfilePromptBlock(
     p.currencyCustomOverride ? p.currencyCode : undefined,
   );
   const identity = resolveTycoonCashbackIdentity(p);
+  const openingBal = resolveTycoonCashbackOpeningBalance(p);
   const resolvedType = resolveTycoonCashbackSystemType({
     profile: p,
     worldRules,
     personalRules,
   });
-  const branch = getTycoonCashbackBranchRules(resolvedType);
+  const branch = getTycoonCashbackBranchRules(resolvedType, openingBal.formatted);
   const dramaMeta = getTycoonCashbackDramaMeta(p.dramaMode);
   const modeMeta = getTycoonCashbackModeMeta(resolvedType);
 
   return [
     '[HỒ SƠ KHỞI ĐẦU THẦN HÀO CẨU HUYẾT — BẮT BUỘC TUÂN THỦ 100%]',
     `- Thành phố & Khu vực xuất phát: ${region.city} (${region.countryLabel} · năm 2026).`,
-    `- Đơn vị tiền tệ & Hệ sinh thái địa phương: ${region.currency.label} (số dư chạm đáy khởi đầu: ${region.currency.lowBalanceText}) · MXH: ${region.socialApps} · Ngân hàng/Thanh toán: ${region.bankingApps}.`,
+    `- Đơn vị tiền tệ & Hệ sinh thái địa phương: ${region.currency.label} (số dư mở màn: ${openingBal.formatted}) · MXH: ${region.socialApps} · Ngân hàng/Thanh toán: ${region.bankingApps}.`,
+    `- Số dư tiền mặt cá nhân mở màn (bắt buộc đồng bộ ở lượt đầu): ${openingBal.formatted} (giá trị MVU personalCash khởi đầu = ${openingBal.amount}).`,
     `- Thân phận / Xuất thân khởi đầu: ${identity.label} — ${identity.backstorySummary}`,
     `- Quy tắc đặt tên NPC địa phương: ${region.npcNamingRule}`,
     `- Nhánh Hệ Thống đã chọn: ${branch.label} (${resolvedType}).`,

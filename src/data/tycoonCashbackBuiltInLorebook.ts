@@ -14,6 +14,12 @@ import { getShowbizBuiltInLorebookEntries } from './showbizBuiltInLorebook';
 import { getTycoonBuiltInLorebookEntries } from './tycoonBuiltInLorebook';
 import { getWebnovelBuiltInLorebookEntries } from './webnovelBuiltInLorebook';
 
+declare module '../types/ark' {
+  interface TycoonCashbackProfile {
+    openingBalanceCustom?: string;
+  }
+}
+
 export const TYCOON_CASHBACK_BUILTIN_ENTRY_PREFIX = 'builtin_tycoon_cashback_';
 
 const INHERITED_SHOWBIZ_ENTRY_IDS: ReadonlyArray<{
@@ -96,6 +102,7 @@ export interface TycoonCashbackCurrencyOption {
   symbol: string;
   label: string;
   unitDisplay: string;
+  defaultOpeningBalance: number;
   lowBalanceText: string;
   familyTransferHint: string;
 }
@@ -106,6 +113,7 @@ export const TYCOON_CASHBACK_CURRENCY_OPTIONS: TycoonCashbackCurrencyOption[] = 
     symbol: '¥',
     label: 'CNY (Nhân dân tệ)',
     unitDisplay: 'Nhân dân tệ (tệ / vạn tệ / triệu tệ / ức tệ)',
+    defaultOpeningBalance: 138,
     lowBalanceText: '138 tệ',
     familyTransferHint: '500–2.000 tệ',
   },
@@ -114,6 +122,7 @@ export const TYCOON_CASHBACK_CURRENCY_OPTIONS: TycoonCashbackCurrencyOption[] = 
     symbol: '₫',
     label: 'VND (Đồng Việt Nam)',
     unitDisplay: 'VND (nghìn đồng / triệu đồng / tỷ đồng)',
+    defaultOpeningBalance: 480000,
     lowBalanceText: '480.000đ',
     familyTransferHint: '2–5 triệu đồng',
   },
@@ -122,6 +131,7 @@ export const TYCOON_CASHBACK_CURRENCY_OPTIONS: TycoonCashbackCurrencyOption[] = 
     symbol: '$',
     label: 'USD (Đô la Mỹ)',
     unitDisplay: 'USD (đô la / nghìn USD / triệu USD)',
+    defaultOpeningBalance: 19,
     lowBalanceText: '$19',
     familyTransferHint: '$100–$300',
   },
@@ -130,6 +140,7 @@ export const TYCOON_CASHBACK_CURRENCY_OPTIONS: TycoonCashbackCurrencyOption[] = 
     symbol: '¥',
     label: 'JPY (Yên Nhật)',
     unitDisplay: 'Yên Nhật (yên / vạn yên / triệu yên)',
+    defaultOpeningBalance: 2900,
     lowBalanceText: '2.900 yên (¥2,900)',
     familyTransferHint: '10.000–30.000 yên',
   },
@@ -138,6 +149,7 @@ export const TYCOON_CASHBACK_CURRENCY_OPTIONS: TycoonCashbackCurrencyOption[] = 
     symbol: '₩',
     label: 'KRW (Won Hàn Quốc)',
     unitDisplay: 'Won Hàn Quốc (won / vạn won / triệu won / ức won)',
+    defaultOpeningBalance: 26000,
     lowBalanceText: '26.000 won (₩26,000)',
     familyTransferHint: '100.000–300.000 won',
   },
@@ -146,6 +158,7 @@ export const TYCOON_CASHBACK_CURRENCY_OPTIONS: TycoonCashbackCurrencyOption[] = 
     symbol: '€',
     label: 'EUR (Euro)',
     unitDisplay: 'Euro (€ / nghìn EUR / triệu EUR)',
+    defaultOpeningBalance: 18,
     lowBalanceText: '€18',
     familyTransferHint: '€100–€300',
   },
@@ -154,6 +167,7 @@ export const TYCOON_CASHBACK_CURRENCY_OPTIONS: TycoonCashbackCurrencyOption[] = 
     symbol: '£',
     label: 'GBP (Bảng Anh)',
     unitDisplay: 'Bảng Anh (£ / nghìn GBP / triệu GBP)',
+    defaultOpeningBalance: 15,
     lowBalanceText: '£15',
     familyTransferHint: '£80–£250',
   },
@@ -162,6 +176,7 @@ export const TYCOON_CASHBACK_CURRENCY_OPTIONS: TycoonCashbackCurrencyOption[] = 
     symbol: 'S$',
     label: 'SGD (Đô la Singapore)',
     unitDisplay: 'Đô la Singapore (S$ / nghìn S$ / triệu S$)',
+    defaultOpeningBalance: 26,
     lowBalanceText: 'S$26',
     familyTransferHint: 'S$150–S$400',
   },
@@ -170,10 +185,129 @@ export const TYCOON_CASHBACK_CURRENCY_OPTIONS: TycoonCashbackCurrencyOption[] = 
     symbol: 'AED',
     label: 'AED (Dirham UAE)',
     unitDisplay: 'Dirham UAE (AED / nghìn AED / triệu AED)',
+    defaultOpeningBalance: 70,
     lowBalanceText: '70 AED',
     familyTransferHint: '300–1.000 AED',
   },
 ];
+
+export interface ResolvedTycoonCashbackOpeningBalance {
+  amount: number;
+  formatted: string;
+  defaultAmount: number;
+  defaultFormatted: string;
+  isCustom: boolean;
+  rawInput: string;
+  currency: TycoonCashbackCurrencyOption;
+}
+
+export function parseTycoonCashbackOpeningBalanceInput(
+  raw?: string | number | null,
+): number | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw >= 0 ? Math.round(raw * 100) / 100 : null;
+  }
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  const numPart = trimmed.replace(/[^\d.,]/g, '');
+  if (!numPart) return null;
+
+  let normalized = numPart;
+  const dotCount = (numPart.match(/\./g) || []).length;
+  const commaCount = (numPart.match(/,/g) || []).length;
+
+  if (dotCount > 0 && commaCount > 0) {
+    const lastSep = Math.max(numPart.lastIndexOf('.'), numPart.lastIndexOf(','));
+    const afterLast = numPart.slice(lastSep + 1);
+    if (afterLast.length > 0 && afterLast.length <= 2) {
+      normalized =
+        numPart.slice(0, lastSep).replace(/[.,]/g, '') + '.' + afterLast;
+    } else {
+      normalized = numPart.replace(/[.,]/g, '');
+    }
+  } else if (dotCount > 1 || commaCount > 1) {
+    normalized = numPart.replace(/[.,]/g, '');
+  } else if (dotCount === 1 || commaCount === 1) {
+    const sepIdx = numPart.search(/[.,]/);
+    const afterSep = numPart.slice(sepIdx + 1);
+    if (afterSep.length === 3 || afterSep.length === 0) {
+      normalized = numPart.replace(/[.,]/g, '');
+    } else {
+      normalized = numPart.replace(',', '.');
+    }
+  }
+
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed) || parsed < 0) return null;
+  return Math.round(parsed * 100) / 100;
+}
+
+export function formatTycoonCashbackAmount(
+  amount: number,
+  currency: TycoonCashbackCurrencyOption,
+): string {
+  const safe = Number.isFinite(amount) && amount >= 0 ? amount : 0;
+  const viFmt = safe.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
+  const enFmt = safe.toLocaleString('en-US', { maximumFractionDigits: 2 });
+
+  switch (currency.code) {
+    case 'CNY':
+      return `${viFmt} tệ`;
+    case 'VND':
+      return `${viFmt}đ`;
+    case 'USD':
+      return `$${enFmt}`;
+    case 'JPY':
+      return `${viFmt} yên (¥${enFmt})`;
+    case 'KRW':
+      return `${viFmt} won (₩${enFmt})`;
+    case 'EUR':
+      return `€${enFmt}`;
+    case 'GBP':
+      return `£${enFmt}`;
+    case 'SGD':
+      return `S$${enFmt}`;
+    case 'AED':
+      return `${enFmt} AED`;
+    default:
+      return `${currency.symbol}${enFmt}`;
+  }
+}
+
+export function resolveTycoonCashbackOpeningBalance(
+  profile?: Partial<TycoonCashbackProfile> | null,
+): ResolvedTycoonCashbackOpeningBalance {
+  const p = normalizeTycoonCashbackProfile(profile);
+  const region = detectTycoonCashbackRegion(
+    p.city,
+    p.currencyCustomOverride ? p.currencyCode : undefined,
+  );
+  const rawInput = (p.openingBalanceCustom || '').trim();
+  const parsed = parseTycoonCashbackOpeningBalanceInput(rawInput);
+
+  if (parsed !== null) {
+    return {
+      amount: parsed,
+      formatted: formatTycoonCashbackAmount(parsed, region.currency),
+      defaultAmount: region.currency.defaultOpeningBalance,
+      defaultFormatted: region.currency.lowBalanceText,
+      isCustom: true,
+      rawInput,
+      currency: region.currency,
+    };
+  }
+
+  return {
+    amount: region.currency.defaultOpeningBalance,
+    formatted: region.currency.lowBalanceText,
+    defaultAmount: region.currency.defaultOpeningBalance,
+    defaultFormatted: region.currency.lowBalanceText,
+    isCustom: false,
+    rawInput: '',
+    currency: region.currency,
+  };
+}
 
 export interface TycoonCashbackRegionProfile {
   city: string;
@@ -610,6 +744,10 @@ export function resolveTycoonCashbackIdentity(
     p.city,
     p.currencyCustomOverride ? p.currencyCode : undefined,
   );
+  const openingBal = resolveTycoonCashbackOpeningBalance(p);
+  const bal = openingBal.formatted;
+  const isHighCustomBal =
+    openingBal.isCustom && openingBal.amount > openingBal.defaultAmount * 5;
   const id = p.identityId || 'student';
   const customClean = (p.customIdentity || '').trim();
 
@@ -621,7 +759,7 @@ export function resolveTycoonCashbackIdentity(
       defaultAge: '25',
       roleTitle: `Nhân viên văn phòng tại ${region.city} · Chủ nhân Hệ Thống Thần Hào Thuần Tiền`,
       dailyEnvironment: `văn phòng làm thuê chật chội, căn phòng trọ nhỏ, giờ cao điểm chen chúc, họp hành tăng ca cùng đồng nghiệp/sếp hay soi mói`,
-      backstorySummary: `Nhân viên văn phòng 25 tuổi đang làm thuê tại ${region.city} năm 2026. Lương tháng ba cọc ba đồng, ở phòng trọ giản dị, thường xuyên bị sếp chèn ép tăng ca không công và đồng nghiệp thực dụng coi thường. Cuối tháng tiền thuê nhà vừa trừ xong thì tài khoản chạm đáy còn đúng ${region.currency.lowBalanceText}.`,
+      backstorySummary: `Nhân viên văn phòng 25 tuổi đang làm thuê tại ${region.city} năm 2026. Lương tháng ba cọc ba đồng, ở phòng trọ giản dị, thường xuyên bị sếp chèn ép tăng ca không công và đồng nghiệp thực dụng coi thường. ${isHighCustomBal ? `Số dư cá nhân mở màn hiện có ${bal}` : `Cuối tháng tiền thuê nhà vừa trừ xong thì tài khoản chạm đáy còn đúng ${bal}`}.`,
       dramaHook: `sếp hống hách, đồng nghiệp nịnh bợ, người yêu cũ chê lương bèo, trà xanh đánh giá qua vẻ ngoài nhân viên quèn và màn giấu thân phận đại gia trước gia đình/đồng nghiệp`,
       atmosphereContrast: `nhân viên văn phòng lương ba cọc ba đồng bị coi thường và độ chịu chơi của Thần Hào thuần tiền`,
     };
@@ -635,9 +773,9 @@ export function resolveTycoonCashbackIdentity(
       defaultAge: '26',
       roleTitle: `Người làm tự do / Khởi nghiệp hụt tại ${region.city} · Chủ nhân Hệ Thống Thần Hào Thuần Tiền`,
       dailyEnvironment: `căn hộ thuê nhỏ bừa bộn, quán cà phê bình dân ngồi chạy việc tự do, áp lực hóa đơn và những ánh nhìn hoài nghi từ người thân, bạn cũ`,
-      backstorySummary: `Người trẻ 26 tuổi vừa trải qua cú vấp khởi nghiệp hụt / mất việc tại ${region.city} năm 2026. Tài khoản cạn sạch chỉ còn ${region.currency.lowBalanceText}, mới bị người yêu cũ phũ phàng quay lưng vì "không có tương lai", còn họ hàng và bạn bè cũ thì nửa thương hại nửa mỉa mai.`,
+      backstorySummary: `Người trẻ 26 tuổi vừa trải qua cú vấp khởi nghiệp hụt / mất việc tại ${region.city} năm 2026. ${isHighCustomBal ? `Tài khoản cá nhân mở màn hiện có ${bal}` : `Tài khoản cạn sạch chỉ còn ${bal}`}, mới bị người yêu cũ phũ phàng quay lưng vì "không có tương lai", còn họ hàng và bạn bè cũ thì nửa thương hại nửa mỉa mai.`,
       dramaHook: `người yêu cũ hối hận quay xe, bạn bè cũ khinh thường kẻ thất bại, họ hàng bàn tán và những cú quẹt thẻ đen lật ngược thế cờ cực gắt`,
-      atmosphereContrast: `kẻ vừa vấp ngã tài khoản chạm đáy và màn lật kèo tiêu tiền chấn động của Thần Hào thuần tiền`,
+      atmosphereContrast: `kẻ vừa vấp ngã và màn lật kèo tiêu tiền chấn động của Thần Hào thuần tiền`,
     };
   }
 
@@ -649,9 +787,9 @@ export function resolveTycoonCashbackIdentity(
       defaultAge: '22',
       roleTitle: `Du học sinh / Người sống xa quê tại ${region.city} · Chủ nhân Hệ Thống Thần Hào Thuần Tiền`,
       dailyEnvironment: `căn hộ share-house / ký túc xá quốc tế tại ${region.city}, áp lực tiền thuê nhà đắt đỏ, siêu thị giảm giá cuối ngày và cộng đồng du học sinh/expat`,
-      backstorySummary: `Du học sinh / người sống xa quê 22 tuổi tại đô thị quốc tế đắt đỏ ${region.city} năm 2026. Một mình tự xoay xở giữa thành phố xa hoa, luôn phải tính từng đồng chi phí sinh hoạt và bị đám con nhà giàu cùng cộng đồng coi thường vì ăn mặc giản dị; hiện trong tài khoản chỉ còn đúng ${region.currency.lowBalanceText}.`,
+      backstorySummary: `Du học sinh / người sống xa quê 22 tuổi tại đô thị quốc tế đắt đỏ ${region.city} năm 2026. Một mình tự xoay xở giữa thành phố xa hoa, luôn phải tính từng đồng chi phí sinh hoạt và bị đám con nhà giàu cùng cộng đồng coi thường vì ăn mặc giản dị; hiện trong tài khoản ${isHighCustomBal ? `đang có ${bal}` : `chỉ còn đúng ${bal}`}.`,
       dramaHook: `hội con nhà giàu du học chảnh chọe, nhân viên cửa hàng xa xỉ phân biệt đối xử, trà xanh sính ngoại và tuyến gọi về nhà giấu thân phận tỷ phú trước gia đình ở quê`,
-      atmosphereContrast: `du học sinh/người xa quê chắt bóp từng đồng giữa đô thị đắt đỏ và độ chịu chơi chấn động giới thượng lưu quốc tế`,
+      atmosphereContrast: `du học sinh/người xa quê giản dị giữa đô thị đắt đỏ và độ chịu chơi chấn động giới thượng lưu quốc tế`,
     };
   }
 
@@ -664,7 +802,7 @@ export function resolveTycoonCashbackIdentity(
       defaultAge: '24',
       roleTitle: `${customClean || 'Nhân vật chính tự do'} (${region.city}) · Chủ nhân Hệ Thống Thần Hào Thuần Tiền`,
       dailyEnvironment: `đời sống thường nhật gắn với thân phận "${label}" tại ${region.city}, chật vật xoay xở chi phí trước khi bất ngờ đổi đời`,
-      backstorySummary: `Đang sống tại ${region.city} năm 2026 với thân phận "${label}". Tưởng như đang rơi vào giai đoạn chật vật, bị người xung quanh xem nhẹ và tài khoản cá nhân chỉ còn đúng ${region.currency.lowBalanceText} trước khi Hệ Thống Thần Hào Thuần Tiền bất ngờ kích hoạt.`,
+      backstorySummary: `Đang sống tại ${region.city} năm 2026 với thân phận "${label}". Bị người xung quanh xem nhẹ và tài khoản cá nhân mở màn ${isHighCustomBal ? `hiện có ${bal}` : `chỉ còn đúng ${bal}`} trước khi Hệ Thống Thần Hào Thuần Tiền bất ngờ kích hoạt.`,
       dramaHook: `những kẻ từng xem thường thân phận "${label}", trà xanh thực dụng, phú nhị đại hống hách và tuyến tương phản giấu thân phận đại gia trước người thân`,
       atmosphereContrast: `thân phận "${label}" đời thường giản dị và khí chất tiêu tiền không chớp mắt của Thần Hào thuần tiền`,
     };
@@ -678,7 +816,7 @@ export function resolveTycoonCashbackIdentity(
     defaultAge: '20',
     roleTitle: `Sinh viên năm 2 đại học trọng điểm (${region.city}) · Chủ nhân Hệ Thống Thần Hào Thuần Tiền`,
     dailyEnvironment: `ký túc xá đại học, căng-tin, hội sinh viên, phố ẩm thực sinh viên tại ${region.city}`,
-    backstorySummary: `Sinh viên năm 2 tại ${region.universityHint}, năm 2026. Chán ngấy việc học hành, hay trốn tiết nằm ký túc xá và đang cực kỳ kẹt tiền cuối tháng với đúng ${region.currency.lowBalanceText} trong ví. Gia đình ở quê thực chất thuộc diện khá giả nhưng bố mẹ quản lý chặt, luôn đinh ninh con mình ở ${region.city} chăm chỉ đèn sách nên chỉ gửi sinh hoạt phí vừa đủ ăn học.`,
+    backstorySummary: `Sinh viên năm 2 tại ${region.universityHint}, năm 2026. Chán ngấy việc học hành, hay trốn tiết nằm ký túc xá với số dư mở màn trong ví ${isHighCustomBal ? `là ${bal}` : `còn đúng ${bal}`}. Gia đình ở quê thực chất thuộc diện khá giả nhưng bố mẹ quản lý chặt, luôn đinh ninh con mình ở ${region.city} chăm chỉ đèn sách nên chỉ gửi sinh hoạt phí vừa đủ ăn học.`,
     dramaHook: `bị nhân viên bán hàng mặt lạnh, trà xanh thực dụng, bạn gái cũ hám tiền hoặc phú nhị đại hiểu lầm là sinh viên nghèo rớt mùng tơi, cùng tuyến hài hước giấu thân phận trước bố mẹ ở quê`,
     atmosphereContrast: `sinh viên thích trốn tiết giản dị và độ chịu chơi của Thần Hào thuần tiền`,
   };
@@ -724,6 +862,11 @@ export function normalizeTycoonCashbackProfile(
   const customIdentity =
     typeof raw?.customIdentity === 'string' ? raw.customIdentity : '';
 
+  const openingBalanceCustom =
+    typeof raw?.openingBalanceCustom === 'string'
+      ? raw.openingBalanceCustom.trim()
+      : '';
+
   const systemMode =
     raw?.systemMode && validModes.has(raw.systemMode)
       ? raw.systemMode
@@ -738,6 +881,7 @@ export function normalizeTycoonCashbackProfile(
     isCustomCity,
     currencyCode,
     currencyCustomOverride,
+    ...(openingBalanceCustom ? { openingBalanceCustom } : {}),
     identityId,
     customIdentity,
     systemMode,
@@ -823,28 +967,31 @@ export function buildTycoonCashbackOpeningScenario(
     p.currencyCustomOverride ? p.currencyCode : undefined,
   );
   const identity = resolveTycoonCashbackIdentity(p);
-  const bal = region.currency.lowBalanceText;
+  const openingBal = resolveTycoonCashbackOpeningBalance(p);
+  const bal = openingBal.formatted;
+  const isHighCustomBal =
+    openingBal.isCustom && openingBal.amount > openingBal.defaultAmount * 5;
   const app = region.primaryMessenger;
 
   if (identity.id === 'office_worker') {
-    return `Sáng thứ Ba tại một căn phòng trọ nhỏ ở ${region.city} năm 2026. Bạn vừa tắt báo thức sau đêm tăng ca mệt nhoài, mở ${app} và app ngân hàng thấy số dư còn đúng ${bal} trong khi tin nhắn nhóm công ty đã réo sếp thúc KPI kèm lời cà khịa mỉa mai từ đồng nghiệp. Đúng lúc đó, tiếng thông báo điện tử lạnh lùng vang lên trong đầu: 【Hệ Thống Thần Hào Cẩu Huyết đã kích hoạt!】 kèm thông báo biến động số dư đầu tiên vừa ting ting vào điện thoại.`;
+    return `Sáng thứ Ba tại một căn phòng trọ nhỏ ở ${region.city} năm 2026. Bạn vừa tắt báo thức sau đêm tăng ca mệt nhoài, mở ${app} và app ngân hàng thấy số dư ${isHighCustomBal ? `hiện có ${bal}` : `còn đúng ${bal}`} trong khi tin nhắn nhóm công ty đã réo sếp thúc KPI kèm lời cà khịa mỉa mai từ đồng nghiệp. Đúng lúc đó, tiếng thông báo điện tử lạnh lùng vang lên trong đầu: 【Hệ Thống Thần Hào Cẩu Huyết đã kích hoạt!】 kèm thông báo biến động số dư đầu tiên vừa ting ting vào điện thoại.`;
   }
 
   if (identity.id === 'freelancer_unemployed') {
-    return `Sáng thứ Ba tại căn phòng thuê nhỏ ở ${region.city} năm 2026. Ngồi trước màn hình đầy hóa đơn quá hạn sau cú vấp sự nghiệp, bạn mở ${app} thấy tài khoản chạm đáy còn đúng ${bal}, phía trên là tin nhắn lạnh nhạt chia tay của người cũ cùng lời nhắc nợ tiền nhà từ chủ trọ. Đúng lúc đó, tiếng thông báo điện tử lạnh lùng vang lên trong đầu: 【Hệ Thống Thần Hào Cẩu Huyết đã kích hoạt!】 kèm thông báo biến động số dư đầu tiên vừa ting ting vào điện thoại.`;
+    return `Sáng thứ Ba tại căn phòng thuê nhỏ ở ${region.city} năm 2026. Ngồi trước màn hình đầy hóa đơn quá hạn sau cú vấp sự nghiệp, bạn mở ${app} thấy tài khoản ${isHighCustomBal ? `đang có ${bal}` : `chạm đáy còn đúng ${bal}`}, phía trên là tin nhắn lạnh nhạt chia tay của người cũ cùng lời nhắc nợ tiền nhà từ chủ trọ. Đúng lúc đó, tiếng thông báo điện tử lạnh lùng vang lên trong đầu: 【Hệ Thống Thần Hào Cẩu Huyết đã kích hoạt!】 kèm thông báo biến động số dư đầu tiên vừa ting ting vào điện thoại.`;
   }
 
   if (identity.id === 'intl_student_expat') {
-    return `Sáng thứ Ba tại căn hộ thuê nhỏ ở đô thị quốc tế ${region.city} năm 2026. Giữa thành phố xa hoa đắt đỏ nơi tiền thuê nhà sắp đến hạn, bạn mở ${app} và ví điện tử thấy số dư chỉ còn đúng ${bal}, trong khi gia đình ở quê nhà vừa nhắn hỏi thăm "bên đó sống ổn không, đừng cố quá kẻo thiếu ăn nhé con". Đúng lúc đó, tiếng thông báo điện tử lạnh lùng vang lên trong đầu: 【Hệ Thống Thần Hào Cẩu Huyết đã kích hoạt!】 kèm thông báo biến động số dư đầu tiên vừa ting ting vào điện thoại.`;
+    return `Sáng thứ Ba tại căn hộ thuê nhỏ ở đô thị quốc tế ${region.city} năm 2026. Giữa thành phố xa hoa đắt đỏ nơi tiền thuê nhà sắp đến hạn, bạn mở ${app} và ví điện tử thấy số dư ${isHighCustomBal ? `hiện có ${bal}` : `chỉ còn đúng ${bal}`}, trong khi gia đình ở quê nhà vừa nhắn hỏi thăm "bên đó sống ổn không, đừng cố quá kẻo thiếu ăn nhé con". Đúng lúc đó, tiếng thông báo điện tử lạnh lùng vang lên trong đầu: 【Hệ Thống Thần Hào Cẩu Huyết đã kích hoạt!】 kèm thông báo biến động số dư đầu tiên vừa ting ting vào điện thoại.`;
   }
 
   if (identity.id === 'custom') {
     const customRole = identity.customText || 'nhân vật chính';
-    return `Sáng thứ Ba tại ${region.city} năm 2026. Đang chật vật xoay xở với thân phận ${customRole}, bạn mở ${app} kiểm tra tài khoản thấy số dư chỉ còn đúng ${bal} giữa bao ánh mắt nghi ngờ và xem nhẹ từ người xung quanh. Đúng lúc đó, tiếng thông báo điện tử lạnh lùng vang lên trong đầu: 【Hệ Thống Thần Hào Cẩu Huyết đã kích hoạt!】 kèm thông báo biến động số dư đầu tiên vừa ting ting vào điện thoại.`;
+    return `Sáng thứ Ba tại ${region.city} năm 2026. Đang xoay xở với thân phận ${customRole}, bạn mở ${app} kiểm tra tài khoản thấy số dư ${isHighCustomBal ? `hiện có ${bal}` : `chỉ còn đúng ${bal}`} giữa bao ánh mắt nghi ngờ và xem nhẹ từ người xung quanh. Đúng lúc đó, tiếng thông báo điện tử lạnh lùng vang lên trong đầu: 【Hệ Thống Thần Hào Cẩu Huyết đã kích hoạt!】 kèm thông báo biến động số dư đầu tiên vừa ting ting vào điện thoại.`;
   }
 
   // Default: 'student'
-  return `Sáng thứ Ba tại phòng ký túc xá đại học ở ${region.city} năm 2026. Bạn vừa cúp tiết chuyên ngành, mở ${app} thấy số dư còn đúng ${bal} trong khi mẹ ở quê vừa nhắn tin dặn dò "nhớ ăn uống đầy đủ để ôn thi cuối kỳ nhé con". Đúng lúc đó, tiếng thông báo điện tử lạnh lùng vang lên trong đầu: 【Hệ Thống Thần Hào Cẩu Huyết đã kích hoạt!】 kèm thông báo biến động số dư đầu tiên vừa ting ting vào điện thoại.`;
+  return `Sáng thứ Ba tại phòng ký túc xá đại học ở ${region.city} năm 2026. Bạn vừa cúp tiết chuyên ngành, mở ${app} thấy số dư ${isHighCustomBal ? `hiện có ${bal}` : `còn đúng ${bal}`} trong khi mẹ ở quê vừa nhắn tin dặn dò "nhớ ăn uống đầy đủ để ôn thi cuối kỳ nhé con". Đúng lúc đó, tiếng thông báo điện tử lạnh lùng vang lên trong đầu: 【Hệ Thống Thần Hào Cẩu Huyết đã kích hoạt!】 kèm thông báo biến động số dư đầu tiên vừa ting ting vào điện thoại.`;
 }
 
 export function buildTycoonCashbackGoldenFingerRule(
@@ -1102,6 +1249,7 @@ export function getTycoonCashbackBuiltInLorebookEntries(
     p.currencyCustomOverride ? p.currencyCode : undefined,
   );
   const identity = resolveTycoonCashbackIdentity(p);
+  const openingBal = resolveTycoonCashbackOpeningBalance(p);
   const modeMeta = getTycoonCashbackModeMeta(p.systemMode);
   const dramaMeta = getTycoonCashbackDramaMeta(p.dramaMode);
   const now = Date.now();
@@ -1160,7 +1308,7 @@ export function getTycoonCashbackBuiltInLorebookEntries(
         `- Không gian đời thường ban đầu: ${identity.dailyEnvironment}.`,
         `- Hệ sinh thái số & thanh toán địa phương 2026: Nhắn tin/mạng xã hội qua ${region.socialApps}; giao dịch/nhận ting ting qua ${region.bankingApps}.`,
         `- Tọa độ ăn chơi thượng lưu tại ${region.city}: ${region.luxuryLandmarks}, các showroom Ferrari/Lamborghini/Porsche/Rolls-Royce, khách sạn 5 sao, nhà hàng Omakase/Michelin, lounge & bar VIP mở rượu Ace of Spades / Dom Pérignon.`,
-        `- Đơn vị tiền tệ chuẩn của truyện: ${region.currency.unitDisplay} (số dư chạm đáy lúc mở màn: ${region.currency.lowBalanceText}).`,
+        `- Đơn vị tiền tệ chuẩn của truyện: ${region.currency.unitDisplay} (số dư cá nhân mở màn: ${openingBal.formatted}).`,
       ].join('\n'),
       enabled: true,
       constant: true,
