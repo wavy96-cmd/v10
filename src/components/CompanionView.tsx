@@ -57,6 +57,7 @@ import {
   resolveActiveSceneCharacters,
   resolveModelForTask,
   runTimedLookupWithProgress,
+  type SynthesizedNpcCardProfile,
 } from '../utils/api';
 import {
   buildOnlineCharacterKeySet,
@@ -116,6 +117,11 @@ interface CompanionViewProps {
   ) => void;
   onSyncPortraitsFromCompanion: () => void;
   onCleanJunkPortraits: () => void;
+  onSynthesizeNpcCardProfile?: (npcName: string) => Promise<{
+    ok: boolean;
+    profile?: SynthesizedNpcCardProfile;
+    error?: string;
+  }>;
   onAutoFillAppearances: () => void;
   onRefreshPortraitAppearance: (portraitId: string, force?: boolean) => void;
   onEnrichNpcProfile: (npcId: string, force?: boolean) => void;
@@ -386,6 +392,7 @@ export function CompanionView({
   onUpdatePortraitBank,
   onSyncPortraitsFromCompanion,
   onCleanJunkPortraits,
+  onSynthesizeNpcCardProfile,
   onAutoFillAppearances,
   onRefreshPortraitAppearance,
   onEnrichNpcProfile,
@@ -3455,6 +3462,7 @@ export function CompanionView({
             onUpdatePortraitBank={onUpdatePortraitBank}
             onSyncFromCompanion={onSyncPortraitsFromCompanion}
             onCleanJunkPortraits={onCleanJunkPortraits}
+            onSynthesizeNpcCardProfile={onSynthesizeNpcCardProfile}
             onAutoFillAppearances={onAutoFillAppearances}
             onRefreshPortraitAppearance={onRefreshPortraitAppearance}
             onGeneratePortrait={onGeneratePortrait}

@@ -32,6 +32,8 @@ import {
 } from '../utils/touchFeedback';
 import {
   getImageProviderLabel,
+  hasActiveExternalSillyTavernPreset,
+  isArkDefaultUiEnabled,
   type AiTaskModelSlots,
   type AiTaskSlotId,
   type ApiProtocol,
@@ -210,6 +212,10 @@ const ProxyModelSelector = memo(function ProxyModelSelector({
   );
 });
 
+const EMPTY_TASK_MODELS: AiTaskModelSlots = Object.freeze({});
+const EMPTY_COMFY_MAPPING: ComfyUiNodeMapping = Object.freeze({});
+const EMPTY_COMFY_WORKFLOWS: ComfyUiWorkflowPreset[] = [];
+
 export const ConfigView = memo(function ConfigView({
   appState,
   config,
@@ -322,6 +328,9 @@ export const ConfigView = memo(function ConfigView({
   );
   const [force3kAntiSkipEnabled, setForce3kAntiSkipEnabled] = useState<boolean>(
     config.force3kAntiSkipEnabled !== false,
+  );
+  const [useArkDefaultUI, setUseArkDefaultUI] = useState<boolean>(() =>
+    isArkDefaultUiEnabled(config, tawaPreset),
   );
   const [proxyQuickSwitchHint, setProxyQuickSwitchHint] = useState<
     'switch_direct' | 'switch_server_proxy' | null
@@ -489,11 +498,40 @@ export const ConfigView = memo(function ConfigView({
   const asyncActionLockRef = useRef(false);
   const { isConfirmed, triggerConfirm } = useActionConfirmFeedback(1150);
 
+  const lastSyncedPropsRef = useRef<{
+    config: AppConfig;
+    prefill: string;
+    activeSillyTavernPresetId: string | null | undefined;
+    sillyTavernPresets: TawaPreset['sillyTavernPresets'];
+  }>({
+    config,
+    prefill: tawaPreset.prefill || '',
+    activeSillyTavernPresetId: tawaPreset.activeSillyTavernPresetId,
+    sillyTavernPresets: tawaPreset.sillyTavernPresets,
+  });
+
   useEffect(() => {
+    const nextPrefill = tawaPreset.prefill || '';
+    const prevSynced = lastSyncedPropsRef.current;
+    if (
+      prevSynced.config === config &&
+      prevSynced.prefill === nextPrefill &&
+      prevSynced.activeSillyTavernPresetId === tawaPreset.activeSillyTavernPresetId &&
+      prevSynced.sillyTavernPresets === tawaPreset.sillyTavernPresets
+    ) {
+      return;
+    }
+    lastSyncedPropsRef.current = {
+      config,
+      prefill: nextPrefill,
+      activeSillyTavernPresetId: tawaPreset.activeSillyTavernPresetId,
+      sillyTavernPresets: tawaPreset.sillyTavernPresets,
+    };
+
     setProxyUrl(config.proxyUrl || '');
     setProxyKey(config.proxyKey || '');
     setModel(config.model || '');
-    setTaskModels(config.taskModels || {});
+    setTaskModels(config.taskModels || EMPTY_TASK_MODELS);
     setApiProtocol(config.apiProtocol || 'openai');
     setUseServerProxy(shouldUseServerProxy(config));
     const syncedContextSize = resolveEffectiveContextSize(config);
@@ -517,6 +555,7 @@ export const ConfigView = memo(function ConfigView({
     );
     setRequestSaverMode(config.requestSaverMode !== false);
     setForce3kAntiSkipEnabled(config.force3kAntiSkipEnabled !== false);
+    setUseArkDefaultUI(isArkDefaultUiEnabled(config, tawaPreset));
     setImageProvider(
       config.imageProvider === 'comfyui'
         ? 'comfyui'
@@ -567,9 +606,11 @@ export const ConfigView = memo(function ConfigView({
     setComfyuiUrl(config.comfyuiUrl || '');
     setComfyuiWorkflowJson(config.comfyuiWorkflowJson || '');
     setComfyuiNegativePrompt(config.comfyuiNegativePrompt || '');
-    setComfyuiNodeMapping(config.comfyuiNodeMapping || {});
+    setComfyuiNodeMapping(config.comfyuiNodeMapping || EMPTY_COMFY_MAPPING);
     setComfyuiWorkflows(
-      Array.isArray(config.comfyuiWorkflows) ? config.comfyuiWorkflows : [],
+      Array.isArray(config.comfyuiWorkflows)
+        ? config.comfyuiWorkflows
+        : EMPTY_COMFY_WORKFLOWS,
     );
     setActiveComfyuiWorkflowId(config.activeComfyuiWorkflowId || '');
     const s = config.safetySettings || DEFAULT_SAFETY;
@@ -577,8 +618,13 @@ export const ConfigView = memo(function ConfigView({
     setSafeHate(s[1]?.threshold || 'BLOCK_NONE');
     setSafeHarass(s[2]?.threshold || 'BLOCK_NONE');
     setSafeDanger(s[3]?.threshold || 'BLOCK_NONE');
-    setPrefill(tawaPreset.prefill || '');
-  }, [config, tawaPreset.prefill]);
+    setPrefill(nextPrefill);
+  }, [
+    config,
+    tawaPreset.prefill,
+    tawaPreset.activeSillyTavernPresetId,
+    tawaPreset.sillyTavernPresets,
+  ]);
 
   useEffect(
     () => () => {
@@ -660,6 +706,7 @@ export const ConfigView = memo(function ConfigView({
     chatImageAutoClearAfterReply?: boolean;
     requestSaverMode?: boolean;
     force3kAntiSkipEnabled?: boolean;
+    useArkDefaultUI?: boolean;
     imageProvider?: ImageProvider;
     customImageUseServerProxy?: boolean;
     customImageFormatMode?: CustomImageFormatMode;
@@ -780,6 +827,7 @@ export const ConfigView = memo(function ConfigView({
         requestSaverMode: overrides?.requestSaverMode ?? requestSaverMode,
         force3kAntiSkipEnabled:
           overrides?.force3kAntiSkipEnabled ?? force3kAntiSkipEnabled,
+        useArkDefaultUI: overrides?.useArkDefaultUI ?? useArkDefaultUI,
         imageProvider: overrides?.imageProvider ?? imageProvider,
         seedreamUrl: seedreamUrl.trim(),
         seedreamApiKey: seedreamApiKey.trim(),
@@ -2237,9 +2285,9 @@ export const ConfigView = memo(function ConfigView({
   };
 
   return (
-    <section className="space-y-4">
+    <section className="h-full overflow-y-auto overscroll-contain space-y-4 pb-6">
       {/* System Configuration Header */}
-      <div className="ark-panel-surface rounded-2xl p-4 sm:p-5">
+      <div className="rounded-2xl border border-white/[0.08] bg-[#131c2e]/96 p-4 sm:p-5 [backdrop-filter:none] [-webkit-backdrop-filter:none]">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-base font-bold tracking-tight text-slate-50">
@@ -2350,7 +2398,7 @@ export const ConfigView = memo(function ConfigView({
         </div>
 
         {/* Mobile Tactile Haptic Toggle */}
-        <div className="mt-2.5 flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0e1625]/70 px-3 py-2.5">
+        <div className="mt-2.5 flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0d1524] px-3 py-2.5">
           <div className="flex min-w-0 items-start gap-2.5">
             <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-300 ring-1 ring-inset ring-sky-400/25">
               <Smartphone className="h-3.5 w-3.5" />
@@ -2410,7 +2458,7 @@ export const ConfigView = memo(function ConfigView({
         </div>
 
         {/* Auto Story Beats / Pacing Toggle */}
-        <div className="mt-2.5 flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0e1625]/70 px-3 py-2.5">
+        <div className="mt-2.5 flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0d1524] px-3 py-2.5">
           <div className="flex min-w-0 items-start gap-2.5">
             <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-300 ring-1 ring-inset ring-amber-400/25">
               <Sparkles className="h-3.5 w-3.5" />
@@ -2465,7 +2513,7 @@ export const ConfigView = memo(function ConfigView({
         </div>
 
         {/* Force 3k+ Words & Anti-Skip OOC Toggle */}
-        <div className="mt-2.5 flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0e1625]/70 px-3 py-2.5">
+        <div className="mt-2.5 flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0d1524] px-3 py-2.5">
           <div className="flex min-w-0 items-start gap-2.5">
             <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-300 ring-1 ring-inset ring-emerald-400/25">
               <Sparkles className="h-3.5 w-3.5" />
@@ -2519,8 +2567,67 @@ export const ConfigView = memo(function ConfigView({
           </button>
         </div>
 
+        {/* Ark Default UI Cards & Prompt Toggle (useArkDefaultUI) */}
+        <div className="mt-2.5 flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0d1524] px-3 py-2.5">
+          <div className="flex min-w-0 items-start gap-2.5">
+            <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-300 ring-1 ring-inset ring-sky-400/25">
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-slate-100">
+                  Bộ thẻ giao diện mặc định Ark (useArkDefaultUI)
+                </span>
+                <span
+                  className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${
+                    useArkDefaultUI
+                      ? 'bg-sky-500/15 text-sky-200 ring-sky-400/30'
+                      : 'bg-slate-500/15 text-slate-300 ring-white/[0.12]'
+                  }`}
+                >
+                  {useArkDefaultUI
+                    ? 'Đang bật · Áp dụng mọi thế giới'
+                    : hasActiveExternalSillyTavernPreset(tawaPreset)
+                      ? 'Đã tắt · Theo Preset ngoài'
+                      : 'Đã tắt'}
+                </span>
+              </div>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
+                Áp dụng chung bộ thẻ UI của Ark (tin nhắn WeChat/SMS, ngân hàng Bank, suy nghĩ nội tâm Tiếng lòng, thông báo, tin tức/diễn đàn, hợp đồng, thế giới song song) và chỉ thị định dạng UI cho TẤT CẢ thế giới. Tự động TẮT khi chuyển/nhập preset ngoài và tự động BẬT lại khi quay về preset mặc định của Ark.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={useArkDefaultUI}
+            aria-label="Bộ thẻ giao diện mặc định Ark (useArkDefaultUI)"
+            onClick={() => {
+              const next = !useArkDefaultUI;
+              setUseArkDefaultUI(next);
+              onSaveConfig(buildCurrentPayload({ useArkDefaultUI: next }));
+              onNotify(
+                next
+                  ? 'Đã bật "Bộ thẻ giao diện mặc định Ark (useArkDefaultUI)" cho mọi thế giới.'
+                  : 'Đã tắt "Bộ thẻ giao diện mặc định Ark (useArkDefaultUI)".',
+              );
+            }}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-sky-400/40 ${
+              useArkDefaultUI
+                ? 'bg-sky-500 ring-1 ring-inset ring-sky-300/40'
+                : 'bg-slate-700/90 ring-1 ring-inset ring-white/[0.12]'
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                useArkDefaultUI ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
+
         {/* Showbiz Smartphone UI Toggle (Default OFF for 60fps iOS RAM efficiency) */}
-        <div className="mt-2.5 flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0e1625]/70 px-3 py-2.5">
+        <div className="mt-2.5 flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0d1524] px-3 py-2.5">
           <div className="flex min-w-0 items-start gap-2.5">
             <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-300 ring-1 ring-inset ring-amber-400/25">
               <Smartphone className="h-3.5 w-3.5" />
@@ -2584,7 +2691,7 @@ export const ConfigView = memo(function ConfigView({
       </div>
 
       {/* Proxy API */}
-      <div className="rounded-2xl bg-[#162032]/88 p-4 sm:p-5 ring-1 ring-white/[0.08] shadow-[0_12px_32px_-16px_rgba(2,8,23,0.68)] backdrop-blur-md">
+      <div className="rounded-2xl bg-[#131c2e]/96 p-4 sm:p-5 ring-1 ring-white/[0.08] [backdrop-filter:none] [-webkit-backdrop-filter:none]">
         <div className="mb-3.5 flex flex-wrap items-start justify-between gap-2.5">
           <div>
             <h2 className="text-base font-bold tracking-tight text-slate-50">
@@ -2691,7 +2798,7 @@ export const ConfigView = memo(function ConfigView({
           </select>
         </div>
 
-        <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0e1625]/75 px-3 py-2.5">
+        <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0d1524] px-3 py-2.5">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-slate-100">
@@ -2778,7 +2885,7 @@ export const ConfigView = memo(function ConfigView({
 
         <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
           {/* Card 1: Context Size (Input Prompt Token Budget) */}
-          <div className="rounded-xl border border-white/[0.08] bg-[#0e1625]/75 p-3">
+          <div className="rounded-xl border border-white/[0.08] bg-[#0d1524] p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label
                 htmlFor="proxy-context-size-number"
@@ -2910,7 +3017,7 @@ export const ConfigView = memo(function ConfigView({
           </div>
 
           {/* Card 2: Response Length (maxOutputTokens / max_tokens) */}
-          <div className="rounded-xl border border-white/[0.08] bg-[#0e1625]/75 p-3">
+          <div className="rounded-xl border border-white/[0.08] bg-[#0d1524] p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label
                 htmlFor="proxy-response-length-number"
@@ -3057,7 +3164,7 @@ export const ConfigView = memo(function ConfigView({
           </div>
         </div>
 
-        <div className="mt-3 rounded-xl border border-white/[0.08] bg-[#0e1625]/75 p-3">
+        <div className="mt-3 rounded-xl border border-white/[0.08] bg-[#0d1524] p-3">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
@@ -3181,7 +3288,7 @@ export const ConfigView = memo(function ConfigView({
       {/* Dedicated Model Slots for Auxiliary AI Tasks (progressive frame-2 mount) */}
       {mountStage >= 1 && (
       <>
-      <div className="rounded-2xl bg-[#162032]/88 p-4 sm:p-5 ring-1 ring-white/[0.08] shadow-[0_12px_32px_-16px_rgba(2,8,23,0.68)] backdrop-blur-md">
+      <div className="rounded-2xl bg-[#131c2e]/96 p-4 sm:p-5 ring-1 ring-white/[0.08] [backdrop-filter:none] [-webkit-backdrop-filter:none]">
         <div className="mb-3.5 flex flex-wrap items-start justify-between gap-2.5">
           <div className="min-w-0">
             <h2 className="text-base font-bold tracking-tight text-slate-50">
@@ -3228,7 +3335,7 @@ export const ConfigView = memo(function ConfigView({
         </div>
 
         {/* Bulk Quick-Apply Presets for All Auxiliary Slots */}
-        <div className="mb-3.5 rounded-xl border border-white/[0.07] bg-[#0e1625]/70 p-2.5">
+        <div className="mb-3.5 rounded-xl border border-white/[0.07] bg-[#0d1524] p-2.5">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-400">
             <span className="font-semibold text-slate-200">
               Cấu hình nhanh hàng loạt (tự lưu ngay):
@@ -3305,7 +3412,7 @@ export const ConfigView = memo(function ConfigView({
             return (
               <div
                 key={slotId}
-                className="min-w-0 space-y-2 rounded-xl border border-white/[0.08] bg-[#0e1625]/75 p-3"
+                className="min-w-0 space-y-2 rounded-xl border border-white/[0.08] bg-[#0d1524] p-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="min-w-0 text-xs font-semibold text-slate-100">
@@ -3398,7 +3505,7 @@ export const ConfigView = memo(function ConfigView({
       </div>
 
       {/* Safety Settings */}
-      <div className="rounded-2xl bg-[#162032]/88 p-4 sm:p-5 ring-1 ring-white/[0.08] shadow-[0_12px_32px_-16px_rgba(2,8,23,0.68)] backdrop-blur-md">
+      <div className="rounded-2xl bg-[#131c2e]/96 p-4 sm:p-5 ring-1 ring-white/[0.08] [backdrop-filter:none] [-webkit-backdrop-filter:none]">
         <div className="mb-3.5 flex flex-wrap items-start justify-between gap-2.5">
           <div>
             <h2 className="text-base font-bold tracking-tight text-slate-50">
@@ -3465,7 +3572,7 @@ export const ConfigView = memo(function ConfigView({
       </div>
 
       {/* Prefill */}
-      <div className="rounded-2xl bg-[#162032]/88 p-4 sm:p-5 ring-1 ring-white/[0.08] shadow-[0_12px_32px_-16px_rgba(2,8,23,0.68)] backdrop-blur-md">
+      <div className="rounded-2xl bg-[#131c2e]/96 p-4 sm:p-5 ring-1 ring-white/[0.08] [backdrop-filter:none] [-webkit-backdrop-filter:none]">
         <div className="mb-3.5 flex flex-wrap items-start justify-between gap-2.5">
           <div className="min-w-0 flex-1">
             <h2 className="text-base font-bold tracking-tight text-slate-50">
@@ -3506,7 +3613,7 @@ export const ConfigView = memo(function ConfigView({
 
       {/* Image Generation Engine: Seedream 5 Pro / ComfyUI Workflow API / Custom Image API (progressive frame-3 mount) */}
       {mountStage >= 2 ? (
-      <div className="rounded-2xl bg-[#162032]/88 p-4 sm:p-5 ring-1 ring-white/[0.08] shadow-[0_12px_32px_-16px_rgba(2,8,23,0.68)] backdrop-blur-md">
+      <div className="rounded-2xl bg-[#131c2e]/96 p-4 sm:p-5 ring-1 ring-white/[0.08] [backdrop-filter:none] [-webkit-backdrop-filter:none]">
         <div className="mb-3.5 space-y-2.5">
           <div className="flex flex-wrap items-start justify-between gap-2.5">
             <div>
@@ -3812,7 +3919,7 @@ export const ConfigView = memo(function ConfigView({
             </div>
 
             {/* Model Selection + Sample Preset Button */}
-            <div className="rounded-xl border border-white/[0.08] bg-[#0e1625]/75 p-3 space-y-2.5">
+            <div className="rounded-xl border border-white/[0.08] bg-[#0d1524] p-3 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-slate-200">
                   Chọn Model / Preset Họa Đồ
@@ -3869,7 +3976,7 @@ export const ConfigView = memo(function ConfigView({
             </div>
 
             {/* 3 Default Aspect Ratios */}
-            <div className="rounded-xl border border-white/[0.08] bg-[#0e1625]/75 p-3 space-y-2">
+            <div className="rounded-xl border border-white/[0.08] bg-[#0d1524] p-3 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-200">
                   Tỉ lệ khung hình mặc định (Minh họa chính văn &amp; Ảnh NV/NPC)
@@ -3931,7 +4038,7 @@ export const ConfigView = memo(function ConfigView({
             </div>
 
             {/* Advanced NovelAI Parameters */}
-            <div className="rounded-xl border border-white/[0.08] bg-[#0e1625]/70">
+            <div className="rounded-xl border border-white/[0.08] bg-[#0d1524]">
               <button
                 type="button"
                 onClick={() => setLatentAdvancedOpen((v) => !v)}
@@ -4054,7 +4161,7 @@ export const ConfigView = memo(function ConfigView({
             </div>
 
             {/* Dedicated Direct Fetch vs Server Proxy (/api/proxy) Switch for Latent.moe */}
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0e1625]/75 px-3 py-2.5">
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0d1524] px-3 py-2.5">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-semibold text-slate-100">
@@ -4353,7 +4460,7 @@ export const ConfigView = memo(function ConfigView({
             </div>
 
             {/* Request/Response Format Mode */}
-            <div className="rounded-xl border border-white/[0.08] bg-[#0e1625]/70 p-3 space-y-2.5">
+            <div className="rounded-xl border border-white/[0.08] bg-[#0d1524] p-3 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-200">
                   Chế độ định dạng Request / Response
@@ -4477,7 +4584,7 @@ export const ConfigView = memo(function ConfigView({
             </div>
 
             {/* Dedicated Server Proxy (/api/proxy) Switch for Custom Image Endpoint */}
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0e1625]/75 px-3 py-2.5">
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0d1524] px-3 py-2.5">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-semibold text-slate-100">

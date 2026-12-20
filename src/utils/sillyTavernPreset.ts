@@ -3053,6 +3053,14 @@ export interface ArkTavernContextSnapshot {
   playerName?: string;
   charName?: string;
   personaDescription?: string;
+  tawaPreset?: Pick<
+    TawaPreset,
+    | 'modules'
+    | 'prefillEnabled'
+    | 'prefill'
+    | 'sillyTavernPresets'
+    | 'activeSillyTavernPresetId'
+  > | null;
   onNotify?: (msg: string, type?: 'info' | 'err') => void;
 }
 
@@ -3920,6 +3928,9 @@ interface ArkWindowExtensions extends Window {
   setChatMessages?: (...args: unknown[]) => Promise<void>;
   setChatMessage?: (...args: unknown[]) => Promise<void>;
   getLastMessageId?: () => number;
+  getPreset?: (name?: string) => Record<string, unknown>;
+  getLoadedPresetName?: () => string;
+  getPresetNames?: () => string[];
   triggerSlash?: (cmd: string) => Promise<string>;
   st_echo?: (level: string, text: string) => void;
   toastr?: {
@@ -6241,8 +6252,262 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
   if (!winRecord.errorCatched) {
     winRecord.errorCatched = errorCatched;
   }
+  const readFallbackTawaPresetFromStorage = (): ArkTavernContextSnapshot['tawaPreset'] => {
+    try {
+      if (typeof localStorage === 'undefined') return null;
+      const raw = localStorage.getItem('ARK_LITE_AI_STUDIO_V1');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { tawaPreset?: ArkTavernContextSnapshot['tawaPreset'] } | null;
+      return parsed && typeof parsed === 'object' && parsed.tawaPreset && typeof parsed.tawaPreset === 'object'
+        ? parsed.tawaPreset
+        : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const resolveCurrentTawaPreset = (): ArkTavernContextSnapshot['tawaPreset'] => {
+    try {
+      const snapPreset = liveArkContextProvider?.()?.tawaPreset;
+      if (snapPreset && typeof snapPreset === 'object') {
+        return snapPreset;
+      }
+    } catch {
+      // Ignore context provider errors and fallback to storage
+    }
+    return readFallbackTawaPresetFromStorage();
+  };
+
+  const buildTavernHelperPresetFromPack = (
+    pack: SillyTavernPresetPack,
+  ): Record<string, unknown> => {
+    const prompts = (Array.isArray(pack.prompts) ? pack.prompts : []).map((p) => {
+      const identifier = String(p?.identifier || '').trim();
+      const role = normalizePromptRole(p?.role);
+      const enabled = Boolean(p?.enabled);
+      const isMarker = Boolean(p?.isMarker);
+      return {
+        id: identifier,
+        identifier,
+        name: String(p?.name || identifier || 'Prompt'),
+        role,
+        content: typeof p?.content === 'string' ? p.content : '',
+        enabled,
+        system_prompt: role === 'system',
+        marker: isMarker,
+        isMarker,
+        forbid_overrides: false,
+        injection_position:
+          typeof p?.injectionPosition === 'number' && Number.isFinite(p.injectionPosition)
+            ? p.injectionPosition
+            : 0,
+        injection_depth:
+          typeof p?.injectionDepth === 'number' && Number.isFinite(p.injectionDepth)
+            ? p.injectionDepth
+            : 4,
+        injection_order:
+          typeof p?.injectionOrder === 'number' && Number.isFinite(p.injectionOrder)
+            ? p.injectionOrder
+            : 100,
+        ...(typeof p?.injectionPosition === 'number' && Number.isFinite(p.injectionPosition)
+          ? { injectionPosition: p.injectionPosition }
+          : {}),
+        ...(typeof p?.injectionDepth === 'number' && Number.isFinite(p.injectionDepth)
+          ? { injectionDepth: p.injectionDepth }
+          : {}),
+        ...(typeof p?.injectionOrder === 'number' && Number.isFinite(p.injectionOrder)
+          ? { injectionOrder: p.injectionOrder }
+          : {}),
+      };
+    });
+
+    return {
+      id: String(pack.id || ''),
+      name: String(pack.name || 'SillyTavern Preset'),
+      prompts,
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: prompts.map((p) => ({
+            identifier: p.identifier,
+            enabled: p.enabled,
+          })),
+        },
+      ],
+      extensions: pack.lkPrismMeta
+        ? { lk_prism_meta: _.cloneDeep(pack.lkPrismMeta) }
+        : {},
+      settings: {},
+      isDefault: false,
+    };
+  };
+
+  const buildTavernHelperDefaultPreset = (
+    tawaPreset: ArkTavernContextSnapshot['tawaPreset'],
+    presetName = 'Ark Lite Default',
+  ): Record<string, unknown> => {
+    const modules = Array.isArray(tawaPreset?.modules) ? tawaPreset.modules : [];
+    const prompts: Array<Record<string, unknown>> = modules.map((m, idx) => {
+      const identifier = String(m?.id || `ark_mod_${idx + 1}`).trim();
+      return {
+        id: identifier,
+        identifier,
+        name: String(m?.name || identifier || `Module #${idx + 1}`),
+        role: 'system' as SillyTavernPromptRole,
+        content: typeof m?.content === 'string' ? m.content : '',
+        enabled: Boolean(m?.enabled),
+        system_prompt: true,
+        marker: false,
+        isMarker: false,
+        forbid_overrides: false,
+        injection_position: 0,
+        injection_depth: 4,
+        injection_order: 100 + idx,
+      };
+    });
+
+    if (typeof tawaPreset?.prefill === 'string' && tawaPreset.prefill.trim()) {
+      prompts.push({
+        id: 'ark_prefill',
+        identifier: 'ark_prefill',
+        name: 'Assistant Prefill',
+        role: 'assistant' as SillyTavernPromptRole,
+        content: tawaPreset.prefill,
+        enabled: Boolean(tawaPreset.prefillEnabled),
+        system_prompt: false,
+        marker: false,
+        isMarker: false,
+        forbid_overrides: false,
+        injection_position: 0,
+        injection_depth: 0,
+        injection_order: 999,
+      });
+    }
+
+    return {
+      id: 'ark_default_preset',
+      name: presetName,
+      prompts,
+      prompt_order: [
+        {
+          character_id: 100001,
+          order: prompts.map((p) => ({
+            identifier: String(p.identifier || ''),
+            enabled: Boolean(p.enabled),
+          })),
+        },
+      ],
+      extensions: {},
+      settings: {},
+      isDefault: true,
+    };
+  };
+
+  const getLoadedPresetName = (): string => {
+    try {
+      const tawaPreset = resolveCurrentTawaPreset();
+      const { pack } = getActiveSillyTavernPreset(tawaPreset);
+      if (pack && typeof pack.name === 'string' && pack.name.trim()) {
+        return pack.name.trim();
+      }
+      return 'Ark Lite Default';
+    } catch {
+      return 'Ark Lite Default';
+    }
+  };
+
+  const getPresetNames = (): string[] => {
+    try {
+      const tawaPreset = resolveCurrentTawaPreset();
+      const packs = Array.isArray(tawaPreset?.sillyTavernPresets)
+        ? tawaPreset.sillyTavernPresets
+        : [];
+      const names = packs
+        .map((p) => (typeof p?.name === 'string' ? p.name.trim() : ''))
+        .filter(Boolean);
+      return ['Ark Lite Default', ...names];
+    } catch {
+      return ['Ark Lite Default'];
+    }
+  };
+
+  const getPreset = (name?: string): Record<string, unknown> => {
+    try {
+      const tawaPreset = resolveCurrentTawaPreset();
+      const packs = Array.isArray(tawaPreset?.sillyTavernPresets)
+        ? tawaPreset.sillyTavernPresets
+        : [];
+      const requested = typeof name === 'string' ? name.trim() : '';
+      const isInUse =
+        !requested ||
+        requested.toLowerCase() === 'in_use' ||
+        requested.toLowerCase() === 'current';
+
+      if (isInUse) {
+        const { pack } = getActiveSillyTavernPreset(tawaPreset);
+        if (pack) {
+          return buildTavernHelperPresetFromPack(pack);
+        }
+        return buildTavernHelperDefaultPreset(tawaPreset);
+      }
+
+      const normReq = requested.toLowerCase().replace(/\.json$/i, '').trim();
+      const matched =
+        packs.find((p) => p.id === requested || p.name.trim() === requested) ||
+        packs.find((p) => {
+          const packName = (p.name || '').trim().toLowerCase().replace(/\.json$/i, '');
+          const srcName = (p.sourceFileName || '').trim().toLowerCase().replace(/\.json$/i, '');
+          return packName === normReq || (srcName.length > 0 && srcName === normReq);
+        }) ||
+        null;
+
+      if (matched) {
+        return buildTavernHelperPresetFromPack(matched);
+      }
+
+      if (
+        normReq === 'ark lite default' ||
+        normReq === 'ark default' ||
+        normReq === 'tawa default' ||
+        normReq === 'default'
+      ) {
+        return buildTavernHelperDefaultPreset(tawaPreset, 'Ark Lite Default');
+      }
+
+      return {
+        id: '',
+        name: requested,
+        prompts: [],
+        prompt_order: [{ character_id: 100001, order: [] }],
+        extensions: {},
+        settings: {},
+        isDefault: false,
+      };
+    } catch {
+      const safeName =
+        typeof name === 'string' && name.trim() && name !== 'in_use'
+          ? name.trim()
+          : 'Ark Lite Default';
+      return {
+        id: '',
+        name: safeName,
+        prompts: [],
+        prompt_order: [{ character_id: 100001, order: [] }],
+        extensions: {},
+        settings: {},
+        isDefault: safeName === 'Ark Lite Default',
+      };
+    }
+  };
+
   if (!winRecord.getTavernHelperVersion) {
     winRecord.getTavernHelperVersion = getTavernHelperVersion;
+  }
+  if (!winRecord.getLoadedPresetName) {
+    winRecord.getLoadedPresetName = getLoadedPresetName;
+  }
+  if (!winRecord.getPreset) {
+    winRecord.getPreset = getPreset;
   }
   if (!winRecord.waitGlobalInitialized) {
     winRecord.waitGlobalInitialized = () => Promise.resolve();
@@ -6253,6 +6518,9 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
     version: '4.0.0',
     getTavernHelperVersion,
     getCurrentMessageId: () => getLastMessageId(),
+    getLoadedPresetName,
+    getPresetNames,
+    getPreset,
     getVariables,
     getAllVariables: getVariables,
     getGlobalVariables: getVariables,

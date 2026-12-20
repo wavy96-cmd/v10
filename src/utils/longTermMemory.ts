@@ -482,12 +482,12 @@ export function resolveExtendedVrMemoryProfile(
     vectorRagTopK: budgets.vectorRagMaxItems,
     autoBooksMaxMatches: enabled ? 16 : 12,
     journalPromptMaxChars: budgets.journalPromptMaxChars,
-    microMaxBullets: enabled ? 10 : 8,
+    microMaxBullets: enabled ? 20 : 18,
     dossierPromptMaxChars: budgets.npcCompartmentChars,
     dossierMaxActive: 100,
-    backfillRawMemoryCap: enabled ? 48 : 36,
+    backfillRawMemoryCap: enabled ? 64 : 56,
     assistantSliceForPageExtract: enabled ? 16000 : 12000,
-    assistantSliceForBackfillPage: enabled ? 6400 : 4800,
+    assistantSliceForBackfillPage: enabled ? 7800 : 6200,
   };
 }
 
@@ -501,12 +501,18 @@ export function resolveTargetShardRangeForPage(
 } {
   const wordCount = countWordsForMemory(text);
   if (options?.extendedVrMode) {
+    if (wordCount >= 1050) {
+      return { wordCount, minShards: 5, maxShards: 6 };
+    }
     return { wordCount, minShards: 4, maxShards: 6 };
   }
-  if (wordCount >= 1500) {
-    return { wordCount, minShards: 3, maxShards: 4 };
+  if (wordCount >= 1350) {
+    return { wordCount, minShards: 5, maxShards: 6 };
   }
-  return { wordCount, minShards: 3, maxShards: 3 };
+  if (wordCount >= 750) {
+    return { wordCount, minShards: 4, maxShards: 5 };
+  }
+  return { wordCount, minShards: 3, maxShards: 4 };
 }
 
 const PRESET_UI_AND_META_TAG_NAMES_SRC =
@@ -1127,16 +1133,16 @@ export function buildSemanticBlocksFromParagraphs(
     knownNames?: string[];
   } = {},
 ): SemanticNarrativeBlock[] {
-  const minChars = options.minChars ?? 280;
-  const maxChars = options.maxChars ?? 520;
+  const minChars = options.minChars ?? 190;
+  const maxChars = options.maxChars ?? 390;
   const knownNames = options.knownNames || [];
 
   const cleanParas = paragraphs.map((p) => p.trim()).filter(Boolean);
   if (!cleanParas.length) return [];
 
-  // Edge case: page is a single unbroken wall of text (1 giant paragraph > 1.6x maxChars)
+  // Edge case: page is a single unbroken wall of text (1 giant paragraph > 1.4x maxChars)
   let workingParas = cleanParas;
-  if (cleanParas.length === 1 && cleanParas[0].length > Math.round(maxChars * 1.6)) {
+  if (cleanParas.length === 1 && cleanParas[0].length > Math.round(maxChars * 1.4)) {
     const sentences = splitSentencesSafe(cleanParas[0]).filter((s) => s.length >= 8);
     if (sentences.length >= 4) {
       const grouped: string[] = [];
@@ -1184,9 +1190,9 @@ export function buildSemanticBlocksFromParagraphs(
     const belowMin = curLen < minChars;
     const fitsThreeParas = curParas.length < 3 && addedLen <= maxChars;
     const fitsSecondParaWithSoftCap =
-      curParas.length === 1 && (belowMin || addedLen <= maxChars + 80);
+      curParas.length === 1 && (belowMin || addedLen <= maxChars + 60);
 
-    if (fitsThreeParas || fitsSecondParaWithSoftCap || (belowMin && curParas.length < 4 && addedLen <= maxChars + 180)) {
+    if (fitsThreeParas || fitsSecondParaWithSoftCap || (belowMin && curParas.length < 4 && addedLen <= maxChars + 140)) {
       curParas.push(p);
       curLen = addedLen;
     } else {
@@ -1208,8 +1214,8 @@ export function buildSemanticBlocksFromParagraphs(
     });
   }
 
-  // Merge stubby trailing or orphan fragments (< 220 chars) into adjacent neighbor so context never breaks
-  const minStubChars = Math.min(220, Math.floor(minChars * 0.78));
+  // Merge stubby trailing or orphan fragments (< 130 chars) into adjacent neighbor so context never breaks
+  const minStubChars = Math.min(130, Math.floor(minChars * 0.7));
   let idx = rawGroups.length - 1;
   while (idx > 0 && rawGroups.length >= 2) {
     const g = rawGroups[idx];
@@ -4769,7 +4775,7 @@ export function sanitizeMicroJournalEntry(
   const rawBullets = Array.isArray(raw.bullets)
     ? raw.bullets.map((b) => cleanJournalSummaryArtifactText(String(b || '')))
     : raw.bullets;
-  const bullets = sanitizeScratchpadShortList(rawBullets, 10, 1250);
+  const bullets = sanitizeScratchpadShortList(rawBullets, 22, 1600);
   if (!bullets.length) return null;
 
   return {
@@ -5971,6 +5977,78 @@ export function extractLocalWorkingScratchpad(options: {
   });
 }
 
+function extractDialogueAndCommitmentSnippetForPage(
+  rawCleanProse: string,
+  excludeText: string,
+  maxChars = 340,
+): string {
+  const sentences = splitSentencesSafe(rawCleanProse).filter((s) => s.length >= 14);
+  if (!sentences.length) return '';
+  const excludeKey = normalizeMemoryTextKey(excludeText);
+  const scored = sentences
+    .map((sent, idx) => {
+      let weight = 0;
+      if (DIALOGUE_QUOTE_RE.test(sent)) weight += 5;
+      if (PLOT_DEAL_AGREEMENT_RE.test(sent)) weight += 5;
+      if (TURNING_POINT_RELATIONSHIP_SECRET_RE.test(sent)) weight += 4;
+      if (PLOT_CONFRONTATION_RE.test(sent)) weight += 3;
+      if (PLOT_MOVEMENT_TURN_RE.test(sent)) weight += 2;
+      const sentNorm = normalizeMemoryTextKey(sent);
+      const isAlreadyCovered =
+        sentNorm.length >= 24 && excludeKey.includes(sentNorm.slice(0, 32));
+      if (isAlreadyCovered) weight -= 3;
+      return { sent, idx, weight };
+    })
+    .filter((x) => x.weight >= 3)
+    .sort((a, b) => b.weight - a.weight || a.idx - b.idx);
+
+  const chosen = scored
+    .slice(0, 3)
+    .sort((a, b) => a.idx - b.idx)
+    .map((x) => x.sent);
+  if (!chosen.length) {
+    // Fallback to mid-page sentences not already in excludeText
+    const midSents = sentences
+      .slice(Math.floor(sentences.length * 0.25), Math.ceil(sentences.length * 0.85))
+      .filter((s) => {
+        const sn = normalizeMemoryTextKey(s);
+        return sn.length >= 20 && !excludeKey.includes(sn.slice(0, 28));
+      });
+    return trimClean(midSents.slice(0, 2).join(' '), maxChars);
+  }
+  return trimClean(chosen.join(' '), maxChars);
+}
+
+function extractAssetAndStatChangesSnippetForPage(
+  rawAssistant: string,
+  cleanProse: string,
+  maxChars = 280,
+): string {
+  const parts: string[] = [];
+  const mvuMatch = String(rawAssistant || '').match(
+    /<mvu_state\b[^>]*>([\s\S]*?)<\/mvu_state\s*>/i,
+  );
+  if (mvuMatch?.[1]) {
+    try {
+      const mvuObj = JSON.parse(mvuMatch[1].trim()) as unknown;
+      const items = extractInventoryItemNamesFromMvuState(mvuObj).slice(0, 6);
+      if (items.length > 0) {
+        parts.push(`Trang bị/Vật phẩm ghi nhận: ${items.join(', ')}`);
+      }
+    } catch {
+      // ignore invalid inline mvu_state JSON
+    }
+  }
+  const sentences = splitSentencesSafe(cleanProse).filter((s) => s.length >= 12);
+  const statOrGainRe =
+    /(?:nhận\s*(?:được|thưởng|lấy|thêm)|tăng\s*(?:lên|thêm|mạnh)|giảm\s*(?:xuống|mạnh)|đột\s*phá|thăng\s*cấp|lên\s*cấp|mở\s*khóa|chi\s*trả|thu\s*về|thu\s*hoạch|sở\s*hữu|bàn\s*giao|chuyển\s*khoản|ký\s*hợp\s*đồng|level|exp|cảnh\s*giới|linh\s*thạch|ngân\s*lượng|beli|tài\s*sản|kỹ\s*năng|công\s*pháp|pháp\s*bảo|vật\s*phẩm|trang\s*bị)/iu;
+  const gainHits = sentences.filter((s) => statOrGainRe.test(s)).slice(0, 2);
+  if (gainHits.length > 0) {
+    parts.push(gainHits.join(' '));
+  }
+  return trimClean(parts.join('; '), maxChars);
+}
+
 export function buildLocalMicroJournalEntry(options: {
   fromPage: number;
   toPage: number;
@@ -5986,8 +6064,8 @@ export function buildLocalMicroJournalEntry(options: {
     extendedVrMode = false,
   } = options;
   const slice = turns.slice(Math.max(0, fromPage - 1), Math.max(0, toPage));
-  const maxBullets = Math.max(slice.length + 1, extendedVrMode ? 8 : 6);
-  const maxBulletChars = extendedVrMode ? 1150 : 960;
+  const maxBullets = Math.max(slice.length * 3 + 1, extendedVrMode ? 20 : 18);
+  const maxBulletChars = extendedVrMode ? 1250 : 1050;
   const bullets: string[] = [];
   const allActors = new Set<string>();
 
@@ -5995,43 +6073,69 @@ export function buildLocalMicroJournalEntry(options: {
     const t = slice[i];
     if (!t) continue;
     const pageNum = fromPage + i;
-    const cleanAssist = extractPagePlotSummaryPreserveParagraphs(
-      t.assistant || '',
-      {
-        knownNames,
-        minChars: extendedVrMode ? 460 : 400,
-        maxChars: extendedVrMode ? 640 : 550,
-      },
-    );
+    const rawAssist = String(t.assistant || '');
+    const fullCleanAssist = cleanNarrativePreserveParagraphs(rawAssist);
+    const cleanAssist = extractPagePlotSummaryPreserveParagraphs(rawAssist, {
+      knownNames,
+      minChars: extendedVrMode ? 480 : 420,
+      maxChars: extendedVrMode ? 640 : 560,
+    });
     const cleanUser = cleanNarrativePreserveParagraphs(t.user || '')
       .replace(/\s+/g, ' ')
       .trim();
     const pageActors = detectMentionedEntities(
-      `${cleanUser} ${cleanAssist}`,
+      `${cleanUser} ${fullCleanAssist || cleanAssist}`,
       knownNames,
-      12,
+      14,
     );
     for (const name of pageActors) {
       allActors.add(name);
     }
+    const pageLoc =
+      extractLocationFromMvuState(undefined, rawAssist) ||
+      extractGeographicalLocationFromParagraph(fullCleanAssist || cleanAssist) ||
+      '';
+
     if (cleanAssist || cleanUser) {
       const body =
         cleanAssist ||
         extractPagePlotSummaryPreserveParagraphs(cleanUser, {
           knownNames,
-          minChars: 160,
-          maxChars: 320,
+          minChars: 200,
+          maxChars: 380,
         });
       if (body) {
-        const presentLabel =
-          pageActors.length > 0 ? ` [Có mặt: ${pageActors.join(', ')}]` : '';
-        bullets.push(`Trang ${pageNum}: ${body}${presentLabel}`);
+        const locPart = pageLoc ? ` (Địa điểm: ${pageLoc})` : '';
+        bullets.push(`Trang ${pageNum} — Diễn biến & Địa điểm${locPart}: ${body}`);
+      }
+
+      const dialogueSnippet = extractDialogueAndCommitmentSnippetForPage(
+        fullCleanAssist || cleanUser,
+        body,
+        extendedVrMode ? 380 : 320,
+      );
+      if (dialogueSnippet) {
+        bullets.push(
+          `Trang ${pageNum} — Lời thoại & Cam kết: ${dialogueSnippet}`,
+        );
+      }
+
+      const assetChangeSnippet = extractAssetAndStatChangesSnippetForPage(
+        rawAssist,
+        fullCleanAssist || cleanUser,
+        extendedVrMode ? 300 : 260,
+      );
+      const presentLabel = `[Có mặt: ${pageActors.join(', ') || 'Chưa ghi nhận rõ'}]`;
+      if (assetChangeSnippet || pageActors.length > 0) {
+        bullets.push(
+          `Trang ${pageNum} — Biến động & Nhân sự: ${assetChangeSnippet ? `${assetChangeSnippet}. ` : ''}${presentLabel}`,
+        );
       }
     }
   }
   if (allActors.size > 0 && bullets.length < maxBullets) {
     bullets.push(
-      `Tổng hợp nhân vật xuất hiện trong chặng (đầy đủ tên): ${Array.from(allActors).slice(0, 14).join(', ')}.`,
+      `Tổng hợp nhân vật xuất hiện trong chặng (đầy đủ tên): ${Array.from(allActors).slice(0, 16).join(', ')}.`,
     );
   }
   if (!bullets.length) {
@@ -7965,12 +8069,15 @@ const HARD_NON_NPC_TRAILING_VI = new Set([
   'điện', 'thoại', 'màn', 'kính', 'pin', 'sạc', 'con', 'bé', 'cả', 'y',
 ]);
 
+const HARD_MONSTER_OR_GENERIC_NPC_TITLE_RE =
+  /^(?:(?:quái\s*vật|quái\s*thú|yêu\s*thú|ma\s*thú|linh\s*thú|hung\s*thú|hải\s*thú|cự\s*thú|quái\s*nhân|tang\s*thi|xác\s*sống|thây\s*ma|cương\s*thi|ác\s*quỷ|ác\s*ma|tinh\s*linh|người\s*cá\s*lạ|slime|goblin|orc|troll|ogre|skeleton|zombie|ghoul|wyvern|griffin|golem|mimic|kraken|boss(?:\s+ẩn|\s+cuối|\s+tầng|\s+khu)?)|(?:(?:hộ\s*vệ|thị\s*vệ|ám\s*vệ|lính\s*gác|lính\s*canh|tuần\s*tra|bảo\s*vệ|vệ\s*sĩ|lễ\s*tân|phục\s*vụ|tiểu\s*nhị|chưởng\s*quỹ|chủ\s*(?:quán|tiệm|sạp)|lão\s*(?:nhân|giả)|ông\s*lão|bà\s*lão|trưởng\s*lão|sư\s*(?:phụ|huynh|tỷ|đệ|muội)|đệ\s*tử|công\s*tử|tiểu\s*thư|cô\s*gái|chàng\s*trai|thanh\s*niên|người\s*đàn\s*ông|người\s*phụ\s*nữ|bóng\s*người)\s+(?:áo\s+\S+|nón\s+\S+|mũ\s+\S+|khăn\s+\S+|mặt\s+\S+|tóc\s+\S+|râu\s+\S+|lạ(?:\s*mặt)?|bí\s*ẩn|vô\s*danh|qua\s*đường|tiệm\s+\S+|quán\s+\S+|trực\s*nhật|gác\s*cổng|ngoại\s*môn|nội\s*môn|tuần\s*tra))|(?:(?:hắc|bạch|thanh|hồng|lam|tử|hoàng|lục)\s*y\s*nhân)|(?:(?:hắc|bạch|huyết|kim|hỏa|lôi|băng|độc|ám|cự|độc\s*giác|hắc\s*ám|địa\s*ngục|thâm\s*uyên)\s+(?:lang|hổ|báo|sư|xà|mãng|hùng|ưng|cưu|viên|chu|tích|long|thú|quái|trùng|nghĩ|nhện|rết|bọ\s*cạp|sói|gấu|rắn|cá\s*sấu)))$/iu;
+
 const VALID_MULTI_LETTER_TITLE_DOT_RE = /^(?:dr|mr|mrs|ms|prof|st|jr|sr)\.$/i;
 
 /**
  * Detects fake/garbage NPC names scraped across sentence punctuation, single-letter initials
  * (e.g. "Y. Ngồi", "Y. Trước", "Ally X. Cậu", "Hầm B. Thấy", "Studio A. Các"), newlines,
- * or non-person locations/devices/time nouns/generic pronouns/verbs.
+ * generic unnamed roles/monsters, or non-person locations/devices/time nouns/generic pronouns/verbs.
  */
 export function isGarbageOrFakeNpcName(rawName: string): boolean {
   const raw = String(rawName || '');
@@ -7986,6 +8093,9 @@ export function isGarbageOrFakeNpcName(rawName: string): boolean {
 
   // Preserve explicitly whitelisted canonical characters (e.g. "Monkey D. Luffy", "Portgas D. Ace", "Gol D. Roger", "Monkey D. Garp", "Bà Nyon")
   if (CANONICAL_ALIAS_TARGET_KEYS.has(norm)) return false;
+
+  // 0. Block monster/beast/creature names and unnamed descriptive role fillers ("Hộ vệ áo đen", "Lão nhân nón lá", "Quái vật", ...)
+  if (HARD_MONSTER_OR_GENERIC_NPC_TITLE_RE.test(clean)) return true;
 
   // 1. Block ANY single-letter abbreviation with a dot ("Y. ...", "X. ...", "A. ...", "B. ...", "Ally X. Cậu", "Hầm B. Thấy", "Studio A. Các")
   if (SINGLE_LETTER_DOT_NPC_RE.test(clean)) return true;
@@ -9984,9 +10094,8 @@ export function buildLocalPageShardsFallback(options: {
     10,
   );
 
-  // Preserve intact paragraph blocks (never chop isolated single sentences):
-  // Standard: Top 3 highest-scoring semantic blocks (2–3 contiguous paragraphs, ~300–500 chars)
-  // Extended VRMMO: Top 4–6 highest-scoring semantic blocks (~340–660 chars)
+  // Preserve intact paragraph blocks (never chop isolated single sentences)
+  // Partition long pages into chronological zones so 1,500–2,000+ word pages reliably produce 5–6 balanced shards (Start -> Mid -> End)
   const rawSourceParagraphs =
     cleanAssistantJoined.length >= 80
       ? assistantParagraphs
@@ -9997,15 +10106,12 @@ export function buildLocalPageShardsFallback(options: {
     rawSourceParagraphs.join('\n\n').trim(),
     { extendedVrMode: isExtVr },
   );
-  const desiredShards = isExtVr
-    ? wordCount >= 1800
-      ? maxShards
-      : wordCount >= 900
-        ? Math.min(maxShards, minShards + 1)
-        : minShards
-    : wordCount >= 1500
-      ? maxShards
-      : minShards;
+  const desiredShards =
+    wordCount >= 1350 || (isExtVr && wordCount >= 1050)
+      ? Math.min(6, Math.max(5, maxShards))
+      : wordCount >= 750
+        ? Math.min(maxShards, Math.max(4, minShards))
+        : minShards;
 
   // Skip leading pure-scenery opening paragraphs when enough active narrative paragraphs remain
   let shardStartIdx = 0;
@@ -10019,19 +10125,43 @@ export function buildLocalPageShardsFallback(options: {
   const sourceParagraphs = rawSourceParagraphs.slice(shardStartIdx);
 
   const semanticBlocks = buildSemanticBlocksFromParagraphs(sourceParagraphs, {
-    minChars: isExtVr ? 320 : 280,
-    maxChars: isExtVr ? 660 : 500,
+    minChars: isExtVr ? 220 : 190,
+    maxChars: isExtVr ? 460 : 380,
     knownNames: combinedKnown,
   });
 
   if (semanticBlocks.length === 0) return [];
 
-  // Select Top-N highest plot-weight blocks, then re-sort chronologically (top-to-bottom of page)
-  const rankedBlocks = [...semanticBlocks].sort(
-    (a, b) => b.score - a.score || a.blockIndex - b.blockIndex,
-  );
-  const selectedBlocks = rankedBlocks
-    .slice(0, Math.min(desiredShards, rankedBlocks.length))
+  // Select best plot-weight block from each chronological zone across the page, then top up if needed
+  const targetCount = Math.min(desiredShards, semanticBlocks.length);
+  const pickedIndices = new Set<number>();
+  if (semanticBlocks.length <= targetCount) {
+    for (const b of semanticBlocks) pickedIndices.add(b.blockIndex);
+  } else {
+    for (let z = 0; z < targetCount; z += 1) {
+      const zStart = Math.floor((z * semanticBlocks.length) / targetCount);
+      const zEnd = Math.max(
+        zStart + 1,
+        Math.floor(((z + 1) * semanticBlocks.length) / targetCount),
+      );
+      const zoneSlice = semanticBlocks.slice(zStart, zEnd);
+      const bestInZone = [...zoneSlice].sort(
+        (a, b) => b.score - a.score || a.blockIndex - b.blockIndex,
+      )[0];
+      if (bestInZone) pickedIndices.add(bestInZone.blockIndex);
+    }
+    if (pickedIndices.size < targetCount) {
+      const remaining = semanticBlocks
+        .filter((b) => !pickedIndices.has(b.blockIndex))
+        .sort((a, b) => b.score - a.score || a.blockIndex - b.blockIndex);
+      for (const rem of remaining) {
+        if (pickedIndices.size >= targetCount) break;
+        pickedIndices.add(rem.blockIndex);
+      }
+    }
+  }
+  const selectedBlocks = semanticBlocks
+    .filter((b) => pickedIndices.has(b.blockIndex))
     .sort((a, b) => a.blockIndex - b.blockIndex);
 
   const seenSegKeys = new Set<string>();

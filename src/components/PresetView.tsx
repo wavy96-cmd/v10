@@ -113,6 +113,7 @@ interface PresetViewProps {
       prefillEnabled?: boolean;
       sillyTavernPresets?: SillyTavernPresetPack[];
       activeSillyTavernPresetId?: string | null;
+      useArkDefaultUI?: boolean;
     },
   ) => void;
   onResetDefault: () => void;
@@ -1308,6 +1309,7 @@ export const PresetView = memo(function PresetView({
       silent?: boolean;
       message?: string;
       modulesOverride?: PresetModule[];
+      useArkDefaultUI?: boolean;
     },
   ) => {
     const nextModulesToSave = options?.modulesOverride ?? modules;
@@ -1320,6 +1322,9 @@ export const PresetView = memo(function PresetView({
       exclusiveStyleMode,
       sillyTavernPresets: nextPacks,
       activeSillyTavernPresetId: nextActiveId,
+      ...(typeof options?.useArkDefaultUI === 'boolean'
+        ? { useArkDefaultUI: options.useArkDefaultUI }
+        : {}),
       silent: options?.silent,
       message: options?.message,
     });
@@ -1352,9 +1357,10 @@ export const PresetView = memo(function PresetView({
       clearArkPnpBackupBeforeSt();
       persistStPacks(stPacks, nextActiveId, {
         modulesOverride: restored.hadBackup ? restored.nextModules : undefined,
+        useArkDefaultUI: true,
         message: restored.hadBackup
-          ? `Đã tắt Preset SillyTavern "${target.name}" và khôi phục lại ${restored.restoredCount} mô-đun P&P Ark trước đó.`
-          : `Đã tắt Preset SillyTavern "${target.name}". Quay về chuỗi Ark Lite mặc định.`,
+          ? `Đã tắt Preset SillyTavern "${target.name}", khôi phục ${restored.restoredCount} mô-đun P&P Ark và tự bật lại thẻ giao diện mặc định của Ark.`
+          : `Đã tắt Preset SillyTavern "${target.name}". Quay về Ark Lite mặc định và tự bật lại thẻ giao diện Ark.`,
       });
       return;
     }
@@ -1376,12 +1382,11 @@ export const PresetView = memo(function PresetView({
     if (parallelAuto.enabledNow) {
       extraParts.push('tự bật Thẻ Tuyến Ngầm Song Song (ui_parallel_enabled)');
     }
+    extraParts.push('tự tắt thẻ giao diện mặc định Ark');
     persistStPacks(updatedPacks, nextActiveId, {
       modulesOverride: cleaned.nextModules,
-      message:
-        extraParts.length > 0
-          ? `Đã kích hoạt Preset "${target.name}" (${finalActiveItems} mục đang bật · ${extraParts.join(' · ')}).`
-          : `Đã kích hoạt Preset "${target.name}" (${finalActiveItems} mục đang bật).`,
+      useArkDefaultUI: false,
+      message: `Đã kích hoạt Preset "${target.name}" (${finalActiveItems} mục đang bật · ${extraParts.join(' · ')}).`,
     });
   };
 
@@ -1543,9 +1548,10 @@ export const PresetView = memo(function PresetView({
       clearArkPnpBackupBeforeSt();
       persistStPacks(nextPacks, nextActiveId, {
         modulesOverride: restored.hadBackup ? restored.nextModules : undefined,
+        useArkDefaultUI: true,
         message: restored.hadBackup
-          ? `Đã xóa Preset SillyTavern "${target?.name || 'Preset'}" và khôi phục lại các mô-đun P&P Ark trước đó.`
-          : `Đã xóa Preset SillyTavern "${target?.name || 'Preset'}".`,
+          ? `Đã xóa Preset SillyTavern "${target?.name || 'Preset'}", khôi phục các mô-đun P&P Ark và tự bật lại thẻ giao diện mặc định Ark.`
+          : `Đã xóa Preset SillyTavern "${target?.name || 'Preset'}" và tự bật lại thẻ giao diện mặc định Ark.`,
       });
       return;
     }
@@ -1637,7 +1643,8 @@ export const PresetView = memo(function PresetView({
       setStFilterMode('all');
       persistStPacks(nextPacks, finalPackId, {
         modulesOverride: cleaned.nextModules,
-        message: `Đã nạp & kích hoạt Preset SillyTavern "${incomingPack.name}" (${activeCount}/${totalCount} mục đang bật${embeddedRegexCount > 0 ? ` · +${embeddedRegexCount} rule Regex đi kèm` : ''}${cleaned.disabledCount > 0 ? ` · đã tự tắt ${cleaned.disabledCount} mô-đun P&P Ark cũ` : ''}).`,
+        useArkDefaultUI: false,
+        message: `Đã nạp & kích hoạt Preset SillyTavern "${incomingPack.name}" (${activeCount}/${totalCount} mục đang bật${embeddedRegexCount > 0 ? ` · +${embeddedRegexCount} rule Regex đi kèm` : ''}${cleaned.disabledCount > 0 ? ` · đã tự tắt ${cleaned.disabledCount} mô-đun P&P Ark cũ` : ''} · tự tắt thẻ giao diện mặc định Ark).`,
       });
       return true;
     }

@@ -30,26 +30,50 @@ export type StoryFateUiSegment =
 
 const SUPPORTED_STANDALONE_TYPES = new Set([
   'wechat',
+  'sms',
+  'qq',
+  'call',
+  'email',
+  'chat',
   'notification',
   'notify',
   'system',
   'alert',
+  'notice',
   'bank',
   'contract',
+  'document',
   'forum',
   'lkn',
   'long_khong',
   'weibo',
+  'trending',
+  'breaking',
+  'news',
+  'newspaper',
+  'moments',
+  'qzone',
   'dashboard',
   'stats',
   'backend',
+  'hau_dai',
   'tangyuan',
   'thangyuan',
+  'thang',
+  'thang_vien',
   'zhagao',
-  'news',
+  'cao',
+  'banh_ran',
   'novel',
   'novel_chapter',
   'manuscript',
+  'schedule',
+  'grade',
+  'medical',
+  'order',
+  'meeting',
+  'card',
+  'fate_ui',
 ]);
 
 const TECHNICAL_TAG_BLOCK_RE =
@@ -167,10 +191,10 @@ export function hasFateUiMarkup(raw: string): boolean {
   if (!raw) return false;
   if (
     /<\/?(?:fate_ui|novel_chapter)\b/i.test(raw) ||
-    /(?:^|\n)[ \t]*:::(?:wechat|notification|notify|bank|contract|forum|lkn|weibo|dashboard|tangyuan|thangyuan|zhagao|novel|novel_chapter|manuscript)\b/i.test(
-      raw,
-    ) ||
-    /(?<!:):::(?!:)[ \t]*system\b/i.test(raw)
+    new RegExp(
+      `(?:^|\\n)[ \\t]*(?<!:):::(?!:)[ \\t]*(?:${KNOWN_TRIPLE_COLON_TYPES_RE_SRC})\\b`,
+      'i',
+    ).test(raw)
   ) {
     return true;
   }

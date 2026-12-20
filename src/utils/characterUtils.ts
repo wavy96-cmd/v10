@@ -2666,10 +2666,14 @@ const STRICT_VI_SINGLE_COLOR_OR_NON_PERSON_RE =
 const STRICT_VI_NON_PERSON_PREFIX_RE =
   /^(?:nhóm\s+chat|group\s+chat|khung\s+chat|phòng\s+chat|đoạn\s+chat|kênh\s+chat|tin\s+nhắn|hộp\s+thư|thông\s+báo|điện\s+thoại|màn\s+hình|ứng\s+dụng|mạng\s+xã\s+hội|diễn\s+đàn|bình\s+luận|bài\s+đăng|bài\s+viết|cuộc\s+gọi|công\s+ty|tập\s+đoàn|tổ\s+chức|nhãn\s+hàng|thương\s+hiệu|sản\s+phẩm|thiết\s+kế|bộ\s+sưu\s+tập|bst\s+|mẫu\s+(?:giày|áo|váy|quần|thiết\s+kế)|đôi\s+giày|giày\s+|hãng\s+(?:đĩa|thu\s+âm|phim|nhạc|thời\s+trang|xe|giải\s+trí)|nhóm\s+(?:nhạc|bạn|kín|chung|riêng|thực\s+tập|idols?)|ban\s+(?:nhạc|tổ\s+chức|giám\s+khảo|quản\s+lý)|câu\s+lạc\s+bộ|clb\s+|hội\s+(?:nhóm|đồng|bạn|người)|đội\s+(?:ngũ|nhóm|hình)|ê[- ]?kíp|bộ\s+phận|phòng\s+ban|trụ\s+sở|chi\s+nhánh|đài\s+truyền\s+hình|tòa\s+soạn|tạp\s+chí|quán\s+|tiệm\s+|cà\s+phê\s+|phòng\s+|nhà\s+(?:hàng|nghỉ|ga|hát|thờ|riêng|tắm|bếp|vệ\s+sinh|xe|sách|thi\s+đấu|máy|xưởng|trọ|cửa|vệ)|khách\s+sạn|khu\s+(?:vực|phố|đô\s+thị|nghỉ\s+dưỡng|chợ|công\s+nghiệp|trung\s+tâm|vui\s+chơi|vip)|tòa\s+(?:nhà|tháp)|cao\s+ốc|căn\s+hộ|chung\s+cư|dinh\s+thự|tư\s+dinh|phủ\s+đệ|trang\s+viên|lâu\s+đài|cung\s+điện|biệt\s+thự|văn\s+phòng|công\s+viên|quảng\s+trường|bệnh\s+viện|phòng\s+khám|trường\s+(?:học|đại\s+học|cấp|trung\s+học|tiểu\s+học|mầm\s+non)|đại\s+học|học\s+viện|ký\s+túc\s+xá|sân\s+(?:bay|khấu|vận\s+động|thượng|chơi|tập|sau|trước)|bến\s+(?:xe|tàu|cảng)|trạm\s+|ga\s+(?:tàu|xe|metro)|bãi\s+(?:biển|đỗ\s+xe|cát)|bờ\s+biển|hòn\s+đảo|trung\s+tâm|siêu\s+thị|cửa\s+hàng|thư\s+viện|bảo\s+tàng|rạp\s+|quận\s+|phường\s+|xã\s+|huyện\s+|tỉnh\s+|thành\s+phố|phố\s+|ngõ\s+|hẻm\s+|đại\s+lộ|tầng\s+|sảnh\s+|hành\s+lang|ban\s+công|hậu\s+trường|khán\s+đài|hội\s+trường|đường\s+(?:phố|lớn|nhỏ|cao\s+tốc|mòn|quốc\s+lộ|nguyễn|lê|trần|hai\s+bà|đồng\s+khởi|nam\s+kỳ|võ\s+văn|điện\s+biên|cách\s+mạng|hùng\s+vương|trường\s+chinh|phạm\s+văn|hoàng\s+hoa|lý\s+thường|tôn\s+đức)|màu\s+|sắc\s+(?:đỏ|xanh|vàng|đen|trắng|hồng|tím|xám|nâu|cam|bạc)|tông\s+(?:màu|đỏ|xanh|vàng|đen|trắng|hồng|tím|xám|nâu|cam|lạnh|ấm|trầm|sáng)|bài\s+(?:hát|nhạc|rap|thơ|báo|viết|đăng|tập|thi)|ca\s+khúc|bản\s+(?:nhạc|tin|thu|demo|phối|remix|cover)|đĩa\s+(?:đơn|nhạc|than)|album\s+|playlist\s+|mv\s+|bộ\s+(?:phim|sưu\s+tập|truyện|đồ|ảnh)|phim\s+|tác\s+phẩm|cuốn\s+(?:sách|tiểu\s+thuyết|truyện|tạp\s+chí)|tiểu\s+thuyết|chương\s+trình|buổi\s+(?:diễn|tập|họp|tiệc|hẹn|phỏng\s+vấn|chụp|ghi\s+hình|biểu\s+diễn|lễ)|lễ\s+(?:trao\s+giải|hội|cưới|khai\s+mạc|ra\s+mắt)|giải\s+thưởng|sự\s+kiện|chiến\s+dịch|nhân\s+viên|phục\s+vụ|bảo\s+vệ|tài\s+xế|lễ\s+tân|thu\s+ngân|pha\s+chế|quản\s+lý|trợ\s+lý|phóng\s+viên|nhà\s+báo|cư\s+dân\s+mạng|người\s+(?:hâm\s+mộ|qua\s+đường|lạ|nền|phục\s+vụ|bảo\s+vệ|quản\s+lý|dẫn\s+chương\s+trình))\b/iu;
 
+// Monsters, beasts, bosses & non-human fantasy creatures that must NEVER be registered as NPC cards
+const STRICT_MONSTER_OR_CREATURE_NPC_RE =
+  /^(?:(?:một|hai|ba|vài|mấy|những|các|con|bầy|đàn|tên|gã|kẻ)\s+)*(?:quái\s*vật|quái\s*thú|yêu\s*thú|ma\s*thú|linh\s*thú|hung\s*thú|hải\s*thú|cự\s*thú|thần\s*thú|dị\s*thú|quái\s*nhân|tang\s*thi|xác\s*sống|thây\s*ma|cương\s*thi|vong\s*linh|oán\s*linh|ác\s*quỷ|ác\s*ma|tiểu\s*quỷ|slime|goblin|orc|troll|ogre|skeleton|zombie|ghoul|wyvern|griffin|golem|mimic|kraken|boss(?:\s+(?:ẩn|cuối|tầng|khu|phó\s*bản|\S+))?|(?:(?:hắc|bạch|huyết|kim|hỏa|lôi|băng|độc|ám|cự|độc\s*giác|hắc\s*ám|địa\s*ngục|thâm\s*uyên|lục|xích|thanh|hồng|tử)\s+(?:lang|hổ|báo|sư|xà|mãng|hùng|ưng|cưu|viên|chu|tích|long|thú|quái|trùng|nhện|rết|bọ\s*cạp|sói|gấu|rắn|cá\s*sấu|bò\s*cạp|dơi|quạ)))$/iu;
+
 // Generic unnamed filler / background NPC descriptors (without a real personal name).
-// Used to stop auto-extraction from registering transient extras like "Anh bảo vệ", "Cô lễ tân", "Người đàn ông lạ", "Tiểu nhị", "Waiter", etc.
+// Used to stop auto-extraction from registering transient extras or generic titles ("Anh bảo vệ", "Hộ vệ áo đen", "Lão nhân nón lá", "Chưởng quỹ tiệm đan", "Hắc y nhân", etc.)
 const STRICT_VI_UNNAMED_FILLER_ROLE_RE =
-  /^(?:(?:một|hai|ba|vài|mấy|những|các|nhóm|đám|bọn|tốp|vị|anh|chị|cô|cậu|chú|bác|ông|bà|em|gã|tên|kẻ|người|đứa|tay|thằng|con|nữ|nam)\s+){0,2}(?:nhân\s+viên(?:\s+(?:lễ\s+tân|phục\s+vụ|bán\s+hàng|thu\s+ngân|pha\s+chế|bảo\s+vệ|hậu\s+trường|kỹ\s+thuật|trường\s+quay|an\s+ninh|vệ\s+sinh|giao\s+hàng|văn\s+phòng|quán|tiệm|khách\s+sạn))?|phục\s+vụ(?:\s+bàn)?|bồi\s+bàn|bảo\s+vệ|vệ\s+sĩ|an\s+ninh|tài\s+xế(?:\s+(?:taxi|xe\s+ôm|công\s+nghệ|riêng))?|lái\s+xe|lễ\s+tân|thu\s+ngân|pha\s+chế|barista|tiếp\s+tân|bán\s+hàng|chủ\s+(?:quán|tiệm|nhà\s+hàng|khách\s+sạn|sạp|xe)|quản\s+lý(?:\s+(?:quán|tiệm|nhà\s+hàng|khách\s+sạn|tầng|khu\s+vực))?|trợ\s+lý(?:\s+(?:trường\s+quay|hậu\s+trường|đạo\s+diễn|sản\s+xuất))?|kỹ\s+thuật\s+viên|chuyên\s+viên(?:\s+(?:trang\s+điểm|âm\s+thanh|ánh\s+sáng))?|thợ\s+(?:trang\s+điểm|làm\s+tóc|chụp\s+ảnh|quay\s+phim|sửa\s+xe|mộc|rèn)|quay\s+phim|nhiếp\s+ảnh\s+gia|phóng\s+viên|nhà\s+báo|bác\s+sĩ(?:\s+trực)?|y\s+tá(?:\s+trực)?|dược\s+sĩ|cảnh\s+sát(?:\s+giao\s+thông)?|công\s+an|lính\s+(?:canh|gác|đánh\s+thuê|lác|tuần)|thị\s+vệ|hộ\s+vệ|quân\s+lính|tiểu\s+nhị|chưởng\s+quỹ|nha\s+hoàn|cung\s+nữ|thái\s+giám|đệ\s+tử(?:\s+(?:ngoại\s+môn|nội\s+môn|gác\s+cổng|tuần\s+tra))?|khách\s+(?:hàng|qua\s+đường|mời|trọ|lạ|uống\s+nước|du\s+lịch|vãng\s+lai)|người\s+(?:lạ(?:\s+mặt)?|qua\s+đường|nền|xem|hâm\s+mộ|đưa\s+thư|giao\s+hàng|bán\s+hàng|đàn\s+ông(?:\s+(?:lạ|trung\s+niên|áo\s+\S+|cao\s+lớn|đội\s+\S+))?|phụ\s+nữ(?:\s+(?:lạ|trung\s+niên|áo\s+\S+))?)|đàn\s+ông(?:\s+(?:lạ(?:\s+mặt)?|trung\s+niên|áo\s+\S+))?|phụ\s+nữ(?:\s+(?:lạ(?:\s+mặt)?|trung\s+niên|áo\s+\S+))?|cô\s+gái(?:\s+(?:lạ(?:\s+mặt)?|tóc\s+\S+|áo\s+\S+|trẻ))?|chàng\s+trai(?:\s+(?:lạ(?:\s+mặt)?|tóc\s+\S+|áo\s+\S+|trẻ))?|thanh\s+niên(?:\s+(?:lạ(?:\s+mặt)?|tóc\s+\S+|áo\s+\S+))?|thiếu\s+niên(?:\s+lạ)?|thiếu\s+nữ(?:\s+lạ)?|ông\s+lão|bà\s+lão|lạ\s+mặt|quần\s+chúng|khán\s+giả|cư\s+dân\s+mạng|bóng\s+người|giọng\s+nói(?:\s+lạ)?|waiter|waitress|bartender|receptionist|cashier|security(?:\s+guard)?|guard|driver|taxi\s+driver|delivery(?:\s+man|\s+person)?|stranger|passerby|bystander|crowd|staff(?:\s+member)?|crew(?:\s+member)?|assistant|manager|director|producer|stylist|makeup\s+artist|photographer|reporter|journalist|doctor|nurse|officer|police(?:\s+officer)?|soldier|servant|maid|customer|guest)$/iu;
+  /^(?:(?:một|hai|ba|vài|mấy|những|các|nhóm|đám|bọn|tốp|vị|anh|chị|cô|cậu|chú|bác|ông|bà|em|gã|tên|kẻ|người|đứa|tay|thằng|con|nữ|nam)\s+){0,2}(?:(?:hắc|bạch|thanh|hồng|lam|tử|hoàng|lục)\s+(?:y|bào)\s+nhân|nhân\s+viên(?:\s+(?:lễ\s+tân|phục\s+vụ|bán\s+hàng|thu\s+ngân|pha\s+chế|bảo\s+vệ|hậu\s+trường|kỹ\s+thuật|trường\s+quay|an\s+ninh|vệ\s+sinh|giao\s+hàng|văn\s+phòng|quán|tiệm|khách\s+sạn))?|phục\s+vụ(?:\s+bàn)?|bồi\s+bàn|bảo\s+vệ(?:\s+(?:áo\s+\S+|ca\s+\S+|trực|cổng))?|vệ\s+sĩ(?:\s+(?:áo\s+\S+|riêng))?|an\s+ninh|tài\s+xế(?:\s+(?:taxi|xe\s+ôm|công\s+nghệ|riêng))?|lái\s+xe|lễ\s+tân|thu\s+ngân|pha\s+chế|barista|tiếp\s+tân|bán\s+hàng|chủ\s+(?:quán|tiệm|nhà\s+hàng|khách\s+sạn|sạp|xe)(?:\s+\S+){0,2}|quản\s+lý(?:\s+(?:quán|tiệm|nhà\s+hàng|khách\s+sạn|tầng|khu\s+vực))?|trợ\s+lý(?:\s+(?:trường\s+quay|hậu\s+trường|đạo\s+diễn|sản\s+xuất))?|kỹ\s+thuật\s+viên|chuyên\s+viên(?:\s+(?:trang\s+điểm|âm\s+thanh|ánh\s+sáng))?|thợ\s+(?:trang\s+điểm|làm\s+tóc|chụp\s+ảnh|quay\s+phim|sửa\s+xe|mộc|rèn)|quay\s+phim|nhiếp\s+ảnh\s+gia|phóng\s+viên|nhà\s+báo|bác\s+sĩ(?:\s+trực)?|y\s+tá(?:\s+trực)?|dược\s+sĩ|cảnh\s+sát(?:\s+giao\s+thông)?|công\s+an|lính\s+(?:canh|gác|đánh\s+thuê|lác|tuần)(?:\s+\S+)?|thị\s+vệ(?:\s+(?:áo\s+\S+|cung|gác|tuần))?|hộ\s+vệ(?:\s+(?:áo\s+\S+|trực|lạ|bí\s+ẩn))?|ám\s+vệ(?:\s+\S+)?|quân\s+lính|tiểu\s+nhị|chưởng\s+quỹ(?:\s+(?:tiệm|quán|lầu|các)\s+\S+)?|nha\s+hoàn|cung\s+nữ|thái\s+giám|đệ\s+tử(?:\s+(?:ngoại\s+môn|nội\s+môn|gác\s+cổng|tuần\s+tra|giữ\s+cửa))?|khách\s+(?:hàng|qua\s+đường|mời|trọ|lạ|uống\s+nước|du\s+lịch|vãng\s+lai)|người\s+(?:lạ(?:\s+mặt)?|qua\s+đường|nền|xem|hâm\s+mộ|đưa\s+thư|giao\s+hàng|bán\s+hàng|đàn\s+ông(?:\s+(?:lạ|trung\s+niên|áo\s+\S+|cao\s+lớn|đội\s+\S+))?|phụ\s+nữ(?:\s+(?:lạ|trung\s+niên|áo\s+\S+))?)|đàn\s+ông(?:\s+(?:lạ(?:\s+mặt)?|trung\s+niên|áo\s+\S+))?|phụ\s+nữ(?:\s+(?:lạ(?:\s+mặt)?|trung\s+niên|áo\s+\S+))?|cô\s+gái(?:\s+(?:lạ(?:\s+mặt)?|tóc\s+\S+|áo\s+\S+|trẻ))?|chàng\s+trai(?:\s+(?:lạ(?:\s+mặt)?|tóc\s+\S+|áo\s+\S+|trẻ))?|thanh\s+niên(?:\s+(?:lạ(?:\s+mặt)?|tóc\s+\S+|áo\s+\S+))?|thiếu\s+niên(?:\s+lạ)?|thiếu\s+nữ(?:\s+lạ)?|(?:lão\s+nhân|lão\s+giả|ông\s+lão|bà\s+lão)(?:\s+(?:nón\s+\S+|áo\s+\S+|tóc\s+\S+|râu\s+\S+|lạ(?:\s+mặt)?|bí\s+ẩn|vô\s+danh|gác\s+\S+|chống\s+\S+))?|lạ\s+mặt|quần\s+chúng|khán\s+giả|cư\s+dân\s+mạng|bóng\s+người|giọng\s+nói(?:\s+lạ)?|waiter|waitress|bartender|receptionist|cashier|security(?:\s+guard)?|guard|driver|taxi\s+driver|delivery(?:\s+man|\s+person)?|stranger|passerby|bystander|crowd|staff(?:\s+member)?|crew(?:\s+member)?|assistant|manager|director|producer|stylist|makeup\s+artist|photographer|reporter|journalist|doctor|nurse|officer|police(?:\s+officer)?|soldier|servant|maid|customer|guest)$/iu;
 
 export function isGenericUnnamedFillerNpcName(
   rawName: string,
@@ -2684,15 +2688,22 @@ export function isGenericUnnamedFillerNpcName(
   if (!key) return true;
   if (allowedKnownKeys && allowedKnownKeys.has(key)) return false;
   if (lookupKnownCelebrityProfile(cleaned)) return false;
-  return STRICT_VI_UNNAMED_FILLER_ROLE_RE.test(cleaned);
+  return (
+    STRICT_VI_UNNAMED_FILLER_ROLE_RE.test(cleaned) ||
+    STRICT_MONSTER_OR_CREATURE_NPC_RE.test(cleaned)
+  );
 }
 
-// Explicit real character designations (person head + distinguishing modifier, e.g. "Lão nhân nón lá", "Chưởng quỹ tiệm đan", "Hộ vệ áo đen", "Trưởng lão Huyền Thanh", "Sư tỷ Thanh Hà")
+// Explicit titled character designations requiring a real capitalized proper name (e.g. "Trưởng lão Huyền Thanh", "Sư tỷ Thanh Hà")
+// Generic clothing/appearance titles without proper names ("Lão nhân nón lá", "Hộ vệ áo đen", "Chưởng quỹ tiệm đan") are strictly rejected.
 const EXPLICIT_CHARACTER_HEAD_RE =
-  /^(?:lão\s+nhân|ông\s+lão|bà\s+lão|lão\s+giả|lão\s+tổ|lão\s+ma|lão\s+đạo|chưởng\s+quỹ|chủ\s+tiệm|chủ\s+quán|chủ\s+sạp|hộ\s+vệ|thị\s+vệ|ám\s+vệ|trưởng\s+lão|đại\s+trưởng\s+lão|nhị\s+trưởng\s+lão|tam\s+trưởng\s+lão|chưởng\s+môn|tông\s+chủ|môn\s+chủ|cung\s+chủ|các\s+chủ|lâu\s+chủ|điện\s+chủ|phong\s+chủ|đảo\s+chủ|thành\s+chủ|trang\s+chủ|bang\s+chủ|giáo\s+chủ|cốc\s+chủ|động\s+chủ|sư\s+tôn|sư\s+phụ|sư\s+huynh|sư\s+tỷ|sư\s+muội|sư\s+đệ|sư\s+thúc|sư\s+bá|đại\s+sư\s+huynh|đại\s+sư\s+tỷ|đạo\s+hữu|đạo\s+trưởng|tiền\s+bối|cao\s+nhân|kiếm\s+khách|đao\s+khách|đạo\s+sĩ|đan\s+sư|luyện\s+đan\s+sư|luyện\s+khí\s+sư|trận\s+pháp\s+sư|phù\s+sư|nữ\s+tu|nam\s+tu|tán\s+tu|ma\s+tu|yêu\s+tu|kiếm\s+tu|tiên\s+tử|thánh\s+nữ|thánh\s+tử|công\s+tử|tiểu\s+thư|thiếu\s+chủ|thiếu\s+gia|đại\s+hiệp|nữ\s+hiệp|hắc\s+y\s+nhân|bạch\s+y\s+nhân|hắc\s+bào\s+nhân|thanh\s+y\s+nhân|hồng\s+y\s+nhân|tiểu\s+đạo\s+đồng|đạo\s+đồng|dược\s+đồng|kiếm\s+đồng|thương\s+nhân|hành\s+thương)\s+([\p{L}][\p{L}\s-]{1,28})$/iu;
+  /^(?:lão\s+nhân|ông\s+lão|bà\s+lão|lão\s+giả|lão\s+tổ|chưởng\s+quỹ|hộ\s+vệ|thị\s+vệ|trưởng\s+lão|đại\s+trưởng\s+lão|nhị\s+trưởng\s+lão|tam\s+trưởng\s+lão|chưởng\s+môn|tông\s+chủ|môn\s+chủ|cung\s+chủ|các\s+chủ|lâu\s+chủ|điện\s+chủ|phong\s+chủ|đảo\s+chủ|thành\s+chủ|trang\s+chủ|bang\s+chủ|giáo\s+chủ|cốc\s+chủ|động\s+chủ|sư\s+tôn|sư\s+phụ|sư\s+huynh|sư\s+tỷ|sư\s+muội|sư\s+đệ|sư\s+thúc|sư\s+bá|đại\s+sư\s+huynh|đại\s+sư\s+tỷ|đạo\s+hữu|đạo\s+trưởng|tiền\s+bối|đan\s+sư|luyện\s+đan\s+sư|luyện\s+khí\s+sư|tiên\s+tử|thánh\s+nữ|thánh\s+tử|công\s+tử|tiểu\s+thư|thiếu\s+chủ|thiếu\s+gia|đại\s+hiệp|nữ\s+hiệp|thuyền\s+trưởng|đô\s+đốc|bác\s+sĩ)\s+([\p{Lu}][\p{Ll}'’-]{1,18}(?:\s+[\p{Lu}][\p{Ll}'’-]{1,18}){0,2})$/u;
+
+const DESCRIPTIVE_NON_PROPER_TAIL_RE =
+  /^(?:áo|nón|mũ|khăn|tóc|râu|mặt|mắt|tay|tiệm|quán|lầu|cửa|cổng|lạ|bí|ẩn|vô|trực|tuần|gác|ngoại|nội|qua|vãng|đen|trắng|xanh|đỏ|vàng|bạc|tím|xám|nâu|hồng|mới|cũ|già|trẻ)$/iu;
 
 const EXPLICIT_CHARACTER_SUFFIX_TITLE_RE =
-  /^([\p{L}][\p{L}\s-]{1,20})\s+(?:chân\s+nhân|đạo\s+trưởng|đạo\s+nhân|trưởng\s+lão|chưởng\s+môn|chưởng\s+quỹ|tiền\s+bối|đạo\s+hữu|sư\s+tôn|sư\s+phụ|sư\s+huynh|sư\s+tỷ|sư\s+muội|sư\s+đệ|tiên\s+tử|công\s+tử|tiểu\s+thư|thiếu\s+chủ|tông\s+chủ|cung\s+chủ|lão\s+tổ|lão\s+quái|lão\s+nhân|đại\s+hiệp|nữ\s+hiệp)$/iu;
+  /^([\p{Lu}][\p{Ll}'’-]{1,18}(?:\s+[\p{Lu}][\p{Ll}'’-]{1,18}){0,2})\s+(?:chân\s+nhân|đạo\s+trưởng|đạo\s+nhân|trưởng\s+lão|chưởng\s+môn|chưởng\s+quỹ|tiền\s+bối|đạo\s+hữu|sư\s+tôn|sư\s+phụ|sư\s+huynh|sư\s+tỷ|sư\s+muội|sư\s+đệ|tiên\s+tử|công\s+tử|tiểu\s+thư|thiếu\s+chủ|tông\s+chủ|cung\s+chủ|lão\s+tổ|lão\s+nhân|đại\s+hiệp|nữ\s+hiệp)$/u;
 
 export function isExplicitCharacterDesignation(rawName: string): boolean {
   const cleaned = String(rawName || '')
@@ -2703,17 +2714,33 @@ export function isExplicitCharacterDesignation(rawName: string): boolean {
   const words = cleaned.split(/\s+/).filter(Boolean);
   if (words.length < 2 || words.length > 5) return false;
   if (STRICT_VI_NON_NAME_TOKEN_RE.test(cleaned)) return false;
+  if (
+    STRICT_VI_UNNAMED_FILLER_ROLE_RE.test(cleaned) ||
+    STRICT_MONSTER_OR_CREATURE_NPC_RE.test(cleaned)
+  ) {
+    return false;
+  }
   if (STRICT_NON_PERSON_SUBSTRING_RE.test(normalizeCharacterKey(cleaned))) {
     return false;
   }
-  if (EXPLICIT_CHARACTER_HEAD_RE.test(cleaned)) {
-    return true;
+  const headMatch = cleaned.match(EXPLICIT_CHARACTER_HEAD_RE);
+  if (headMatch && headMatch[1]) {
+    const tailWords = headMatch[1].trim().split(/\s+/).filter(Boolean);
+    if (
+      tailWords.length > 0 &&
+      !tailWords.some((w) => DESCRIPTIVE_NON_PROPER_TAIL_RE.test(w))
+    ) {
+      return true;
+    }
+    return false;
   }
   const suffixMatch = cleaned.match(EXPLICIT_CHARACTER_SUFFIX_TITLE_RE);
   if (suffixMatch && suffixMatch[1]) {
     const prefixNorm = normalizeCharacterKey(suffixMatch[1]);
+    const prefixWords = suffixMatch[1].trim().split(/\s+/).filter(Boolean);
     if (
       prefixNorm &&
+      !prefixWords.some((w) => DESCRIPTIVE_NON_PROPER_TAIL_RE.test(w)) &&
       !XIANXIA_NON_PERSON_EXACT_KEYS.has(prefixNorm) &&
       !XIANXIA_REALM_OR_STAGE_RE.test(suffixMatch[1])
     ) {
@@ -5633,13 +5660,14 @@ export function sanitizeCharacterName(
     return null;
   }
 
-  // Hard reject blatantly non-person entities (including Xianxia realms/places/items/pills/talismans/techniques),
-  // lyrics, slang & short exclamations even before whitelist
-  // (protects against dirty companion rosters & legacy saves containing items like "Linh Đan", "Luyện Khí", "Ngu Nè")
+  // Hard reject blatantly non-person entities (monsters/beasts, Xianxia realms/places/items/pills/talismans/techniques),
+  // generic unnamed roles without proper names, lyrics, slang & short exclamations even before whitelist
   if (
     JUNK_EXACT_PHRASES.has(key) ||
     STRICT_NON_PERSON_SUBSTRING_RE.test(key) ||
+    STRICT_MONSTER_OR_CREATURE_NPC_RE.test(name) ||
     (!isExplicitDesignation && STRICT_VI_NON_PERSON_PREFIX_RE.test(name)) ||
+    (!isExplicitDesignation && STRICT_VI_UNNAMED_FILLER_ROLE_RE.test(name)) ||
     STRICT_VI_COMPASS_OR_GEO_EXACT_RE.test(name) ||
     STRICT_VI_NON_NAME_TOKEN_RE.test(name) ||
     isLyricOrExclamationJunkName(name) ||
@@ -8567,8 +8595,7 @@ export function evaluateCharacterSceneEngagement(
   const hasPersonalAddressing = personalPronounOrHonorificHits > 0;
   const isPassiveBackgroundOnly =
     !hasDialogueOrInteraction &&
-    !hasRoleIntroduction &&
-    (passiveHits > 0 || presence.directCount <= 1);
+    (passiveHits > 0 || presence.directCount <= 1 || !hasRoleIntroduction);
 
   // Require real narrative/speaker presence outside quoted speech so stray lyric/dialogue/item/place words never spawn NPCs
   const hasRealSceneAnchor =
@@ -8580,25 +8607,23 @@ export function evaluateCharacterSceneEngagement(
     hasPersonalAddressing ||
     Boolean(lookupKnownCelebrityProfile(cleanName));
 
+  // Strictly forbid fleeting mentions with zero direct interaction from auto-creating NPCs
   const qualifiesAsNewNpc =
     (speakerColonHits >= 1 && presence.directCount >= 1) ||
     (hasRealSceneAnchor &&
       hasDialogueOrInteraction &&
-      (hasPersonNameCue || presence.directCount >= 2 || hasRoleIntroduction)) ||
-    (hasRealSceneAnchor &&
-      hasPersonNameCue &&
-      hasRoleIntroduction &&
-      !isPassiveBackgroundOnly);
+      (hasPersonNameCue || presence.directCount >= 2));
 
   const engagementScore =
     (mentionedByUser && hasRealSceneAnchor && hasDialogueOrInteraction ? 6 : 0) +
     speakerColonHits * 6 +
     dialogueOrInteractionHits * 4 +
-    roleIntroHits * 4 +
+    roleIntroHits * 3 +
     personalPronounOrHonorificHits * 2 +
     (hasPersonNameCue ? 2 : 0) +
     Math.min(4, presence.directCount) -
     objectOrPlaceContextHits * 5 -
+    (!hasDialogueOrInteraction ? 6 : 0) -
     (isPassiveBackgroundOnly ? 6 : 0);
 
   return {

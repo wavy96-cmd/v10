@@ -54,6 +54,7 @@ import {
   deriveReferenceComparisonPromptPatch,
   hasAnyCharacterIdentityLock,
   resolveModelForTask,
+  type SynthesizedNpcCardProfile,
 } from '../utils/api';
 import {
   buildOnlineCharacterKeySet,
@@ -112,6 +113,11 @@ interface PortraitBankPanelProps {
   ) => void;
   onSyncFromCompanion: () => void;
   onCleanJunkPortraits: () => void;
+  onSynthesizeNpcCardProfile?: (npcName: string) => Promise<{
+    ok: boolean;
+    profile?: SynthesizedNpcCardProfile;
+    error?: string;
+  }>;
   onAutoFillAppearances: () => void;
   onRefreshPortraitAppearance: (portraitId: string, force?: boolean) => void;
   onGeneratePortrait: (portraitId: string) => void;
@@ -175,6 +181,7 @@ export function PortraitBankPanel({
   onUpdatePortraitBank,
   onSyncFromCompanion,
   onCleanJunkPortraits,
+  onSynthesizeNpcCardProfile,
   onAutoFillAppearances,
   onRefreshPortraitAppearance,
   onGeneratePortrait,
@@ -205,22 +212,32 @@ export function PortraitBankPanel({
   const [newRole, setNewRole] = useState('');
   const [newAge, setNewAge] = useState('');
   const [newBirthday, setNewBirthday] = useState('');
+  const [newSkillsAndLevel, setNewSkillsAndLevel] = useState('');
   const [newFashionStyle, setNewFashionStyle] = useState('');
   const [newAppearance, setNewAppearance] = useState('');
   const [newPersonality, setNewPersonality] = useState('');
   const [newRelationships, setNewRelationships] = useState('');
+  const [newInteractionSummary, setNewInteractionSummary] = useState('');
   const [newSignature, setNewSignature] = useState('');
   const [newCurrentLocation, setNewCurrentLocation] = useState('');
   const [newPrivateSecret, setNewPrivateSecret] = useState('');
+  const [newContextSnippet, setNewContextSnippet] = useState('');
+  const [isSynthesizingNpc, setIsSynthesizingNpc] = useState(false);
+  const [synthFeedback, setSynthFeedback] = useState<{
+    type: 'ok' | 'warn' | 'err';
+    text: string;
+  } | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editRole, setEditRole] = useState('');
   const [editAge, setEditAge] = useState('');
   const [editBirthday, setEditBirthday] = useState('');
+  const [editSkillsAndLevel, setEditSkillsAndLevel] = useState('');
   const [editFashionStyle, setEditFashionStyle] = useState('');
   const [editAppearance, setEditAppearance] = useState('');
   const [editPersonality, setEditPersonality] = useState('');
   const [editRelationships, setEditRelationships] = useState('');
+  const [editInteractionSummary, setEditInteractionSummary] = useState('');
   const [editSignature, setEditSignature] = useState('');
   const [editCurrentLocation, setEditCurrentLocation] = useState('');
   const [editPrivateSecret, setEditPrivateSecret] = useState('');
@@ -533,25 +550,86 @@ export function PortraitBankPanel({
     [onlineCharacterNames],
   );
 
+  const handleAiSynthesizeNewNpc = async () => {
+    const targetName = newName.trim();
+    if (!targetName || !onSynthesizeNpcCardProfile || isSynthesizingNpc) return;
+    setIsSynthesizingNpc(true);
+    setSynthFeedback(null);
+    try {
+      const res = await onSynthesizeNpcCardProfile(targetName);
+      if (!res.ok || !res.profile) {
+        setSynthFeedback({
+          type: 'err',
+          text: res.error || 'Không thể tổng hợp hồ sơ NPC từ truyện.',
+        });
+        return;
+      }
+      const p = res.profile;
+      if (p.canonicalName) setNewName(p.canonicalName);
+      if (p.role) setNewRole(p.role);
+      if (p.age) setNewAge(p.age);
+      if (p.birthday) setNewBirthday(p.birthday);
+      if (p.skillsAndLevel) setNewSkillsAndLevel(p.skillsAndLevel);
+      if (p.fashionStyle) setNewFashionStyle(p.fashionStyle);
+      if (p.appearance) setNewAppearance(p.appearance);
+      if (p.personality) setNewPersonality(p.personality);
+      if (p.relationships) setNewRelationships(p.relationships);
+      if (p.interactionSummary) setNewInteractionSummary(p.interactionSummary);
+      if (p.signature) setNewSignature(p.signature);
+      if (p.currentLocation) setNewCurrentLocation(p.currentLocation);
+      if (p.privateSecret) setNewPrivateSecret(p.privateSecret);
+      if (p.contextSnippet) setNewContextSnippet(p.contextSnippet);
+
+      if (p.foundInStory) {
+        const modeLabel =
+          p.sourceMode === 'ai' ? 'AI tổng hợp' : 'Trích xuất cục bộ';
+        setSynthFeedback({
+          type: 'ok',
+          text: `${modeLabel} xong hồ sơ "${p.canonicalName}" từ ${p.evidenceCount} mảnh lịch sử/ký ức. Kiểm tra rồi bấm "Lưu nhân vật".`,
+        });
+      } else {
+        setSynthFeedback({
+          type: 'warn',
+          text: `Chưa thấy "${targetName}" xuất hiện trong lịch sử truyện hoặc kho ký ức — đã điền khung gợi ý để bạn bổ sung trước khi lưu.`,
+        });
+      }
+    } catch (err) {
+      setSynthFeedback({
+        type: 'err',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Lỗi khi gọi AI tổng hợp hồ sơ NPC.',
+      });
+    } finally {
+      setIsSynthesizingNpc(false);
+    }
+  };
+
   const handleAddCharacter = () => {
     const name = newName.trim();
     if (!name) return;
     const nowTs = Date.now();
     const manualAge = newAge.trim();
     const manualBirth = newBirthday.trim();
+    const manualSkills = newSkillsAndLevel.trim();
     const manualFashion = newFashionStyle.trim();
     const manualApp = newAppearance.trim();
     const manualPers = newPersonality.trim();
     const manualRel = newRelationships.trim();
+    const manualInteraction = newInteractionSummary.trim();
     const manualSig = newSignature.trim();
     const manualLocation = newCurrentLocation.trim();
     const manualSecret = newPrivateSecret.trim();
+    const manualSnippet = newContextSnippet.trim();
     const hasManualVivid = Boolean(
       manualAge ||
         manualBirth ||
+        manualSkills ||
         manualFashion ||
         manualPers ||
         manualRel ||
+        manualInteraction ||
         manualSig ||
         manualLocation ||
         manualSecret,
@@ -571,13 +649,16 @@ export function PortraitBankPanel({
       role: newRole.trim() || celeb?.role || 'NPC',
       ...(finalAge ? { age: finalAge } : {}),
       ...(finalBirthday ? { birthday: finalBirthday } : {}),
+      ...(manualSkills ? { skillsAndLevel: manualSkills } : {}),
       ...(finalFashion ? { fashionStyle: finalFashion } : {}),
       appearance: manualApp || celeb?.appearance || '',
       ...(finalPersonality ? { personality: finalPersonality } : {}),
       ...(finalRelationships ? { relationships: finalRelationships } : {}),
+      ...(manualInteraction ? { interactionSummary: manualInteraction } : {}),
       ...(finalSignature ? { signature: finalSignature } : {}),
       ...(manualLocation ? { currentLocation: manualLocation } : {}),
       ...(manualSecret ? { privateSecret: manualSecret } : {}),
+      ...(manualSnippet ? { contextSnippet: manualSnippet } : {}),
       appearanceManual: Boolean(manualApp),
       profileManual: hasManualVivid,
       isMc: false,
@@ -592,15 +673,19 @@ export function PortraitBankPanel({
     setNewRole('');
     setNewAge('');
     setNewBirthday('');
+    setNewSkillsAndLevel('');
     setNewFashionStyle('');
     setNewAppearance('');
     setNewPersonality('');
     setNewRelationships('');
+    setNewInteractionSummary('');
     setNewSignature('');
     setNewCurrentLocation('');
     setNewPrivateSecret('');
+    setNewContextSnippet('');
+    setSynthFeedback(null);
     setShowAddForm(false);
-    if (!manualApp && !hasManualVivid) {
+    if (!manualApp && !hasManualVivid && !manualSnippet) {
       window.setTimeout(() => {
         onRefreshPortraitAppearance(createdId, false);
       }, 40);
@@ -613,10 +698,12 @@ export function PortraitBankPanel({
     setEditRole(String(p.role ?? ''));
     setEditAge(String(p.age ?? ''));
     setEditBirthday(String(p.birthday ?? ''));
+    setEditSkillsAndLevel(String(p.skillsAndLevel ?? ''));
     setEditFashionStyle(String(p.fashionStyle ?? ''));
     setEditAppearance(String(p.appearance ?? ''));
     setEditPersonality(String(p.personality ?? ''));
     setEditRelationships(String(p.relationships ?? ''));
+    setEditInteractionSummary(String(p.interactionSummary ?? ''));
     setEditSignature(String(p.signature ?? ''));
     setEditCurrentLocation(String(p.currentLocation ?? ''));
     setEditPrivateSecret(String(p.privateSecret ?? ''));
@@ -635,10 +722,12 @@ export function PortraitBankPanel({
     if (!name) return;
     const trimmedAge = editAge.trim();
     const trimmedBirth = editBirthday.trim();
+    const trimmedSkills = editSkillsAndLevel.trim();
     const trimmedFashion = editFashionStyle.trim();
     const trimmedApp = editAppearance.trim();
     const trimmedPers = editPersonality.trim();
     const trimmedRel = editRelationships.trim();
+    const trimmedInteraction = editInteractionSummary.trim();
     const trimmedSig = editSignature.trim();
     const trimmedLocation = editCurrentLocation.trim();
     const trimmedSecret = editPrivateSecret.trim();
@@ -671,18 +760,22 @@ export function PortraitBankPanel({
         const vividChanged =
           trimmedAge !== (p.age || '').trim() ||
           trimmedBirth !== (p.birthday || '').trim() ||
+          trimmedSkills !== (p.skillsAndLevel || '').trim() ||
           trimmedFashion !== (p.fashionStyle || '').trim() ||
           trimmedPers !== (p.personality || '').trim() ||
           trimmedRel !== (p.relationships || '').trim() ||
+          trimmedInteraction !== (p.interactionSummary || '').trim() ||
           trimmedSig !== (p.signature || '').trim() ||
           trimmedLocation !== (p.currentLocation || '').trim() ||
           trimmedSecret !== (p.privateSecret || '').trim();
         const hasAnyVivid = Boolean(
           trimmedAge ||
             trimmedBirth ||
+            trimmedSkills ||
             trimmedFashion ||
             trimmedPers ||
             trimmedRel ||
+            trimmedInteraction ||
             trimmedSig ||
             trimmedLocation ||
             trimmedSecret,
@@ -697,10 +790,12 @@ export function PortraitBankPanel({
           role: editRole.trim(),
           age: trimmedAge || undefined,
           birthday: trimmedBirth || undefined,
+          skillsAndLevel: trimmedSkills || undefined,
           fashionStyle: trimmedFashion || undefined,
           appearance: trimmedApp,
           personality: trimmedPers || undefined,
           relationships: trimmedRel || undefined,
+          interactionSummary: trimmedInteraction || undefined,
           signature: trimmedSig || undefined,
           currentLocation: trimmedLocation || undefined,
           privateSecret: trimmedSecret || undefined,
@@ -1315,15 +1410,53 @@ export function PortraitBankPanel({
       {/* Add Character Form */}
       {showAddForm && (
         <div className="space-y-2 rounded-xl bg-[#111b2c]/90 p-3.5 ring-1 ring-inset ring-emerald-400/28">
-          <div className="text-xs font-semibold text-emerald-200">
-            Thêm nhân vật / NPC vào thư viện ảnh
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-emerald-200">
+              Thêm nhân vật / NPC vào thư viện ảnh
+            </div>
+            {onSynthesizeNpcCardProfile && (
+              <button
+                type="button"
+                disabled={!newName.trim() || isSynthesizingNpc}
+                onClick={() => void handleAiSynthesizeNewNpc()}
+                title="Chỉ cần nhập tên NPC rồi bấm để AI tự rà lịch sử truyện & kho ký ức, điền sẵn toàn bộ hồ sơ thẻ NPC"
+                className="inline-flex min-h-[28px] items-center gap-1.5 rounded-lg bg-sky-500/18 px-2.5 text-[11px] font-semibold text-sky-100 ring-1 ring-inset ring-sky-400/35 transition-colors hover:bg-sky-500/28 disabled:opacity-45"
+              >
+                {isSynthesizingNpc ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-300" />
+                ) : (
+                  <Wand2 className="h-3.5 w-3.5 text-sky-300" />
+                )}
+                <span>
+                  {isSynthesizingNpc
+                    ? 'Đang rà truyện & tổng hợp...'
+                    : 'AI tự tổng hợp hồ sơ'}
+                </span>
+              </button>
+            )}
           </div>
+          {synthFeedback && (
+            <div
+              className={`rounded-lg px-2.5 py-1.5 text-[11px] leading-snug ring-1 ring-inset ${
+                synthFeedback.type === 'ok'
+                  ? 'bg-emerald-500/12 text-emerald-100 ring-emerald-400/30'
+                  : synthFeedback.type === 'warn'
+                    ? 'bg-amber-500/12 text-amber-100 ring-amber-400/30'
+                    : 'bg-rose-500/12 text-rose-100 ring-rose-400/30'
+              }`}
+            >
+              {synthFeedback.text}
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <input
               type="text"
               value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="Tên nhân vật / NPC (bắt buộc)..."
+              onChange={(e) => {
+                setNewName(e.target.value);
+                if (synthFeedback) setSynthFeedback(null);
+              }}
+              placeholder="Tên nhân vật / NPC (nhập tên rồi bấm AI tự tổng hợp)..."
               className="min-h-[36px] rounded-xl border border-white/[0.09] bg-[#0e1625]/85 px-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/75 focus:outline-none focus:ring-2 focus:ring-sky-400/20"
             />
             <input
@@ -1350,6 +1483,13 @@ export function PortraitBankPanel({
               className="min-h-[34px] rounded-xl border border-white/[0.09] bg-[#0e1625]/85 px-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/75 focus:outline-none focus:ring-2 focus:ring-sky-400/20"
             />
           </div>
+          <input
+            type="text"
+            value={newSkillsAndLevel}
+            onChange={(e) => setNewSkillsAndLevel(e.target.value)}
+            placeholder="Cấp độ / Cảnh giới / Kỹ năng nổi bật (nếu có)..."
+            className="min-h-[34px] w-full rounded-xl border border-white/[0.09] bg-[#0e1625]/85 px-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/75 focus:outline-none focus:ring-2 focus:ring-sky-400/20"
+          />
           <textarea
             value={newFashionStyle}
             onChange={(e) => setNewFashionStyle(e.target.value)}
@@ -1376,10 +1516,17 @@ export function PortraitBankPanel({
               type="text"
               value={newRelationships}
               onChange={(e) => setNewRelationships(e.target.value)}
-              placeholder="Quan hệ & thái độ (tùy chọn)..."
+              placeholder="Quan hệ với MC & thái độ (tùy chọn)..."
               className="min-h-[34px] rounded-xl border border-white/[0.09] bg-[#0e1625]/85 px-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/75 focus:outline-none focus:ring-2 focus:ring-sky-400/20"
             />
           </div>
+          <textarea
+            value={newInteractionSummary}
+            onChange={(e) => setNewInteractionSummary(e.target.value)}
+            rows={2}
+            placeholder="Diễn biến đã tương tác / lời hứa / xung đột nổi bật trong truyện (tùy chọn)..."
+            className="w-full rounded-xl border border-white/[0.09] bg-[#0e1625]/85 px-2.5 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/75 focus:outline-none focus:ring-2 focus:ring-sky-400/20"
+          />
           <input
             type="text"
             value={newSignature}
@@ -1406,14 +1553,17 @@ export function PortraitBankPanel({
           <div className="flex justify-end gap-1.5">
             <button
               type="button"
-              onClick={() => setShowAddForm(false)}
+              onClick={() => {
+                setShowAddForm(false);
+                setSynthFeedback(null);
+              }}
               className="min-h-[32px] rounded-lg bg-white/[0.055] px-3 text-xs font-semibold text-slate-300 ring-1 ring-inset ring-white/[0.08] hover:bg-white/[0.10] hover:text-white"
             >
               Hủy
             </button>
             <button
               type="button"
-              disabled={!newName.trim()}
+              disabled={!newName.trim() || isSynthesizingNpc}
               onClick={handleAddCharacter}
               className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-emerald-500/16 px-3 text-xs font-semibold text-emerald-100 ring-1 ring-inset ring-emerald-400/30 hover:bg-emerald-500/24 disabled:opacity-45"
             >
@@ -1708,9 +1858,11 @@ export function PortraitBankPanel({
             const hasVividDetails = Boolean(
               p.age?.trim() ||
                 p.birthday?.trim() ||
+                p.skillsAndLevel?.trim() ||
                 p.fashionStyle?.trim() ||
                 p.personality?.trim() ||
                 p.relationships?.trim() ||
+                p.interactionSummary?.trim() ||
                 p.signature?.trim() ||
                 p.currentLocation?.trim() ||
                 p.privateSecret?.trim() ||
@@ -1853,6 +2005,13 @@ export function PortraitBankPanel({
                             className="w-full rounded-lg border border-white/[0.09] bg-[#0e1625]/85 px-2 py-1 text-[11px] text-slate-200 transition-colors focus:border-sky-400/75 focus:outline-none focus:ring-2 focus:ring-sky-400/20"
                           />
                         </div>
+                        <input
+                          type="text"
+                          value={editSkillsAndLevel}
+                          onChange={(e) => setEditSkillsAndLevel(e.target.value)}
+                          placeholder="Cấp độ / Cảnh giới / Kỹ năng (nếu có)..."
+                          className="w-full rounded-lg border border-white/[0.09] bg-[#0e1625]/85 px-2 py-1 text-[11px] text-slate-200 transition-colors focus:border-sky-400/75 focus:outline-none focus:ring-2 focus:ring-sky-400/20"
+                        />
                         <textarea
                           value={editFashionStyle}
                           onChange={(e) => setEditFashionStyle(e.target.value)}
@@ -1879,6 +2038,15 @@ export function PortraitBankPanel({
                           onChange={(e) => setEditRelationships(e.target.value)}
                           rows={2}
                           placeholder="Mối quan hệ & thái độ..."
+                          className="w-full rounded-lg border border-white/[0.09] bg-[#0e1625]/85 px-2 py-1 text-[11px] text-slate-200 transition-colors focus:border-sky-400/75 focus:outline-none focus:ring-2 focus:ring-sky-400/20"
+                        />
+                        <textarea
+                          value={editInteractionSummary}
+                          onChange={(e) =>
+                            setEditInteractionSummary(e.target.value)
+                          }
+                          rows={2}
+                          placeholder="Diễn biến đã tương tác trong truyện..."
                           className="w-full rounded-lg border border-white/[0.09] bg-[#0e1625]/85 px-2 py-1 text-[11px] text-slate-200 transition-colors focus:border-sky-400/75 focus:outline-none focus:ring-2 focus:ring-sky-400/20"
                         />
                         <input
@@ -2263,6 +2431,16 @@ export function PortraitBankPanel({
                         </span>
                       </div>
                     )}
+                    {p.skillsAndLevel?.trim() && (
+                      <div>
+                        <span className="font-semibold text-fuchsia-300">
+                          Cấp độ &amp; Kỹ năng:{' '}
+                        </span>
+                        <span className="text-slate-200">
+                          {p.skillsAndLevel}
+                        </span>
+                      </div>
+                    )}
                     {p.fashionStyle?.trim() && (
                       <div>
                         <span className="font-semibold text-violet-300">
@@ -2286,6 +2464,16 @@ export function PortraitBankPanel({
                         </span>
                         <span className="text-slate-300">
                           {p.relationships}
+                        </span>
+                      </div>
+                    )}
+                    {p.interactionSummary?.trim() && (
+                      <div>
+                        <span className="font-semibold text-teal-300">
+                          Diễn biến đã tương tác:{' '}
+                        </span>
+                        <span className="text-slate-300">
+                          {p.interactionSummary}
                         </span>
                       </div>
                     )}

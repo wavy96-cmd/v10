@@ -678,6 +678,17 @@ export function applyLightSystemConfigOverlay(
           : {}),
       }
     : state.tawaPreset;
+  const hasExternalPreset = Boolean(
+    nextPreset?.activeSillyTavernPresetId &&
+      Array.isArray(nextPreset.sillyTavernPresets) &&
+      nextPreset.sillyTavernPresets.some(
+        (p) => p && p.id === nextPreset.activeSillyTavernPresetId,
+      ),
+  );
+  nextConfig.useArkDefaultUI =
+    typeof light.config.useArkDefaultUI === 'boolean'
+      ? light.config.useArkDefaultUI
+      : !hasExternalPreset;
   return {
     ...state,
     config: nextConfig,
@@ -4157,6 +4168,7 @@ export function createInitialState(): ArkState {
       chatImageAutoClearAfterReply: true,
       requestSaverMode: true,
       force3kAntiSkipEnabled: true,
+      useArkDefaultUI: true,
       safetySettings: DEFAULT_SAFETY.map((s) => ({ ...s })),
     },
     tawaPreset: {
@@ -4763,6 +4775,10 @@ export function hydrateArkStateFromPayload(
           typeof parsedConfig.force3kAntiSkipEnabled === 'boolean'
             ? parsedConfig.force3kAntiSkipEnabled
             : true,
+        useArkDefaultUI:
+          typeof parsedConfig.useArkDefaultUI === 'boolean'
+            ? parsedConfig.useArkDefaultUI
+            : true,
         taskModels: sanitizeTaskModels(parsedConfig.taskModels),
         showbizPhoneConfig: sanitizeShowbizPhoneApiConfig(
           parsedConfig.showbizPhoneConfig,
@@ -4793,6 +4809,23 @@ export function hydrateArkStateFromPayload(
         parsed.tawaPreset as Partial<TawaPreset>,
         base.tawaPreset,
       );
+    }
+    const hydratedParsedConfig =
+      parsed.config && typeof parsed.config === 'object'
+        ? (parsed.config as Record<string, unknown>)
+        : null;
+    if (typeof hydratedParsedConfig?.useArkDefaultUI !== 'boolean') {
+      const hasExternalHydratedPreset = Boolean(
+        base.tawaPreset?.activeSillyTavernPresetId &&
+          Array.isArray(base.tawaPreset.sillyTavernPresets) &&
+          base.tawaPreset.sillyTavernPresets.some(
+            (p) => p && p.id === base.tawaPreset.activeSillyTavernPresetId,
+          ),
+      );
+      base.config = {
+        ...base.config,
+        useArkDefaultUI: !hasExternalHydratedPreset,
+      };
     }
     if (parsed.context && typeof parsed.context === 'object') {
       base.context = { ...base.context, ...(parsed.context as Partial<ContextConfig>) };

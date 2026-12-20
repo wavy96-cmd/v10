@@ -7,7 +7,6 @@ import {
   Component,
   lazy,
   memo,
-  startTransition,
   Suspense,
   useCallback,
   useEffect,
@@ -129,9 +128,13 @@ class LazyViewErrorBoundary extends Component<
 const ChatView = lazyWithRetry(() =>
   import('./components/ChatView').then((m) => ({
     default: memo(m.ChatView, (prev, next) => {
+      // Immediately release any render lock whenever view visibility changes or view is active
+      if (prev.isViewActive !== next.isViewActive) {
+        return false;
+      }
       // Keep the mounted background ChatView frozen while Settings or other views cover it
       // unless it becomes active again or is actively generating.
-      if (!prev.isViewActive && !next.isViewActive && !next.isGenerating) {
+      if (!next.isViewActive && !next.isGenerating) {
         return true;
       }
       const prevKeys = Object.keys(prev) as Array<keyof typeof prev>;
@@ -228,6 +231,7 @@ import {
   getImageProviderLabel,
   getTurnAttachedImages,
   getTurnStoryImages,
+  hasActiveExternalSillyTavernPreset,
   hasImageGeneratorConfigured,
   isForce3kAntiSkipEnabled,
   isRequestSaverModeEnabled,
@@ -347,6 +351,7 @@ import {
   runRollingSummaryUpdate,
   runWorkingScratchpadUpdate,
   stripStoryPlanningAndMeta,
+  synthesizeNpcCardProfileFromStoryWithAi,
   verifyCharacterImageAgainstReferenceWithAi,
   type MemoryBackfillProgress,
 } from './utils/api';
@@ -1840,6 +1845,7 @@ export default function App() {
           cur.world?.name ||
           'Character',
         personaDescription: cur.world?.setting || '',
+        tawaPreset: cur.tawaPreset,
         onNotify: showBanner,
       };
     });
@@ -2577,7 +2583,7 @@ export default function App() {
   const prevActiveViewRef = useRef<ViewName>(state.activeView);
   useEffect(() => {
     if (state.activeView === 'chat' || state.turns.length > 0) {
-      setHasOpenedStory(true);
+      setHasOpenedStory((prev) => (prev ? prev : true));
     }
   }, [state.activeView, state.turns.length]);
 
@@ -2669,30 +2675,27 @@ export default function App() {
           }
         }
         const cur = stateRef.current;
-        if (cur.activeView !== 'chat') {
-          const nextChatState: ArkState = {
-            ...cur,
-            activeView: 'chat',
-          };
-          stateRef.current = nextChatState;
-          setState((prev) =>
-            prev.activeView === 'chat' ? prev : { ...prev, activeView: 'chat' },
-          );
-        }
+        const nextChatState: ArkState = {
+          ...cur,
+          activeView: 'chat',
+        };
+        stateRef.current = nextChatState;
+        setState((prev) =>
+          prev.activeView === 'chat' ? prev : { ...prev, activeView: 'chat' },
+        );
         if (cur.turns?.length) {
           scheduleIdleActiveSessionSanitize();
         }
         return;
       }
 
-      startTransition(() => {
-        setState((prev) => {
-          if (prev.activeView === viewName) return prev;
-          const next = { ...prev, activeView: viewName };
-          stateRef.current = next;
-          return next;
-        });
-      });
+      const curBeforeSwitch = stateRef.current;
+      if (curBeforeSwitch.activeView !== viewName) {
+        stateRef.current = { ...curBeforeSwitch, activeView: viewName };
+      }
+      setState((prev) =>
+        prev.activeView === viewName ? prev : { ...prev, activeView: viewName },
+      );
     },
     [scheduleDeferredPersist, scheduleIdleActiveSessionSanitize],
   );
@@ -10890,8 +10893,8 @@ export default function App() {
 
   useEffect(() => {
     if (!activeSrcIsIdbWp) {
-      setResolvedIdbWpUrl('');
-      setIsResolvingIdbWp(false);
+      setResolvedIdbWpUrl((prev) => (prev ? '' : prev));
+      setIsResolvingIdbWp((prev) => (prev ? false : prev));
       return;
     }
     let cancelled = false;
@@ -10946,7 +10949,7 @@ export default function App() {
         : BUILT_IN_DEFAULT_WALLPAPER_SVG;
 
   useEffect(() => {
-    setBgImageFailed(false);
+    setBgImageFailed((prev) => (prev ? false : prev));
   }, [candidateGlobalBgUrl]);
 
   const syncAppLobbyBg = useCallback(
@@ -13379,6 +13382,7 @@ export default function App() {
   const isLobby = state.activeView === 'lobby';
   const isSystemConfigView = SYSTEM_CONFIG_VIEWS.includes(state.activeView);
   const isChatView = state.activeView === 'chat';
+  const isConfigView = state.activeView === 'config';
   const isDataView = state.activeView === 'data';
   const canReturnToStory =
     !isChatView &&
@@ -13692,6 +13696,16 @@ export default function App() {
   const handleDismissBgPortraitStatus = useCallback(() => {
     setBgPortraitStatus(null);
   }, []);
+
+  const handleSynthesizeNpcCardProfile = useCallback(
+    async (npcName: string) =>
+      synthesizeNpcCardProfileFromStoryWithAi({
+        state: stateRef.current,
+        npcName,
+        onLog: appendProxyLog,
+      }),
+    [appendProxyLog],
+  );
 
   const handleChatExtractMemories = useCallback(
     (turnIdx: number) => {
@@ -14016,35 +14030,59 @@ export default function App() {
         deletedEmbeddedIds?: string[];
         sillyTavernPresets?: SillyTavernPresetPack[];
         activeSillyTavernPresetId?: string | null;
+        useArkDefaultUI?: boolean;
         silent?: boolean;
         message?: string;
       },
     ) => {
       const prev = stateRef.current;
+      const nextTawaPreset: ArkState['tawaPreset'] = {
+        ...prev.tawaPreset,
+        modules,
+        prefill,
+        ...(typeof options?.exclusiveStyleMode === 'boolean'
+          ? { exclusiveStyleMode: options.exclusiveStyleMode }
+          : {}),
+        ...(typeof options?.prefillEnabled === 'boolean'
+          ? { prefillEnabled: options.prefillEnabled }
+          : {}),
+        ...(Array.isArray(options?.deletedEmbeddedIds)
+          ? { deletedEmbeddedIds: options.deletedEmbeddedIds }
+          : {}),
+        ...(Array.isArray(options?.sillyTavernPresets)
+          ? { sillyTavernPresets: options.sillyTavernPresets }
+          : {}),
+        ...(options?.activeSillyTavernPresetId !== undefined
+          ? {
+              activeSillyTavernPresetId: options.activeSillyTavernPresetId,
+            }
+          : {}),
+      };
+      const prevHasExternal = hasActiveExternalSillyTavernPreset(
+        prev.tawaPreset,
+      );
+      const nextHasExternal =
+        hasActiveExternalSillyTavernPreset(nextTawaPreset);
+      const resolvedUseArkDefaultUI =
+        typeof options?.useArkDefaultUI === 'boolean'
+          ? options.useArkDefaultUI
+          : prevHasExternal !== nextHasExternal
+            ? !nextHasExternal
+            : undefined;
+      const nextConfig: AppConfig =
+        resolvedUseArkDefaultUI !== undefined
+          ? {
+              ...prev.config,
+              useArkDefaultUI: resolvedUseArkDefaultUI,
+            }
+          : prev.config;
+      if (resolvedUseArkDefaultUI !== undefined) {
+        saveLightSystemConfig({ config: nextConfig });
+      }
       const nextState: ArkState = {
         ...prev,
-        tawaPreset: {
-          ...prev.tawaPreset,
-          modules,
-          prefill,
-          ...(typeof options?.exclusiveStyleMode === 'boolean'
-            ? { exclusiveStyleMode: options.exclusiveStyleMode }
-            : {}),
-          ...(typeof options?.prefillEnabled === 'boolean'
-            ? { prefillEnabled: options.prefillEnabled }
-            : {}),
-          ...(Array.isArray(options?.deletedEmbeddedIds)
-            ? { deletedEmbeddedIds: options.deletedEmbeddedIds }
-            : {}),
-          ...(Array.isArray(options?.sillyTavernPresets)
-            ? { sillyTavernPresets: options.sillyTavernPresets }
-            : {}),
-          ...(options?.activeSillyTavernPresetId !== undefined
-            ? {
-                activeSillyTavernPresetId: options.activeSillyTavernPresetId,
-              }
-            : {}),
-        },
+        config: nextConfig,
+        tawaPreset: nextTawaPreset,
       };
       stateRef.current = nextState;
       setState(nextState);
@@ -14058,8 +14096,14 @@ export default function App() {
 
   const handleResetPresetDefaultFromView = useCallback(() => {
     const prev = stateRef.current;
+    const nextConfig: AppConfig = {
+      ...prev.config,
+      useArkDefaultUI: true,
+    };
+    saveLightSystemConfig({ config: nextConfig });
     const nextState: ArkState = {
       ...prev,
+      config: nextConfig,
       tawaPreset: {
         ...prev.tawaPreset,
         modules: createDefaultModules(),
@@ -14072,7 +14116,9 @@ export default function App() {
     stateRef.current = nextState;
     setState(nextState);
     flushPersistNow(nextState);
-    showBanner('Đã khôi phục P&P Preset mặc định.');
+    showBanner(
+      'Đã khôi phục P&P Preset mặc định và tự bật lại bộ thẻ giao diện mặc định của Ark.',
+    );
   }, [flushPersistNow, showBanner]);
 
   const handleSaveContextFromView = useCallback(
@@ -14234,7 +14280,9 @@ export default function App() {
 
   return (
     <div
-      className={`relative isolate min-h-dvh text-[#ecf2f9] ${
+      className={`relative isolate ${
+        isConfigView ? 'h-dvh overflow-hidden ' : 'min-h-dvh '
+      }text-[#ecf2f9] ${
         isChatView ? 'ark-chat-scroll-root ' : ''
       }${
         hideGlobalWallpaperInStory
@@ -14350,10 +14398,14 @@ export default function App() {
         </div>
       ) : (
         <div
-          className="relative z-10 mx-auto w-full max-w-4xl lg:max-w-6xl pt-3.5 pl-[max(0.875rem,var(--safe-l))] pr-[max(0.875rem,var(--safe-r))] sm:pl-[max(1.5rem,var(--safe-l))] sm:pr-[max(1.5rem,var(--safe-r))]"
+          className={`relative z-10 mx-auto w-full max-w-4xl lg:max-w-6xl pt-3.5 pl-[max(0.875rem,var(--safe-l))] pr-[max(0.875rem,var(--safe-r))] sm:pl-[max(1.5rem,var(--safe-l))] sm:pr-[max(1.5rem,var(--safe-r))] ${
+            isConfigView ? 'flex h-full flex-col overflow-hidden' : ''
+          }`}
           style={{
             paddingBottom: isBottomNavHidden
-              ? '32px'
+              ? isConfigView
+                ? '12px'
+                : '32px'
               : 'calc(var(--nav-h) + var(--safe-b) + 24px)',
           }}
         >
@@ -14397,27 +14449,13 @@ export default function App() {
           )}
 
           {/* Active Screen */}
-          <main>
-            <LazyViewErrorBoundary resetKey={state.activeView}>
-            <Suspense fallback={<ViewLoadingFallback />}>
-            {state.activeView === 'setup' && (
-              <WorldSetupView
-                state={state}
-                hasProxyConfigured={Boolean(
-                  (state.config.proxyUrl || '').trim(),
-                )}
-                onStartConfiguredWorld={handleStartConfiguredWorld}
-                onStartBlankSession={handleStartBlankSession}
-                onTriggerImportCharacterCard={triggerImportCharacterCard}
-                onSyncGenreProseStyle={handleSyncGenreProseStyle}
-                onNavigate={goView}
-                onNotify={showBanner}
-                onAppendProxyLog={appendProxyLog}
-              />
-            )}
-
+          <main
+            className={
+              isConfigView ? 'min-h-0 flex-1 overflow-hidden' : undefined
+            }
+          >
             {shouldKeepChatMounted && (
-              <div className={isChatView ? 'contents' : 'hidden'}>
+              <div className={isChatView ? 'block' : 'hidden'}>
                 <LazyViewErrorBoundary resetKey="chat">
                   <Suspense fallback={isChatView ? <ViewLoadingFallback /> : null}>
                     <ChatView
@@ -14509,6 +14547,7 @@ export default function App() {
                     handleSyncPortraitsFromCompanion
                   }
                   onCleanJunkPortraits={handleCleanJunkPortraits}
+                  onSynthesizeNpcCardProfile={handleSynthesizeNpcCardProfile}
                   onAutoFillAppearances={handleChatAutoFillAppearances}
                   onRefreshPortraitAppearance={
                     handleChatRefreshPortraitAppearance
@@ -14572,6 +14611,24 @@ export default function App() {
               </div>
             )}
 
+            <LazyViewErrorBoundary resetKey={state.activeView}>
+            <Suspense fallback={<ViewLoadingFallback />}>
+            {state.activeView === 'setup' && (
+              <WorldSetupView
+                state={state}
+                hasProxyConfigured={Boolean(
+                  (state.config.proxyUrl || '').trim(),
+                )}
+                onStartConfiguredWorld={handleStartConfiguredWorld}
+                onStartBlankSession={handleStartBlankSession}
+                onTriggerImportCharacterCard={triggerImportCharacterCard}
+                onSyncGenreProseStyle={handleSyncGenreProseStyle}
+                onNavigate={goView}
+                onNotify={showBanner}
+                onAppendProxyLog={appendProxyLog}
+              />
+            )}
+
             {state.activeView === 'config' && (
               <ConfigView
                 appState={configViewAppState}
@@ -14611,6 +14668,7 @@ export default function App() {
                 onUpdatePortraitBank={updatePortraitBankWithCompanionSync}
                 onSyncPortraitsFromCompanion={handleSyncPortraitsFromCompanion}
                 onCleanJunkPortraits={handleCleanJunkPortraits}
+                onSynthesizeNpcCardProfile={handleSynthesizeNpcCardProfile}
                 onAutoFillAppearances={handleChatAutoFillAppearances}
                 onRefreshPortraitAppearance={handleChatRefreshPortraitAppearance}
                 onEnrichNpcProfile={handleCompanionEnrichNpcProfile}
@@ -15513,7 +15571,7 @@ const GlobalWallpaperLayer = memo(function GlobalWallpaperLayer({
   const [isLandscapeImg, setIsLandscapeImg] = useState(false);
 
   useEffect(() => {
-    setIsLandscapeImg(false);
+    setIsLandscapeImg((prev) => (prev ? false : prev));
   }, [imageUrl]);
 
   const activeSrc = imageUrl ?? '';
@@ -15642,7 +15700,7 @@ const AppTopBar = memo(function AppTopBar({
 
   useEffect(() => {
     if (!quickMenuOpen) {
-      setPagePickerOpen(false);
+      setPagePickerOpen((prev) => (prev ? false : prev));
       return;
     }
     const handlePointerDown = (ev: PointerEvent) => {
@@ -15669,8 +15727,8 @@ const AppTopBar = memo(function AppTopBar({
   }, [quickMenuOpen]);
 
   useEffect(() => {
-    setQuickMenuOpen(false);
-    setPagePickerOpen(false);
+    setQuickMenuOpen((prev) => (prev ? false : prev));
+    setPagePickerOpen((prev) => (prev ? false : prev));
   }, [activeView, confirmDialogOpen]);
 
   const activeQuickMenuItems = useMemo(() => {
@@ -15692,10 +15750,10 @@ const AppTopBar = memo(function AppTopBar({
 
   return (
     <header
-      className={`ark-nav-surface ${
+      className={`ark-nav-surface [backdrop-filter:none] [-webkit-backdrop-filter:none] shrink-0 ${
         isChatView
           ? 'relative border-slate-800 bg-slate-950 md:bg-[#101829]/98'
-          : 'sticky top-2'
+          : 'sticky top-2 bg-[#0f172a]/96 md:bg-[#101829]/98'
       } z-[80] mb-3.5 flex flex-wrap items-center justify-between gap-2 overflow-visible rounded-2xl border px-3 py-2.5 sm:px-3.5`}
     >
       <div className="flex shrink-0 items-center">

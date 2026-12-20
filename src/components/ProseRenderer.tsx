@@ -24,6 +24,7 @@ interface ProseRendererProps {
   mcNameKey?: string;
   prevFootballOvr?: number;
   knownFootballOvr?: number;
+  useArkDefaultUI?: boolean;
   onCharacterClick?: (characterName: string) => void;
   openingSlot?: React.ReactNode;
   middleSlot?: React.ReactNode;
@@ -520,6 +521,7 @@ function parseProseBlocks(
   prevFootballOvr?: number,
   knownFootballOvr?: number,
   showRawTags = false,
+  useArkDefaultUI = true,
 ): ProseBlock[] {
   const mvuSafeInput = showRawTags
     ? stripHiddenSceneAuditTags(String(rawText || ''), { isStreaming })
@@ -576,7 +578,7 @@ function parseProseBlocks(
   };
 
   const pushPlainWithStandaloneContainers = (subChunk: string) => {
-    if (showRawTags || !subChunk.includes(':::')) {
+    if (showRawTags || !useArkDefaultUI || !subChunk.includes(':::')) {
       pushPlainParagraphChunk(subChunk);
       return;
     }
@@ -662,7 +664,11 @@ function parseProseBlocks(
 
   const pushProseChunk = (chunk: string) => {
     const cleanedChunk = chunk.replace(STRAY_PARALLEL_OR_MIND_TAG_RE, '');
-    if (!showRawTags && /(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn)/i.test(cleanedChunk)) {
+    if (
+      !showRawTags &&
+      useArkDefaultUI &&
+      /(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn)/i.test(cleanedChunk)
+    ) {
       const lines = cleanedChunk.split('\n');
       let plainBuf: string[] = [];
       let parallelBuf: string[] = [];
@@ -735,7 +741,7 @@ function parseProseBlocks(
   let cursor = 0;
   let openMatch: RegExpExecArray | null;
 
-  while (cursor < normalizedInput.length) {
+  while (useArkDefaultUI && !showRawTags && cursor < normalizedInput.length) {
     openTagRe.lastIndex = cursor;
     openMatch = openTagRe.exec(normalizedInput);
     if (!openMatch) break;
@@ -1318,6 +1324,7 @@ export const ProseRenderer = memo(function ProseRenderer({
   mcNameKey,
   prevFootballOvr,
   knownFootballOvr,
+  useArkDefaultUI = true,
   onCharacterClick,
   openingSlot,
   middleSlot,
@@ -1331,8 +1338,16 @@ export const ProseRenderer = memo(function ProseRenderer({
         prevFootballOvr,
         knownFootballOvr,
         showRawTags,
+        useArkDefaultUI,
       ),
-    [text, isStreaming, prevFootballOvr, knownFootballOvr, showRawTags],
+    [
+      text,
+      isStreaming,
+      prevFootballOvr,
+      knownFootballOvr,
+      showRawTags,
+      useArkDefaultUI,
+    ],
   );
 
   // Compute paragraph boundary closest to 50% of main prose paragraphs (excluding collapsible mind/parallel cards)

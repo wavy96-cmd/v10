@@ -3303,10 +3303,48 @@ function buildInteractiveCardSrcDoc(
   window.waitGlobalInitialized = function() { return Promise.resolve(); };
   window.getTavernHelperVersion = function() { return '4.0.0'; };
   window.getCurrentMessageId = function() { return 0; };
+  window.getLoadedPresetName = function() {
+    try {
+      if (_realParentWin && _realParentWin.TavernHelper && typeof _realParentWin.TavernHelper.getLoadedPresetName === 'function') {
+        return _realParentWin.TavernHelper.getLoadedPresetName();
+      }
+    } catch (e) {}
+    return 'Ark Lite Default';
+  };
+  window.getPreset = function(name) {
+    try {
+      if (_realParentWin && _realParentWin.TavernHelper && typeof _realParentWin.TavernHelper.getPreset === 'function') {
+        var parentPreset = _realParentWin.TavernHelper.getPreset(name);
+        if (parentPreset && typeof parentPreset === 'object') return parentPreset;
+      }
+    } catch (e) {}
+    var fallbackName = (typeof name === 'string' && name.trim() && name !== 'in_use' && name !== 'current')
+      ? name.trim()
+      : 'Ark Lite Default';
+    return {
+      id: fallbackName === 'Ark Lite Default' ? 'ark_default_preset' : '',
+      name: fallbackName,
+      prompts: [],
+      prompt_order: [{ character_id: 100001, order: [] }],
+      extensions: {},
+      settings: {},
+      isDefault: fallbackName === 'Ark Lite Default'
+    };
+  };
   window.TavernHelper = {
     version: '4.0.0',
     getTavernHelperVersion: window.getTavernHelperVersion,
     getCurrentMessageId: window.getCurrentMessageId,
+    getLoadedPresetName: window.getLoadedPresetName,
+    getPresetNames: function() {
+      try {
+        if (_realParentWin && _realParentWin.TavernHelper && typeof _realParentWin.TavernHelper.getPresetNames === 'function') {
+          return _realParentWin.TavernHelper.getPresetNames();
+        }
+      } catch (e) {}
+      return ['Ark Lite Default'];
+    },
+    getPreset: window.getPreset,
     getVar: window.getVar,
     setVar: window.setVar,
     getVariable: window.getVar,
@@ -5713,6 +5751,7 @@ function wrapLkpDirectProseIntoParagraphs(
   container: Element,
   highlightQuery: string,
   charMatcher: CharacterMatcher,
+  useArkDefaultUI = true,
 ): void {
   const children = Array.from(container.childNodes);
   const outNodes: Node[] = [];
@@ -5735,6 +5774,7 @@ function wrapLkpDirectProseIntoParagraphs(
       highlightQuery,
       charMatcher,
       useCache: false,
+      useArkDefaultUI,
     });
 
     if (!compiledHtml) return;
@@ -6046,11 +6086,12 @@ function compileLkpDisplayHtml(
   charMatcher: CharacterMatcher = EMPTY_CHAR_MATCHER,
   isSillyTavernCard = false,
   activeBookSkin: KinhGioiSkinId = 'kinh_uyen',
+  useArkDefaultUI = true,
 ): LkpCompiledDisplayResult {
   const query = highlightQuery.trim();
   const canUseCache = useCache && preExtractedFateBlocks.length === 0;
   const cacheKey = canUseCache
-    ? `${isSillyTavernCard ? 1 : 0}\u0001${activeBookSkin}\u0001${query}\u0001${charMatcher.signature}\u0001${rawHtml}`
+    ? `${isSillyTavernCard ? 1 : 0}\u0001${useArkDefaultUI ? 1 : 0}\u0001${activeBookSkin}\u0001${query}\u0001${charMatcher.signature}\u0001${rawHtml}`
     : '';
   if (canUseCache) {
     const cached = lkpHtmlCache.get(cacheKey);
@@ -6073,10 +6114,15 @@ function compileLkpDisplayHtml(
 
   // Fallback extraction if any WeChat / Bank / News / Dashboard / FateUI blocks remain in preCleaned
   const fateBlocks: LkpFateBlockList[] = [...preExtractedFateBlocks];
-  const extra = extractFateUiPlaceholdersForLkp(preCleaned, fateBlocks.length);
-  if (extra.fateBlocks.length > 0) {
-    preCleaned = extra.textWithTokens;
-    fateBlocks.push(...extra.fateBlocks);
+  if (useArkDefaultUI) {
+    const extra = extractFateUiPlaceholdersForLkp(
+      preCleaned,
+      fateBlocks.length,
+    );
+    if (extra.fateBlocks.length > 0) {
+      preCleaned = extra.textWithTokens;
+      fateBlocks.push(...extra.fateBlocks);
+    }
   }
 
   // Replace FateUI slot placeholder tokens with dedicated block slot divs (protected by ark-ui-island)
@@ -6332,7 +6378,13 @@ function compileLkpDisplayHtml(
         nextInsideWidget,
       );
       if (isOuterProseShell) {
-        wrapLkpDirectProseIntoParagraphs(doc, el, query, charMatcher);
+        wrapLkpDirectProseIntoParagraphs(
+          doc,
+          el,
+          query,
+          charMatcher,
+          useArkDefaultUI,
+        );
       }
     }
   };
@@ -6356,7 +6408,13 @@ function compileLkpDisplayHtml(
         noticeEl.setAttribute('aria-hidden', 'true');
       }
     });
-  wrapLkpDirectProseIntoParagraphs(doc, root, query, charMatcher);
+  wrapLkpDirectProseIntoParagraphs(
+    doc,
+    root,
+    query,
+    charMatcher,
+    useArkDefaultUI,
+  );
   wrapKinhGioiProseRegion(doc, root, activeBookSkin);
 
   const result: LkpCompiledDisplayResult = {
@@ -7331,9 +7389,11 @@ export function compileStoryTextToHtml(
     charMatcher?: CharacterMatcher;
     emptyPlaceholder?: string;
     useCache?: boolean;
+    useArkDefaultUI?: boolean;
   } = {},
 ): string {
   const showRawTags = Boolean(options.showRawTags);
+  const useArkDefaultUI = options.useArkDefaultUI !== false;
   const rawAuditStripped = stripHiddenSceneAuditTags(rawText || '');
   const useCache = options.useCache !== false;
   const text = showRawTags
@@ -7352,7 +7412,7 @@ export function compileStoryTextToHtml(
   }
 
   const cacheKey = useCache
-    ? `${showRawTags ? 'R' : 'P'}\u0001${query}\u0001${charMatcher.signature}\u0001${text}`
+    ? `${showRawTags ? 'R' : 'P'}\u0001${useArkDefaultUI ? 'U1' : 'U0'}\u0001${query}\u0001${charMatcher.signature}\u0001${text}`
     : '';
   if (useCache) {
     const cached = storyHtmlCache.get(cacheKey);
@@ -7533,7 +7593,7 @@ export function compileStoryTextToHtml(
     };
 
     const LEGACY_CHAT_SYNTAX_LINE_RE =
-      /^\s*(?:[-*•]\s*)?(?:\*{1,2})?(?:Liên\s*hệ|Gửi|Nhận)\s*(?:\*{1,2})?\s*[:：]|^\s*(?:\[Liên\s*hệ\||\{(?:Gửi|Nhận)\|)/i;
+      /^\s*(?:[-*•]\s*)?(?:\*{1,2})?(?:Liên\s*hệ|Gửi|Nhận)\s*(?:\*{1,2})?\s*[:：]/i;
 
     const isLegacyChatCardBlock = (
       containerType: string,
@@ -7541,6 +7601,15 @@ export function compileStoryTextToHtml(
     ): boolean => {
       const norm = containerType.trim().toLowerCase();
       if (norm === 'chat') return true;
+      if (
+        norm === 'wechat' ||
+        norm === 'sms' ||
+        norm === 'qq' ||
+        norm === 'call' ||
+        norm === 'email'
+      ) {
+        return false;
+      }
       return cardLines.some((ln) => LEGACY_CHAT_SYNTAX_LINE_RE.test(ln));
     };
 
@@ -7684,9 +7753,11 @@ export function compileStoryTextToHtml(
         }
 
         // Inline Tiếng lòng XML block (<wave_mind>, <inner_thought>, or Kính Giới <lk_mind character="...">)
-        const openMindMatch = /^<(?:wave_mind|inner_thought|lk_mind)\b([^>]*)>$/i.exec(
-          trimmed,
-        );
+        const openMindMatch = (
+          useArkDefaultUI
+            ? /^<(?:wave_mind|inner_thought|lk_mind)\b([^>]*)>$/i
+            : /^<(?:lk_mind)\b([^>]*)>$/i
+        ).exec(trimmed);
         if (openMindMatch) {
           const attrs = openMindMatch[1] || '';
           const charAttrMatch =
@@ -7703,7 +7774,11 @@ export function compileStoryTextToHtml(
           i += 1;
           while (
             i < lines.length &&
-            !/^<\/(?:wave_mind|inner_thought|lk_mind)\s*>$/i.test(lines[i].trim())
+            !(
+              useArkDefaultUI
+                ? /^<\/(?:wave_mind|inner_thought|lk_mind)\s*>$/i
+                : /^<\/(?:lk_mind)\s*>$/i
+            ).test(lines[i].trim())
           ) {
             mindLines.push(lines[i]);
             i += 1;
@@ -7713,13 +7788,20 @@ export function compileStoryTextToHtml(
           if (mindHtml) chunks.push(mindHtml);
           continue;
         }
-        if (/^<\/(?:wave_mind|inner_thought|lk_mind)\s*>$/i.test(trimmed)) {
+        if (
+          (useArkDefaultUI
+            ? /^<\/(?:wave_mind|inner_thought|lk_mind)\s*>$/i
+            : /^<\/(?:lk_mind)\s*>$/i
+          ).test(trimmed)
+        ) {
           i += 1;
           continue;
         }
 
         // Inline bracketed [Tiếng lòng] block placed right inside the narrative
-        const inlineMindHeaderMatch = INNER_THOUGHT_HEADER_RE.exec(line);
+        const inlineMindHeaderMatch = useArkDefaultUI
+          ? INNER_THOUGHT_HEADER_RE.exec(line)
+          : null;
         if (inlineMindHeaderMatch) {
           const mindLines: string[] = [];
           const restOnHeader = (inlineMindHeaderMatch[1] || '').trim();
@@ -8030,11 +8112,23 @@ export function compileStoryTextToHtml(
       return chunks.join('');
     };
 
-    let compiledHtml = compileLinesToHtml(normalizedForBlocks.split(/\r?\n/), true);
+    let compiledHtml = compileLinesToHtml(
+      normalizedForBlocks.split(/\r?\n/),
+      useArkDefaultUI,
+    );
     if (protectedCardBlocks.blocks.length > 0) {
       const sanitizedProtectedBlocks = protectedCardBlocks.blocks.map((blk) => {
         if (/^<script\b/i.test(blk.trim())) return '';
-        return compileLkpDisplayHtml(blk, query, false, [], charMatcher).html;
+        return compileLkpDisplayHtml(
+          blk,
+          query,
+          false,
+          [],
+          charMatcher,
+          false,
+          'kinh_uyen',
+          useArkDefaultUI,
+        ).html;
       });
       compiledHtml = compiledHtml
         .replace(
@@ -8402,6 +8496,7 @@ export interface ChatMessageProps {
   onCardUpdateMessage?: (nextAssistant: string) => void;
   isSillyTavernCard?: boolean;
   cardRegexRules?: SillyTavernRegexRule[];
+  useArkDefaultUI?: boolean;
 }
 
 function areBeatMapsEqual(
@@ -8459,6 +8554,7 @@ function areChatMessagePropsEqual(
     prev.verifyingStoryBeatKey === next.verifyingStoryBeatKey &&
     prev.isSillyTavernCard === next.isSillyTavernCard &&
     prev.cardRegexRules === next.cardRegexRules &&
+    (prev.useArkDefaultUI ?? true) === (next.useArkDefaultUI ?? true) &&
     (!next.isStreamingCurrentPage || prev.isDraftExpanded === next.isDraftExpanded) &&
     prev.currentAttachKey === next.currentAttachKey &&
     areStringArraysEqual(
@@ -8528,6 +8624,7 @@ export const ChatMessage = memo(function ChatMessage({
   onCardUpdateMessage,
   isSillyTavernCard = false,
   cardRegexRules,
+  useArkDefaultUI = true,
 }: ChatMessageProps) {
   // Keep turn-editing drafts & collapsible panel states strictly local inside ChatMessage
   // so tapping [Thế giới song song], [Xem nháp], or mobile actions never re-renders ChatView or App
@@ -8777,11 +8874,13 @@ export const ChatMessage = memo(function ChatMessage({
     let legacyParallelWorldText = '';
     if (turn.assistant && hasActiveLkpDisplayRegexRules()) {
       const fullClean = stripArkInternalTagsForLkp(turn.assistant);
-      const legacyExtracted = extractCollapsibleSidePanels(fullClean, false);
-      const extracted = extractFateUiPlaceholdersForLkp(
-        legacyExtracted.proseText,
-        0,
+      const legacyExtracted = extractCollapsibleSidePanels(
+        fullClean,
+        !useArkDefaultUI,
       );
+      const extracted = useArkDefaultUI
+        ? extractFateUiPlaceholdersForLkp(legacyExtracted.proseText, 0)
+        : { textWithTokens: legacyExtracted.proseText, fateBlocks: [] };
       const fromFull = applySillyTavernRegexRules(
         extracted.textWithTokens,
         'display',
@@ -8799,12 +8898,11 @@ export const ChatMessage = memo(function ChatMessage({
     ) {
       const legacyFromParsed = extractCollapsibleSidePanels(
         parsedAi.mainText || '',
-        false,
+        !useArkDefaultUI,
       );
-      const extractedFromParsed = extractFateUiPlaceholdersForLkp(
-        legacyFromParsed.proseText,
-        0,
-      );
+      const extractedFromParsed = useArkDefaultUI
+        ? extractFateUiPlaceholdersForLkp(legacyFromParsed.proseText, 0)
+        : { textWithTokens: legacyFromParsed.proseText, fateBlocks: [] };
       if (extractedFromParsed.fateBlocks.length > 0) {
         const reFiltered = applySillyTavernRegexRules(
           extractedFromParsed.textWithTokens,
@@ -8819,7 +8917,7 @@ export const ChatMessage = memo(function ChatMessage({
       if (!candidate) {
         const legacyFromFiltered = extractCollapsibleSidePanels(
           regexFilteredMainText,
-          false,
+          !useArkDefaultUI,
         );
         candidate = legacyFromFiltered.proseText;
         legacyParallelWorldText = legacyFromFiltered.parallelWorldText;
@@ -8834,6 +8932,7 @@ export const ChatMessage = memo(function ChatMessage({
       charMatcher,
       isSillyTavernCard,
       activeBookSkin,
+      useArkDefaultUI,
     );
     return {
       ...compiled,
@@ -8853,6 +8952,7 @@ export const ChatMessage = memo(function ChatMessage({
     isSillyTavernCard,
     isFullRichRender,
     activeBookSkin,
+    useArkDefaultUI,
   ]);
 
   const lkpRootRef = useRef<HTMLDivElement | null>(null);
@@ -8930,10 +9030,15 @@ export const ChatMessage = memo(function ChatMessage({
       lkpRendered
         ? {
             proseText: '',
-            parallelWorldText: lkpRendered.legacyParallelWorldText,
+            parallelWorldText: useArkDefaultUI
+              ? lkpRendered.legacyParallelWorldText
+              : '',
           }
-        : extractCollapsibleSidePanels(regexFilteredMainText, showRawTags),
-    [lkpRendered, regexFilteredMainText, showRawTags],
+        : extractCollapsibleSidePanels(
+            regexFilteredMainText,
+            showRawTags || !useArkDefaultUI,
+          ),
+    [lkpRendered, regexFilteredMainText, showRawTags, useArkDefaultUI],
   );
 
   const handleDelegatedProseClick = useCallback(
@@ -9329,11 +9434,18 @@ export const ChatMessage = memo(function ChatMessage({
 
   const hasFateUiInStory = useMemo(
     () =>
+      useArkDefaultUI &&
       isFullRichRender &&
       !showRawTags &&
       !isEditingAi &&
       hasFateUiMarkup(sidePanels.proseText),
-    [isFullRichRender, showRawTags, isEditingAi, sidePanels.proseText],
+    [
+      useArkDefaultUI,
+      isFullRichRender,
+      showRawTags,
+      isEditingAi,
+      sidePanels.proseText,
+    ],
   );
 
   type CompiledStorySegment =
@@ -9357,6 +9469,7 @@ export const ChatMessage = memo(function ChatMessage({
             highlightQuery: trimmedQuery,
             charMatcher,
             useCache: !isStreamingMainStory,
+            useArkDefaultUI,
           });
           if (html) {
             out.push({ kind: 'prose', html });
@@ -9386,6 +9499,7 @@ export const ChatMessage = memo(function ChatMessage({
     trimmedQuery,
     charMatcher,
     isStreamingMainStory,
+    useArkDefaultUI,
   ]);
 
   // Compile main story into 1 single static HTML string (lightweight plain prose on older turns until clicked)
@@ -9424,6 +9538,7 @@ export const ChatMessage = memo(function ChatMessage({
           charMatcher,
           emptyPlaceholder,
           useCache: !isStreamingMainStory,
+          useArkDefaultUI,
         }),
         bottomHtml: '',
       };
@@ -9438,6 +9553,7 @@ export const ChatMessage = memo(function ChatMessage({
         charMatcher,
         emptyPlaceholder,
         useCache: !isStreamingMainStory,
+        useArkDefaultUI,
       }),
       bottomHtml: bottomText
         ? compileStoryTextToHtml(bottomText, {
@@ -9445,6 +9561,7 @@ export const ChatMessage = memo(function ChatMessage({
             highlightQuery: trimmedQuery,
             charMatcher,
             useCache: !isStreamingMainStory,
+            useArkDefaultUI,
           })
         : '',
     };
@@ -9460,6 +9577,7 @@ export const ChatMessage = memo(function ChatMessage({
     hasMiddleBeatSlot,
     isStreamingCurrentPage,
     isStreamingMainStory,
+    useArkDefaultUI,
   ]);
 
   // Compile collapsible [Thế giới song song] panel lazily ONLY when open (0 DOM & 0 work when closed)

@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import {
   getTurnAttachedImages,
   getTurnStoryImages,
+  isArkDefaultUiEnabled,
   isForce3kAntiSkipEnabled,
   isRequestSaverModeEnabled,
   resolveEnabledStoryImagePositions,
@@ -3913,6 +3914,10 @@ export function buildMessagesPayload(
       )
     : '';
   const isStPresetActive = Boolean(activeStBlocks.packName);
+  const useArkDefaultUI = isArkDefaultUiEnabled(
+    state.config,
+    state.tawaPreset,
+  );
   let injectedStPreHistory = false;
   let injectedStPostHistory = false;
 
@@ -4032,9 +4037,10 @@ export function buildMessagesPayload(
         }
         if (past.assistant) {
           const cleanAuditPast = stripHiddenSceneAuditTags(past.assistant);
-          const parallelCleanedPast = isStPresetActive
-            ? stripLegacyParallelWorldBlock(cleanAuditPast || past.assistant)
-            : cleanAuditPast || past.assistant;
+          const parallelCleanedPast =
+            isStPresetActive && !useArkDefaultUI
+              ? stripLegacyParallelWorldBlock(cleanAuditPast || past.assistant)
+              : cleanAuditPast || past.assistant;
           const rawAssistantWindow =
             isOlder && shouldBudgetOlderTurns
               ? compactOlderHistoryProse(parallelCleanedPast, perOlderAssistantCap)
@@ -4076,6 +4082,15 @@ export function buildMessagesPayload(
       }
     } else if (m.content && m.content.trim()) {
       let rawModuleContent = m.content.trim();
+      if (
+        !useArkDefaultUI &&
+        (m.id === PARALLEL_WORLD_MODULE_ID ||
+          /<parallel_world>/i.test(rawModuleContent) ||
+          m.id === MIND_PRESENTATION_MODULE_ID ||
+          /<mind_presentation>/i.test(rawModuleContent))
+      ) {
+        continue;
+      }
       if (
         m.id === INFORMATION_BOUNDARY_MODULE_ID ||
         /<information_boundary>/i.test(rawModuleContent)
@@ -4165,7 +4180,11 @@ export function buildMessagesPayload(
     },
   ];
   for (const fallbackMod of legacyCoreFallbacks) {
-    if (isStPresetActive && fallbackMod.id === PARALLEL_WORLD_MODULE_ID) {
+    if (
+      !useArkDefaultUI &&
+      (fallbackMod.id === PARALLEL_WORLD_MODULE_ID ||
+        fallbackMod.id === MIND_PRESENTATION_MODULE_ID)
+    ) {
       continue;
     }
     const existsInPreset = presetModulesList.some(
@@ -4718,12 +4737,14 @@ export function buildMessagesPayload(
       '[CHỈ THỊ BẮT BUỘC VỀ NHỊP XUẤT CHỮ & THỨ TỰ CUỐI LƯỢT]',
       '1. Bắt đầu viết CHÍNH VĂN NGAY LẬP TỨC bằng tiếng Việt tự nhiên (KHÔNG mở đầu bằng khối gom Tiếng lòng hay tóm tắt dàn ý).',
       '2. TUYỆT ĐỐI KHÔNG tự độc thoại, lập dàn ý, suy nghĩ hay phân tích bối cảnh bằng tiếng Anh (cấm hoàn toàn mọi đoạn meta tiếng Anh như "Thinking Process", "Examining the World", "Let\'s plan...", "Stage 1...", "Drafting..."). (Lưu ý: Nếu [QUY TẮC RIÊNG] của người chơi yêu cầu hội thoại, lời bài hát/lyric hoặc tương tác bằng tiếng Anh TRONG chính văn thì BẮT BUỘC tuân thủ quy tắc đó).',
-      '3. ĐẶT ĐÚNG VỊ TRÍ TIẾNG LÒNG: Khi dùng thẻ <wave_mind>...</wave_mind> (hoặc đoạn ngắn *in nghiêng* khi ở chế độ hòa vào chính văn), mỗi nhịp chỉ gói gọn đúng 2–4 câu tiếng lòng bằng tiếng Việt và BẮT BUỘC đặt xen kẽ ngay tại ĐÚNG câu thoại, hành động hoặc khoảnh khắc cảm xúc tương ứng bên trong thân bài chính văn — TUYỆT ĐỐI CẤM gom dồn toàn bộ Tiếng lòng vào đầu trang hay cuối trang.',
-      isStPresetActive
+      useArkDefaultUI
+        ? '3. ĐẶT ĐÚNG VỊ TRÍ TIẾNG LÒNG: Khi dùng thẻ <wave_mind>...</wave_mind> (hoặc đoạn ngắn *in nghiêng* khi ở chế độ hòa vào chính văn), mỗi nhịp chỉ gói gọn đúng 2–4 câu tiếng lòng bằng tiếng Việt và BẮT BUỘC đặt xen kẽ ngay tại ĐÚNG câu thoại, hành động hoặc khoảnh khắc cảm xúc tương ứng bên trong thân bài chính văn — TUYỆT ĐỐI CẤM gom dồn toàn bộ Tiếng lòng vào đầu trang hay cuối trang.'
+        : '3. ĐẶT ĐÚNG VỊ TRÍ NỘI TÂM: Bộc lộ nội tâm nhân vật liền mạch trong thân bài chính văn theo đúng chuẩn thẻ/định dạng của Preset hiện hành; không tự chèn thẻ <wave_mind> hay khối [Tiếng lòng] mặc định của Ark.',
+      !useArkDefaultUI
         ? '4. DỰ TRỮ DƯ ĐỊA CUỐI LƯỢT CHO THẺ HỆ THỐNG: Kiểm soát nhịp khép cảnh ở cuối lượt để luôn chừa đủ dư địa token xuất trọn bảng HUD (nếu có), các thẻ cuối lượt của Preset hiện hành, <mvu_state> / <UpdateVariable> và <lk_choices> trong cùng một lượt.'
         : '4. DỰ TRỮ DƯ ĐỊA CUỐI LƯỢT CHO THẺ HỆ THỐNG: Kiểm soát nhịp khép cảnh ở cuối lượt để luôn chừa đủ dư địa token xuất trọn bảng HUD (nếu có), khối [Thế giới song song] (2–4 gạch đầu dòng súc tích), <mvu_state> / <UpdateVariable> và <lk_choices> trong cùng một lượt.',
       '5. TUYỆT ĐỐI KHÔNG bọc chính văn hay bất kỳ bảng trạng thái/HUD cuối lượt nào bằng ```markdown, ```text, ```md hay cặp dấu ``` — xuất trực tiếp từng dòng văn bản thuần.',
-      ...(isStPresetActive
+      ...(!useArkDefaultUI
         ? []
         : [
             '6. THỨ TỰ CUỐI MỖI LƯỢT & KHÔI PHỤC [Thế giới song song] NGAY SAU HUD: Sau khi hoàn tất chính văn → (a) cập nhật đủ bảng HUD trạng thái nếu chế độ có HUD → (b) NGAY SAU bảng HUD trạng thái, BẮT BUỘC xuất khối độc lập `[Thế giới song song]` (2–4 gạch đầu dòng súc tích về diễn biến bên ngoài / đồng đạo / sự kiện song song với MC, có thể đặt tiêu đề `[Thế giới song song]` hoặc bọc trong `<wave_parallel>...</wave_parallel>` nhưng TUYỆT ĐỐI tách riêng ngoài bảng HUD) → (c) xuất thẻ biến `<mvu_state>` / `<UpdateVariable>` (nếu dùng) và `<lk_choices>`.',
@@ -4926,8 +4947,8 @@ export function buildMessagesPayload(
                 '- KHÔNG BÃI FARM QUÁI: Tuyệt đối không tạo bãi quái spawn cày cấp; tập trung thám hiểm, săn linh thảo/linh khoáng/linh thú tự nhiên có chu kỳ hồi phục sinh thái, Kỳ Ngộ bằng chữ phân nhánh có rủi ro thật và Đấu Giá Hội định kỳ (kèm rủi ro bị nhòm ngó/tranh đoạt ngoài khu an toàn).',
                 '- KHỞI ĐẦU CHƯA VÀO TÔNG MÔN & TỬ VONG TỔN THẤT NẶNG: Giữ đúng thân phận Tán Tu cho đến khi đạt điều kiện thực tế vào Tông Môn; tử vong rơi phần lớn tài nguyên, tổn căn cơ/tiến độ và khóa thần thức 24h thực.',
                 '- NHẬP VAI TU TIÊN 100% & KHÔNG SPAWN RANDOM BẠN CŨ: CẤM để NPC hay lời dẫn trong Linh Giới nhắc tới "người chơi", "game", "server", "thế giới khác", "level", "EXP", "cày cấp" hay "NPC". CẤM tự bịa bạn cũ/đồng hành giả không có trong hồ sơ/lorebook/lượt dẫn và CẤM dùng tên khuôn mẫu (`Kaelen, Dante, Sera, Elara, Lyra...`).',
-                isStPresetActive
-                  ? '- XUẤT ĐỦ BẢNG HUD VĂN BẢN THUẦN `⛰️ [THÁI SƠ LINH GIỚI · TU TIÊN VRMMO HUD]` (KHÔNG BACKTICK) VÀ `<mvu_state>` ĐỒNG BỘ 1-1 (dùng đúng cấu trúc thẻ của Preset SillyTavern hiện hành, không viết mục `[Thế giới song song]` cũ).'
+                !useArkDefaultUI
+                  ? '- XUẤT ĐỦ BẢNG HUD VĂN BẢN THUẦN `⛰️ [THÁI SƠ LINH GIỚI · TU TIÊN VRMMO HUD]` (KHÔNG BACKTICK) VÀ `<mvu_state>` ĐỒNG BỘ 1-1 (dùng đúng cấu trúc thẻ của Preset hiện hành, không viết mục `[Thế giới song song]` mặc định của Ark).'
                   : '- XUẤT ĐỦ BẢNG HUD VĂN BẢN THUẦN `⛰️ [THÁI SƠ LINH GIỚI · TU TIÊN VRMMO HUD]` (KHÔNG BACKTICK), NGAY SAU ĐÓ XUẤT KHỐI ĐỘC LẬP `[Thế giới song song]` (2–4 GẠCH ĐẦU DÒNG SÚC TÍCH VỀ ĐỒNG ĐẠO/SỰ KIỆN BÊN NGOÀI) RỒI MỚI ĐẾN `<mvu_state>` ĐỒNG BỘ 1-1.',
               ].join('\n')
             : '',
@@ -4943,7 +4964,7 @@ export function buildMessagesPayload(
                 '- KHÓA THỰC THỂ HỢP NHẤT (1 NGƯỜI = 1 BẢN GHI) & KHÓA NGHỀ/GIỚI TÍNH: Tên Thật và Nickname (IGN) của cùng một nhân vật là CÙNG MỘT NGƯỜI (`Tên Thật [IGN: Nickname]` trong `worldState.lockedEntities`) — CẤM tách thành 2 người, CẤM đẩy IGN sang làng khác với Tên Thật, CẤM đổi giới tính hoặc nghề nghiệp/vai trò (`role`) đã lưu qua các chương; không nhét ghi chú trong ngoặc trạng thái vào `name`.',
                 '- HUD VĂN BẢN THUẦN KHÔNG BACKTICK (`): Xuất đủ dòng `📊 Chỉ số & Ẩn:` (kèm `🎯 Điểm tự do: X`), `🗡️ Vũ khí:` và `🛡️ Trang phục & Phụ kiện:` theo 6 ô trang bị; TUYỆT ĐỐI KHÔNG dùng dấu backtick (`) bọc quanh bất kỳ con số hay chỉ số nào trong HUD.',
                 '- QUY TẮC NICKNAME (IGN) TỰ DO THEO LOREBOOK & XÓA BỎ LUẬT ẨN DANH: Khi vào game VRMMO, người chơi và từng nhân vật/NPC tự đặt Nickname (IGN) riêng khớp với tính cách, sở thích, xuất thân, quốc tịch và lorebook riêng của chính họ trong game toàn cầu EIDOLON: Royal Road — KHÔNG gán danh sách tên mẫu cố định và TUYỆT ĐỐI KHÔNG tự bịa nickname thuần Việt cho nhân vật người nước ngoài (trừ khi là người Việt hoặc người chơi tự nhập). ĐÃ BỎ HOÀN TOÀN luật ẩn danh giấu danh tính: bạn bè quen biết ngoài đời và đồng đội biết rõ Tên Thật lẫn IGN của nhau ngay khi vào game, trò chuyện tự nhiên trong nhóm chat chung lẫn trong game — CẤM tự bày trò giấu tên hay chia tách tổ đội.',
-                ...(isStPresetActive
+                ...(!useArkDefaultUI
                   ? []
                   : [
                       '- BẮT BUỘC XUẤT KHỐI `[Thế giới song song]` NGAY SAU BẢNG HUD: Sau khi cập nhật xong bảng HUD trạng thái ở cuối lượt, xuất riêng khối `[Thế giới song song]` (2–4 gạch đầu dòng súc tích về diễn biến bên ngoài / đồng đạo / sự kiện song song có căn cứ từ lorebook, hồ sơ, save kế thừa hoặc mạch truyện hiện tại; kèm tóm tắt ngắn gọn tiến độ Main nếu chính văn đang cắt cảnh sang góc nhìn khác) — KHÔNG nhét vào bên trong bảng HUD, TUYỆT ĐỐI KHÔNG tự bịa 3/5 người nổi tiếng ngẫu nhiên và cô lập hoàn toàn khỏi `partyAndRelationships` / `worldState.lockedEntities`.',
@@ -4981,14 +5002,14 @@ export function buildMessagesPayload(
     });
   }
 
-  // Bottom high-priority God's-Eye POV Cutaway, Inline Tiếng Lòng & Restored [Thế giới song song] After HUD (Ark Lite only)
+  // Bottom high-priority God's-Eye POV Cutaway, Inline Tiếng Lòng & Restored [Thế giới song song] After HUD
   msgs.push({
     role: 'system',
     content: [
-      isStPresetActive
+      !useArkDefaultUI
         ? isSceneCutOrSeparatePovPrompt
-          ? '[KHÓA CỨNG TỐI THƯỢNG — GÓC NHÌN THƯỢNG ĐẾ KHI CẮT CẢNH & ĐẶT ĐÚNG TIẾNG LÒNG]'
-          : '[KHÓA CỨNG GÓC NHÌN THƯỢNG ĐẾ KHI CẮT CẢNH & VỊ TRÍ TIẾNG LÒNG]'
+          ? '[KHÓA CỨNG TỐI THƯỢNG — GÓC NHÌN THƯỢNG ĐẾ KHI CẮT CẢNH]'
+          : '[KHÓA CỨNG GÓC NHÌN THƯỢNG ĐẾ KHI CẮT CẢNH]'
         : isSceneCutOrSeparatePovPrompt
           ? '[KHÓA CỨNG TỐI THƯỢNG — GÓC NHÌN THƯỢNG ĐẾ KHI CẮT CẢNH, ĐẶT ĐÚNG TIẾNG LÒNG & THẾ GIỚI SONG SONG]'
           : '[KHÓA CỨNG GÓC NHÌN THƯỢNG ĐẾ KHI CẮT CẢNH, VỊ TRÍ TIẾNG LÒNG & BẮT BUỘC THẾ GIỚI SONG SONG SAU HUD]',
@@ -4997,23 +5018,26 @@ export function buildMessagesPayload(
           ? '; trong Tu Tiên VRMMO tự động chuyển tên hiện đại sang tên/đạo hiệu Hán Việt tự nhiên như Kim Jennie → Kim Trân Ni, giữ nhập vai tu tiên 100%, TUYỆT ĐỐI CẤM từ meta "người chơi / thế giới khác / server / game / NPC" và không bịa bạn cũ/đồng hành giả'
           : ''
       }).`,
-      isStPresetActive
+      !useArkDefaultUI
         ? `- CẤM LÔI MAIN VÀO CẢNH CẮT: Khi cắt cảnh sang NPC lạ / tuyến khác / góc nhìn nhân vật khác, ${exampleMcName}${recentCompanionsForSceneCut.length ? ` cùng người đi cùng (${recentCompanionsForSceneCut.join(', ')})` : ' và người đi cùng'} TUYỆT ĐỐI KHÔNG CÓ MẶT trong khung hình cắt cảnh đó, không đứng gần bên cạnh và không tình cờ chạm mặt nếu chưa có diễn biến di chuyển đặt hai bên vào cùng một chỗ. Thay vào đó, ${exampleMcName} vẫn tự vận hành tiếp nối đúng tiến độ từ trang liền trước ở bối cảnh riêng của mình.`
         : `- CẤM LÔI MAIN VÀO CẢNH CẮT & CẬP NHẬT TIẾN ĐỘ MAIN Ở [Thế giới song song]: Khi cắt cảnh sang NPC lạ / tuyến khác / góc nhìn nhân vật khác, ${exampleMcName}${recentCompanionsForSceneCut.length ? ` cùng người đi cùng (${recentCompanionsForSceneCut.join(', ')})` : ' và người đi cùng'} TUYỆT ĐỐI KHÔNG CÓ MẶT trong khung hình cắt cảnh đó, không đứng gần bên cạnh và không tình cờ chạm mặt nếu chưa có diễn biến di chuyển đặt hai bên vào cùng một chỗ. Thay vào đó, ${exampleMcName} vẫn tự vận hành tiếp nối đúng tiến độ từ trang liền trước ở bối cảnh riêng của mình, và PHẢI tóm tắt ngắn gọn, rõ ràng tiến độ/kết quả ${exampleMcName} đã hoàn thành ở đồng thời gian ngay trong khối [Thế giới song song] ở cuối trang.`,
-      `- ĐẶT ĐÚNG VỊ TRÍ TIẾNG LÒNG TRONG MẠCH TRUYỆN: Mọi đoạn Tiếng lòng (<wave_mind>...</wave_mind> hoặc *in nghiêng* theo chế độ đang bật) BẮT BUỘC đặt ngay sát nhịp truyện, hành động, cảm xúc hoặc câu thoại tương ứng trong thân bài chính văn — TUYỆT ĐỐI CẤM gom dồn tất cả Tiếng lòng vào một khối/ô ở cuối trang hay cuối lượt.`,
-      ...(isStPresetActive
+      ...(!useArkDefaultUI
         ? []
         : [
+            `- ĐẶT ĐÚNG VỊ TRÍ TIẾNG LÒNG TRONG MẠCH TRUYỆN: Mọi đoạn Tiếng lòng (<wave_mind>...</wave_mind> hoặc *in nghiêng* theo chế độ đang bật) BẮT BUỘC đặt ngay sát nhịp truyện, hành động, cảm xúc hoặc câu thoại tương ứng trong thân bài chính văn — TUYỆT ĐỐI CẤM gom dồn tất cả Tiếng lòng vào một khối/ô ở cuối trang hay cuối lượt.`,
             `- BẮT BUỘC XUẤT [Thế giới song song] Ở CUỐI MỖI LƯỢT, NGAY SAU BẢNG HUD TRẠNG THÁI: Sau khi hoàn tất chính văn và cập nhật bảng HUD trạng thái (nếu chế độ có HUD), AI BẮT BUỘC phải xuất khối độc lập \`[Thế giới song song]\` (tách riêng ở bên dưới bảng HUD, có thể bọc \`<wave_parallel>...</wave_parallel>\` hoặc đặt tiêu đề \`[Thế giới song song]\`) gồm **2–4 gạch đầu dòng súc tích** cập nhật diễn biến bên ngoài / đồng đạo / sự kiện song song với ${exampleMcName} (chỉ dùng nhân vật/sự kiện có căn cứ từ lorebook, hồ sơ, save kế thừa hoặc mạch truyện hiện tại; kèm 1 gạch đầu dòng tóm tắt tiến độ ${exampleMcName} nếu chính văn đang cắt cảnh; tách rõ địa điểm & thời điểm, KHÔNG gán suy nghĩ về ${exampleMcName} cho NPC chưa quen, KHÔNG nhét 3/5 người nổi tiếng ngẫu nhiên và cô lập hoàn toàn khỏi \`partyAndRelationships\` / \`worldState.lockedEntities\`).`,
           ]),
     ].join('\n'),
   });
 
-  // Guided UI Card auto-framing rule sent on every turn for ALL worlds
-  msgs.push({
-    role: 'system',
-    content: buildFateUiDisplayFrameRuleBlock(state.world?.genre, isStPresetActive),
-  });
+  // Guided UI Card auto-framing rule sent only when Ark Default UI is ON (applies universally to ALL worlds)
+  const fateUiDirectiveBlock = buildFateUiDisplayFrameRuleBlock(useArkDefaultUI);
+  if (fateUiDirectiveBlock) {
+    msgs.push({
+      role: 'system',
+      content: fateUiDirectiveBlock,
+    });
+  }
 
   // 4-BAR LYRIC PACING HARD LOCK — MUST BE AT THE VERY END OF SYSTEM PROMPT
   // Active whenever in Showbiz world OR whenever user turn contains song lyrics / lyric mode is active.
@@ -5104,13 +5128,13 @@ export function buildMessagesPayload(
       '[QUY TẮC NHẤT QUÁN TÀI SẢN & CẤP BẬC NPC]',
       '- ĐỐI CHIẾU TÀI SẢN THỰC TẾ: Trước khi miêu tả bất kỳ NPC nào mua sắm, đấu giá, trả giá hoặc nảy sinh suy nghĩ tiêu tiền, BẮT BUỘC đối chiếu mục `Tài sản & Vật tư hiện có` trong Hồ sơ NPC Động và diễn biến các trang trước.',
       '- CẤM BUFF TIỀN VÔ CĂN CỨ: TUYỆT ĐỐI CẤM tự ý buff tài sản/ngân lượng của NPC tại đấu giá trường, cửa hàng hay giao dịch; sức chi tiêu phải khớp chặt với cấp bậc, địa vị, cảnh giới và nguồn thu đã có.',
-      '- TIẾNG LÒNG CHÂN THỰC VỀ TÚI TIỀN: Các dòng độc thoại nội tâm trong `[💗 Tiếng lòng]` (`<wave_mind>` hoặc chữ nghiêng nội tâm) liên quan đến tiền bạc, mua bán, giá cả phải phản ánh trung thực số dư và khả năng chi trả thực tế của nhân vật tại thời điểm đó.',
+      '- TIẾNG LÒNG & TÀI SẢN CHÂN THỰC: Mọi miêu tả suy nghĩ nội tâm hoặc lời thoại nhân vật liên quan đến tiền bạc, mua bán, giá cả phải phản ánh trung thực số dư và khả năng chi trả thực tế của nhân vật tại thời điểm đó.',
       '[QUY TẮC NHẤT QUÁN ĐỊA LÝ & DI CHUYỂN NPC]',
-      isStPresetActive
+      !useArkDefaultUI
         ? '- ĐỐI CHIẾU TỌA ĐỘ TRƯỚC KHI VIẾT: Trước khi viết cảnh có mặt bất kỳ NPC nào, BẮT BUỘC đối chiếu `Vị trí địa lý hiện tại` của NPC đó trong Hồ sơ NPC Động và diễn biến các trang trước.'
         : '- ĐỐI CHIẾU TỌA ĐỘ TRƯỚC KHI VIẾT: Trước khi viết cảnh có mặt bất kỳ NPC nào hoặc viết khối `[Thế giới song song]`, BẮT BUỘC đối chiếu `Vị trí địa lý hiện tại` của NPC đó trong Hồ sơ NPC Động và diễn biến các trang trước.',
       '- CẤM DỊCH CHUYỂN TỨC THỜI: TUYỆT ĐỐI CẤM để NPC tự nhiên xuất hiện ở một châu lục, thành thị hay vùng đất khác với vị trí đã ghi nhận ở lượt trước nếu chưa đủ thời gian di chuyển thực tế và không có sự kiện hành trình giải thích rõ ràng.',
-      ...(isStPresetActive
+      ...(!useArkDefaultUI
         ? []
         : [
             '- TỌA ĐỘ TRONG [Thế giới song song]: Mọi hoạt động của từng NPC trong khối `[Thế giới song song]` ở cuối lượt phải diễn ra đúng tại tọa độ địa lý hiện tại của NPC đó.',
@@ -5129,7 +5153,7 @@ export function buildMessagesPayload(
       .join('\n\n'),
   });
 
-  if (isStPresetActive) {
+  if (isStPresetActive && !useArkDefaultUI) {
     msgs.push({
       role: 'system',
       content: ST_NO_LEGACY_PARALLEL_DIRECTIVE,
@@ -5199,7 +5223,7 @@ export function buildMessagesPayload(
         state.world?.genre === 'xianxia_vrmmo'
           ? ', chuyển sang tên/đạo hiệu Hán Việt tự nhiên và nhập vai tu tiên 100%'
           : ''
-      }); đặt Tiếng lòng đúng nhịp trong thân bài (cấm dồn cuối trang); không kéo ${exampleMcName} vào cảnh cắt${isStPresetActive ? '.' : ` mà tóm tắt ngắn gọn tiến độ ${exampleMcName} trong khối [Thế giới song song] ngay sau bảng HUD cuối trang.`}`
+      })${useArkDefaultUI ? '; đặt Tiếng lòng đúng nhịp trong thân bài (cấm dồn cuối trang)' : ''}; không kéo ${exampleMcName} vào cảnh cắt${!useArkDefaultUI ? '.' : ` mà tóm tắt ngắn gọn tiến độ ${exampleMcName} trong khối [Thế giới song song] ngay sau bảng HUD cuối trang.`}`
     : '';
   const tailMcAbsenceCue =
     mcAbsentInCurrentTurn && !isSceneCutOrSeparatePovPrompt
@@ -6003,38 +6027,24 @@ function buildEidolonNoAutoCurrencyConversionRule(): string {
 }
 
 function buildFateUiDisplayFrameRuleBlock(
-  genre?: string,
-  isStPresetActive = false,
+  useArkDefaultUI = true,
 ): string {
-  if (isStPresetActive) {
-    return [
-      '[QUY TẮC KHUNG HỘI THOẠI TIN NHẮN / WECHAT KHI BẬT PRESET KÍNH GIỚI]',
-      '- TUYỆT ĐỐI KHÔNG sử dụng khối `:::chat` hoặc cú pháp rời `Liên hệ:` / `Gửi:` / `Nhận:` để tạo khung chat mặc định của app.',
-      '- Mọi đoạn hội thoại tin nhắn điện thoại, SMS, WeChat, chat nhóm đều BẮT BUỘC dùng duy nhất thẻ `<lk_paper type="sms">...</lk_paper>` đúng chuẩn định dạng của Preset Kính Giới.',
-      '- Với thông báo hệ thống / bản tin đặc biệt (nếu Preset không có thẻ riêng), chỉ dùng `:::system`, `:::news` hoặc `:::dashboard`; tuyệt đối không bọc chính văn hay thẻ Kính Giới (`<lk_stamp>`, `<lk_status>`, `<lk_parallel>`, `<lk_paper>`).',
-    ].join('\n');
+  if (!useArkDefaultUI) {
+    return '';
   }
 
-  const wuxiaOrGenericHint =
-    genre === 'wuxia'
-      ? '- Gợi ý khung cho Võ Hiệp / Giang Hồ: dùng `:::system` cho bảng giám định võ công · thần binh · danh hiệu giang hồ, `:::news` cho cáo thị môn phái / bảng xếp hạng cao thủ / tin đồn giang hồ.'
-      : genre === 'urban' || genre === 'custom' || genre === 'fantasy'
-        ? '- Gợi ý khung bổ sung: dùng `:::system` cho thông báo hệ thống / bảng giám định, `:::news` cho bản tin / diễn đàn / bảng xếp hạng, `:::dashboard` cho bảng số liệu / giao dịch.'
-        : '';
-
   return [
-    '[QUY TẮC TỰ ĐỘNG ĐÓNG KHUNG UI — ÁP DỤNG CHO MỌI THẾ GIỚI]',
-    '- Trong mỗi lượt kể chuyện, bất cứ khi nào xuất hiện thông tin giao diện tương tác, thông báo hoặc dữ liệu ngoài lời kể thuần túy, bọc gọn nội dung đó vào khối `:::[loại_khung]` ... `:::` để giao diện vẽ thẻ UI Card nổi bật:',
-    '  + `:::system` — Dùng cho thông báo hệ thống game, bảng giám định vật phẩm/công pháp/kỹ năng, bảng nhiệm vụ, cảnh báo cảnh giới/trạng thái.',
-    '  + `:::news` — Dùng cho tin tức mạng xã hội, Hot Search, bảng xếp hạng, thông cáo tông môn/giang hồ hoặc bình luận độc giả.',
-    '  + `:::dashboard` — Dùng cho bảng thông số hậu đài, bảng giao dịch, đấu giá hoặc báo cáo tổng hợp.',
-    wuxiaOrGenericHint,
-    '- TUYỆT ĐỐI KHÔNG dùng `:::chat` hay cú pháp `Liên hệ:` / `Gửi:` / `Nhận:` để tạo khung chat mặc định. Nếu cần trình bày tin nhắn điện thoại / WeChat, viết theo thẻ `<lk_paper type="sms">` (khi dùng Preset Kính Giới) hoặc kể tự nhiên trong mạch truyện.',
-    '- Chỉ bọc phần thông báo/bảng tin vào khung `:::type ... :::`, tuyệt đối không bọc toàn bộ đoạn văn kể chuyện chính văn, bảng HUD tổng kết cuối lượt hay các thẻ `<mvu_state>` / `<lk_choices>` vào khung.',
-    '- Trong lời thoại của trợ lý/nhân vật (nếu dùng Trợ lý Bánh Rán / Thang Viên ở Preset), dùng trực tiếp tên **Bánh Rán:** hoặc **Thang Viên:**, tuyệt đối không xuất các ký tự biến thô như `{Cao|}` hay `{Thang|}`.',
-  ]
-    .filter(Boolean)
-    .join('\n');
+    '[QUY TẮC BỘ THẺ GIAO DIỆN MẶC ĐỊNH CỦA ARK — ÁP DỤNG CHUNG CHO MỌI THẾ GIỚI]',
+    '- Khi có thông tin giao diện tương tác, tin nhắn, chuyển khoản ngân hàng, thông báo hệ thống, bản tin, diễn đàn, hợp đồng hoặc dữ liệu tách biệt ngoài lời kể thuần túy, dùng bộ thẻ chuẩn của Ark (bọc `:::[loại_thẻ] ... :::` hoặc trong `<fate_ui>...</fate_ui>`) để hiển thị thẻ UI Card đồng nhất cho TẤT CẢ thế giới:',
+    '  + Tin nhắn / Liên lạc: `:::wechat`, `:::sms`, `:::qq`, `:::call`, `:::email` (hỗ trợ `[Liên hệ|Tên]`, `[Nhóm|Tên nhóm]`, `{Nhận|Tên: nội dung}`, `{Gửi|nội dung}`).',
+    '  + Ngân hàng / Giao dịch: `:::bank` (biến động số dư, chuyển khoản, thanh toán, nạp/rút).',
+    '  + Thông báo / Hệ thống / Hợp đồng: `:::notification`, `:::system`, `:::alert`, `:::notice`, `:::contract`, `:::document`.',
+    '  + Tin tức / Mạng xã hội / Diễn đàn: `:::news`, `:::weibo`, `:::forum`, `:::moments`, `:::trending`.',
+    '  + Bảng thông số / Hậu đài / Tiện ích: `:::dashboard`, `:::schedule`, `:::medical`, `:::order`, `:::meeting`.',
+    '  + Suy nghĩ nội tâm & Tuyến song song: `<wave_mind>...</wave_mind>` (hoặc `[Tiếng lòng]`) đặt xen đúng nhịp trong chính văn; `<wave_parallel>...</wave_parallel>` (hoặc `[Thế giới song song]`) đặt cuối lượt ngay sau HUD.',
+    '- Chỉ bọc phần thông báo/thẻ tương tác/dữ liệu vào khung thẻ UI, tuyệt đối không bọc toàn bộ chính văn tự sự, `<mvu_state>` hay `<lk_choices>` vào khung thẻ UI.',
+    '- Trong lời thoại của trợ lý/nhân vật, dùng tên hiển thị tự nhiên (như **Bánh Rán:** hoặc **Thang Viên:**), tuyệt đối không xuất biến thô `{Cao|}` hay `{Thang|}` ngoài khung thẻ.',
+  ].join('\n');
 }
 
 /**
@@ -6228,8 +6238,7 @@ function buildContinueFragmentMessages(
       : []),
     '',
     buildFateUiDisplayFrameRuleBlock(
-      state.world?.genre,
-      Boolean(state.tawaPreset?.activeSillyTavernPresetId),
+      isArkDefaultUiEnabled(state.config, state.tawaPreset),
     ),
     ...(state.world?.characterCard?.roleMode === 'world'
       ? [
@@ -6539,15 +6548,14 @@ function buildSeamlessAutoResumeMessages(options: {
     `1. Viết nối tiếp NGAY LẬP TỨC từ đúng ký tự cuối cùng của đoạn trợ lý đang dở ("...${exactTail}").`,
     '2. TUYỆT ĐỐI KHÔNG lặp lại bất kỳ câu, ý hay thẻ mở nào đã xuất ở đoạn trên; KHÔNG tóm tắt lại, KHÔNG mở lại <wave_mind>/<lk_mind> và KHÔNG viết suy nghĩ tiếng Anh.',
     keepExpandedResumeDepth
-      ? `3. GIỮ NHỊP TỰ NHIÊN THEO MỤC TIÊU ĐỘ DÀI: Phần luồng vừa nối lại không cần kết cảnh vội vã — hãy tiếp tục triển khai trọn vẹn cảnh, đối thoại hai chiều và diễn biến tương xứng mục tiêu độ dài (${resolveTargetLengthForPayload(state)}) rồi hoàn tất bảng HUD (nếu có) và khối [Thế giới song song] ngay dưới HUD.`
+      ? `3. GIỮ NHỊP TỰ NHIÊN THEO MỤC TIÊU ĐỘ DÀI: Phần luồng vừa nối lại không cần kết cảnh vội vã — hãy tiếp tục triển khai trọn vẹn cảnh, đối thoại hai chiều và diễn biến tương xứng mục tiêu độ dài (${resolveTargetLengthForPayload(state)}) rồi hoàn tất bảng HUD (nếu có)${isArkDefaultUiEnabled(state.config, state.tawaPreset) ? ' và khối [Thế giới song song] ngay dưới HUD' : ''}.`
       : '',
     missingTags.length > 0
       ? `${keepExpandedResumeDepth ? '4' : '3'}. Sau khi hoàn tất trọn vẹn chính văn (hoặc đóng phần thẻ đang dở), BẮT BUỘC ${missingTags.join(' rồi ')} và DỪNG NGAY lập tức.`
       : `${keepExpandedResumeDepth ? '4' : '3'}. Hoàn tất trọn vẹn phần kết của lượt truyện rồi DỪNG NGAY lập tức.`,
     '',
     buildFateUiDisplayFrameRuleBlock(
-      state.world?.genre,
-      Boolean(state.tawaPreset?.activeSillyTavernPresetId),
+      isArkDefaultUiEnabled(state.config, state.tawaPreset),
     ),
   ];
 
@@ -11672,11 +11680,17 @@ export async function runHierarchicalJournalStep(options: {
     );
     const a = samplePageThreeZonesForSummary(
       cleanedAssistForSummary,
-      extendedVrMode ? 5200 : 4000,
+      extendedVrMode ? 5400 : 4400,
     );
+    const pageMvuSnap = resolveMvuSnapshotForPage({
+      turns: state.turns || [],
+      pageIndex: Math.max(0, p - 1),
+    }).snapshot;
+    const pageLocHint = extractLocationFromMvuState(pageMvuSnap, t.assistant || '');
+    const pageItemsHint = extractInventoryItemNamesFromMvuState(pageMvuSnap).slice(0, 8);
     if (!u && !a) continue;
     batchLines.push(
-      `[Trang ${p}]${u ? `\nHành động: ${u}` : ''}${a ? `\nDiễn biến: ${a}` : ''}`,
+      `[Trang ${p}${pageLocHint ? ` | Địa điểm MVU: ${pageLocHint}` : ''}${pageItemsHint.length ? ` | Vật phẩm/Trang bị MVU: ${pageItemsHint.join(', ')}` : ''}]${u ? `\nHành động: ${u}` : ''}${a ? `\nDiễn biến: ${a}` : ''}`,
     );
   }
 
@@ -11693,41 +11707,45 @@ export async function runHierarchicalJournalStep(options: {
     batchLines.length > 0 &&
     (state.config?.proxyUrl || '').trim()
   ) {
+    const expectedPages = Math.max(1, toPage - fromPage + 1);
+    const targetMinBullets = expectedPages * 2;
+    const targetMaxBullets = Math.min(vrMemProfile.microMaxBullets, expectedPages * 3 + 1);
     const promptText = extendedVrMode
       ? [
-          `[CHẾ ĐỘ VRMMO: TRÍ NHỚ MỞ RỘNG x2 — SONG TẦNG VR & ĐỜI THỰC] Hãy tóm tắt đầy đủ diễn biến 5 trang truyện vừa rời cửa sổ gần nhất (Trang ${fromPage}–${toPage}) thành 5–8 gạch đầu dòng mạch lạc (ưu tiên mỗi trang 1 gạch đầu dòng dài ~460–640 ký tự, BẮT BUỘC bao quát đủ 3 nhịp diễn biến Đầu – Giữa – Cuối trang: (1) Đầu trang: tình huống mở đầu / hành động chính của MC -> (2) Giữa trang: cao trào / thỏa thuận / chiến đấu / tiết lộ quan trọng -> (3) Cuối trang: kết quả khép lại / chuyển đổi trạng thái).`,
-          'NGUYÊN TẮC BẮT BUỘC: Bỏ qua hoàn toàn các đoạn tả cảnh mở đầu thuần ngoại cảnh/thời tiết/không gian ("Gió biển...", "Ánh nắng...", "Bên trong đại sảnh...") khi chưa có hành động hoặc lời thoại nhân vật; đi thẳng vào hành động và hội thoại. TUYỆT ĐỐI KHÔNG chép tiêu đề trạng thái hoặc khối thông số (`**Tình Hình Hiện Tại — ...**`, `📊 Hậu Đài & Thông Số`, `:::`, `- **Mức truy nã:**`, `- **Tài sản:**`) vào tóm tắt. KHÔNG cắt vụn từng câu rời rạc, luôn giữ rõ chủ ngữ, bối cảnh và kết thúc trọn câu.',
-          'KHÓA 100% DANH SÁCH CÓ MẶT & VẮNG MẶT: MỖI gạch đầu dòng BẮT BUỘC ghi rõ thời gian/địa điểm và liệt kê ĐẦY ĐỦ 100% tên từng cá nhân trực tiếp có mặt lẫn người liên quan nhưng vắng mặt/về trước theo mẫu `[Có mặt: <tên đầy đủ từng người> | Vắng mặt / về trước: <tên nếu có>]` — TUYỆT ĐỐI CẤM dùng từ gộp chung ("mọi người", "cả nhóm", "họ") hay bỏ sót người đi cùng.',
-          'Bắt buộc giữ rõ các trục VRMMO song tầng:',
-          '1. Diễn biến cốt lõi, bản đồ/phó bản/tông môn/thành thị và các bước ngoặt lớn trong game VR.',
-          '2. Trang bị / vật phẩm / pháp bảo (ghi rõ tên & phẩm cấp), kỹ năng / công pháp / nghề nghiệp mở khóa hoặc đột phá.',
-          '3. Chuỗi nhiệm vụ ẩn, phần thưởng, giao dịch / đấu giá / RMT, tổ đội / bang hội và biến động danh vọng.',
-          '4. Biến động quan hệ NPC trong game (VR) và đời thực (IRL — CHỈ ghi danh tính đời thực nếu truyện đã từng tiết lộ, tuyệt đối không suy diễn), kèm mốc gặp mặt gần nhất của từng người khi có xuất hiện hoặc rời đi.',
-          '5. Trạng thái & sự kiện Tầng Đời Thực (IRL): đăng nhập/đăng xuất khoang VR, thời gian, tiền bạc, cuộc hẹn hoặc biến cố ngoài đời (nếu có).',
-          '6. Manh mối, bí mật, đầu mối nhiệm vụ hoặc tuyến cắt cảnh NPC quan trọng (tách rõ tuyến cắt cảnh để tránh trộn ký ức).',
+          `[CHẾ ĐỘ VRMMO: TRÍ NHỚ MỞ RỘNG — SONG TẦNG VR & ĐỜI THỰC] Hãy tóm tắt CHI TIẾT, ĐẦY ĐỦ cho TỪNG TRANG trong chặng 5 trang (Trang ${fromPage}–${toPage}).`,
+          `CẤU TRÚC BẮT BUỘC: Viết 2–3 gạch đầu dòng/trang (khoảng 120–200 chữ cho MỖI trang, tổng ${targetMinBullets}–${targetMaxBullets} gạch đầu dòng). TUYỆT ĐỐI KHÔNG tóm tắt sơ sài 1 dòng/trang!`,
+          'Mỗi trang PHẢI chia rõ 2–3 gạch đầu dòng bắt đầu đúng bằng `Trang X — ...`:',
+          '• `Trang X — Diễn biến & Địa điểm:`: Diễn biến chính theo 3 nhịp Đầu – Giữa – Cuối trang, địa điểm/bản đồ VR/IRL cụ thể, bước ngoặt chiến đấu/nhiệm vụ ẩn.',
+          '• `Trang X — Lời thoại & Cam kết:`: Lời thoại đinh (trích ngắn có chủ ngữ), giao kèo, lời hứa, thỏa thuận hoặc tiết lộ bí mật quan trọng.',
+          '• `Trang X — Biến động & Nhân sự:`: Biến động chỉ số, cảnh giới, kỹ năng/công pháp, trang bị/vật phẩm (tên & phẩm cấp), tài sản/danh vọng (viết thành câu văn liền mạch, KHÔNG dùng nhãn `- **Tài sản:**` hay `• Chỉ số:`) + cuối dòng ghi đủ `[Có mặt: <100% tên đầy đủ từng người> | Vắng mặt / về trước: <tên nếu có>]`.',
+          'NGUYÊN TẮC BẮT BUỘC: Bỏ qua hoàn toàn các đoạn tả cảnh mở đầu thuần ngoại cảnh/thời tiết/không gian chưa có hành động hoặc lời thoại nhân vật. TUYỆT ĐỐI KHÔNG chép tiêu đề trạng thái hoặc khối thông số (`**Tình Hình Hiện Tại — ...**`, `📊 Hậu Đài & Thông Số`, `:::`, `- **Mức truy nã:**`, `- **Tài sản:**`). CẤM dùng từ gộp chung ("mọi người", "cả nhóm", "họ").',
           '',
           batchLines.join('\n\n'),
           '',
-          'CHỈ trả về JSON hợp lệ gồm 5–8 phần tử: {"bullets": ["Trang X: ...", "..."]}',
+          `CHỈ trả về JSON hợp lệ gồm ${targetMinBullets}–${targetMaxBullets} phần tử theo đúng thứ tự trang: {"bullets": ["Trang ${fromPage} — Diễn biến & Địa điểm: ...", "Trang ${fromPage} — Lời thoại & Cam kết: ...", "Trang ${fromPage} — Biến động & Nhân sự: ... [Có mặt: ...]", "..."]}`,
         ].join('\n')
       : [
-          `Hãy tóm tắt đầy đủ, giữ nguyên mạch ngữ cảnh 5 trang truyện vừa rời cửa sổ gần nhất (Trang ${fromPage}–${toPage}) thành ĐÚNG 5 gạch đầu dòng (mỗi trang 1 gạch đầu dòng dài ~400–550 ký tự, BẮT BUỘC đủ 3 nhịp diễn biến Đầu – Giữa – Cuối trang: (1) Đầu trang: tình huống mở đầu / hành động chính của MC -> (2) Giữa trang: cao trào / thỏa thuận / chiến đấu / tiết lộ quan trọng -> (3) Cuối trang: kết quả khép lại / chuyển đổi trạng thái).`,
+          `Hãy tóm tắt CHI TIẾT, ĐẦY ĐỦ cho TỪNG TRANG trong chặng 5 trang vừa rời cửa sổ gần nhất (Trang ${fromPage}–${toPage}).`,
+          `CẤU TRÚC BẮT BUỘC: Viết 2–3 gạch đầu dòng/trang (khoảng 120–200 chữ cho MỖI trang, tổng ${targetMinBullets}–${targetMaxBullets} gạch đầu dòng). TUYỆT ĐỐI KHÔNG tóm tắt sơ sài 1 dòng/trang!`,
+          'Mỗi trang PHẢI chia rõ 2–3 gạch đầu dòng bắt đầu đúng bằng `Trang X — ...`:',
+          '• `Trang X — Diễn biến & Địa điểm:`: Diễn biến chính Đầu – Giữa – Cuối trang (ai làm gì, đụng độ/bước ngoặt ra sao) và địa điểm cụ thể.',
+          '• `Trang X — Lời thoại & Cam kết:`: Lời thoại quan trọng, giao kèo, cam kết, lời hứa hoặc thông tin/manh mối vừa tiết lộ.',
+          '• `Trang X — Biến động & Nhân sự:`: Biến động chỉ số, cảnh giới/cấp độ, tài sản/giao dịch lớn, vật phẩm/trang bị nhận hoặc mất (viết liền mạch trong câu, KHÔNG dùng nhãn `- **Tài sản:**` hay `• Chỉ số:`) + cuối dòng ghi đủ `[Có mặt: <100% tên đầy đủ từng người> | Vắng mặt / về trước: <tên nếu có>]`.',
           'NGUYÊN TẮC BẮT BUỘC:',
-          '- Bỏ qua hoàn toàn đoạn mở đầu thuần tả ngoại cảnh, thời tiết, không gian ("Gió biển...", "Ánh nắng...", "Bên trong đại sảnh...") chưa có hành động hay lời thoại nhân vật; chỉ lấy từ lúc nhân vật thực sự hành động hoặc cất lời thoại trở đi.',
-          '- TUYỆT ĐỐI KHÔNG chép tiêu đề trạng thái hoặc khối thông số hậu đài (`**Tình Hình Hiện Tại — ...**`, `📊 Hậu Đài & Thông Số`, `:::`, `- **Mức truy nã:**`, `- **Tài sản:**`) vào tóm tắt.',
-          '- MỖI trang BẮT BUỘC liệt kê 100% tên đầy đủ từng cá nhân trực tiếp có mặt lẫn người liên quan nhưng vắng mặt/về trước ngay cuối gạch đầu dòng theo mẫu `[Có mặt: <tên đầy đủ từng người> | Vắng mặt / về trước: <tên nếu có>]` (CẤM viết tắt, cấm bỏ sót người đi cùng, CẤM dùng "mọi người", "cả nhóm", "họ") và ghi rõ thời gian/địa điểm gặp mặt gần nhất khi có người xuất hiện hoặc rời đi.',
-          '- KHÔNG cắt vụn từng câu rời rạc, KHÔNG chỉ chép mỗi đầu trang, KHÔNG bỏ sót trang thứ 5, giữ nguyên chủ ngữ, tên nhân vật, địa điểm, giao dịch/vật phẩm, manh mối và kết quả cuối trang.',
+          '- Bỏ qua đoạn mở đầu thuần tả ngoại cảnh, thời tiết, không gian chưa có hành động/lời thoại.',
+          '- TUYỆT ĐỐI KHÔNG chép tiêu đề trạng thái hoặc khối thông số hậu đài (`**Tình Hình Hiện Tại — ...**`, `📊 Hậu Đài & Thông Số`, `:::`, `- **Mức truy nã:**`, `- **Tài sản:**`).',
+          '- Không bỏ sót bất kỳ trang nào trong 5 trang (đủ từ Trang ' + fromPage + ' đến Trang ' + toPage + '), CẤM gộp chung thành "mọi người"/"cả nhóm"/"họ".',
           '',
           batchLines.join('\n\n'),
           '',
-          'CHỈ trả về JSON hợp lệ gồm đủ 5 phần tử theo thứ tự trang: {"bullets": ["Trang X: ...", "..."]}',
+          `CHỈ trả về JSON hợp lệ gồm ${targetMinBullets}–${targetMaxBullets} phần tử theo đúng thứ tự trang: {"bullets": ["Trang ${fromPage} — Diễn biến & Địa điểm: ...", "Trang ${fromPage} — Lời thoại & Cam kết: ...", "Trang ${fromPage} — Biến động & Nhân sự: ... [Có mặt: ...]", "..."]}`,
         ].join('\n');
 
     const raw = await callAiJsonOrText(state, promptText, {
       systemPrompt: extendedVrMode
-        ? 'Bạn biên tập Nhật ký 5 trang mở rộng 3 nhịp Đầu-Giữa-Cuối cho tiểu thuyết VRMMO song tầng VR/IRL (460–640 ký tự/trang), bỏ qua tả cảnh mở đầu, liệt kê 100% tên đầy đủ từng người Có mặt & Vắng mặt và loại bỏ hoàn toàn **Tình Hình Hiện Tại — ...** cùng khối thông số hậu đài. CHỈ xuất JSON hợp lệ, không markdown.'
-        : 'Bạn biên tập Nhật ký 5 trang 3 nhịp Đầu-Giữa-Cuối bảo toàn khối ngữ cảnh (400–550 ký tự/trang, bỏ hẳn tả cảnh mở đầu, liệt kê 100% tên đầy đủ từng người Có mặt & Vắng mặt, loại bỏ hoàn toàn **Tình Hình Hiện Tại — ...** và khối thông số hậu đài, đủ cả 5 trang). CHỈ xuất JSON hợp lệ, không markdown.',
-      maxTokens: vrMemProfile.maxOutputTokens,
+        ? 'Bạn biên tập Nhật ký 5 trang CHI TIẾT cho tiểu thuyết VRMMO song tầng VR/IRL: bắt buộc 2–3 gạch đầu dòng (~120–200 chữ) cho MỖI trang gồm diễn biến & địa điểm, lời thoại/cam kết, biến động chỉ số/tài sản/vật phẩm + 100% tên Có mặt/Vắng mặt; bỏ qua tả cảnh mở đầu và khối thông số hậu đài. CHỈ xuất JSON hợp lệ, không markdown.'
+        : 'Bạn biên tập Nhật ký 5 trang CHI TIẾT: bắt buộc 2–3 gạch đầu dòng (~120–200 chữ) cho MỖI trang gồm diễn biến & địa điểm, lời thoại/cam kết, biến động chỉ số/tài sản/vật phẩm + 100% tên Có mặt/Vắng mặt; bỏ qua tả cảnh mở đầu và khối thông số hậu đài. CHỈ xuất JSON hợp lệ, không markdown.',
+      maxTokens: Math.max(vrMemProfile.maxOutputTokens, 8192),
       taskSlot: 'utility',
       logPrefix: '[Journal 5P]',
       onLog,
@@ -11739,35 +11757,40 @@ export async function runHierarchicalJournalStep(options: {
         .map((b) => cleanJournalSummaryArtifactText(String(b || '')).trim())
         .filter((b) => b.length >= 6)
         .slice(0, vrMemProfile.microMaxBullets);
-      const expectedPages = Math.max(1, toPage - fromPage + 1);
-      const hasEnoughDepth =
-        cleanedBullets.length >= expectedPages &&
-        cleanedBullets.slice(0, expectedPages).every((b) => b.length >= 180);
-      if (hasEnoughDepth) {
-        newMicro = {
-          id: `micro_${fromPage}_${toPage}_${Date.now()}`,
-          fromPage,
-          toPage,
-          bullets: cleanedBullets,
-          createdAt: Date.now(),
-        };
-      } else if (cleanedBullets.length > 0) {
+      if (cleanedBullets.length > 0) {
         const mergedBullets: string[] = [];
-        for (let idx = 0; idx < expectedPages; idx += 1) {
-          const aiB = cleanedBullets[idx] || '';
-          const locB = localMicroFallback.bullets[idx] || '';
-          mergedBullets.push(aiB.length >= 180 ? aiB : locB || aiB);
+        for (let pageNum = fromPage; pageNum <= toPage; pageNum += 1) {
+          const pageRe = new RegExp(`^trang\\s*${pageNum}\\b`, 'i');
+          const aiPageBullets = cleanedBullets.filter((b) => pageRe.test(b)).slice(0, 3);
+          const aiTotalChars = aiPageBullets.reduce((acc, b) => acc + b.length, 0);
+          const locPageBullets = localMicroFallback.bullets.filter((b) => pageRe.test(b));
+          if (aiPageBullets.length >= 2 && aiTotalChars >= 300) {
+            mergedBullets.push(...aiPageBullets);
+          } else if (aiPageBullets.length === 1 && aiPageBullets[0].length >= 420) {
+            mergedBullets.push(aiPageBullets[0]);
+            for (const lb of locPageBullets.slice(1)) {
+              mergedBullets.push(lb);
+            }
+          } else if (locPageBullets.length > 0) {
+            mergedBullets.push(...locPageBullets);
+          } else if (aiPageBullets.length > 0) {
+            mergedBullets.push(...aiPageBullets);
+          }
         }
-        for (let idx = expectedPages; idx < cleanedBullets.length; idx += 1) {
-          if (mergedBullets.length < vrMemProfile.microMaxBullets) {
-            mergedBullets.push(cleanedBullets[idx]);
+        for (const extra of cleanedBullets) {
+          if (mergedBullets.length >= vrMemProfile.microMaxBullets) break;
+          if (
+            !/^trang\s*\d+\b/i.test(extra) &&
+            !mergedBullets.includes(extra)
+          ) {
+            mergedBullets.push(extra);
           }
         }
         newMicro = {
           id: `micro_${fromPage}_${toPage}_${Date.now()}`,
           fromPage,
           toPage,
-          bullets: mergedBullets.filter(Boolean),
+          bullets: mergedBullets.filter(Boolean).slice(0, vrMemProfile.microMaxBullets),
           createdAt: Date.now(),
         };
       }
@@ -12038,11 +12061,12 @@ export async function runLongTermMemoryAndNpcDossierStep(options: {
   let aiCutawayFlag = false;
   let aiFocusNpc = '';
 
-  const shardCountInstruction = extendedVrMode
-    ? `CHẾ ĐỘ VRMMO MỞ RỘNG (~${pageTarget.wordCount} chữ): BẮT BUỘC trích đúng 4–6 khối ngữ cảnh liền mạch (Semantic Blocks) giàu tình tiết nhất của trang này, sắp xếp theo đúng trình tự thời gian từ trên xuống dưới của trang.`
-    : pageTarget.maxShards >= 4
-      ? `Trang này dài (~${pageTarget.wordCount} chữ, >= 1.500 chữ): BẮT BUỘC trích 3–4 khối ngữ cảnh liền mạch (Semantic Blocks) giàu tình tiết nhất của trang này, sắp xếp theo đúng trình tự thời gian từ trên xuống dưới của trang.`
-      : `Trang này (~${pageTarget.wordCount} chữ): BẮT BUỘC trích ĐÚNG 3 khối ngữ cảnh liền mạch (Semantic Blocks) giàu tình tiết nhất của trang này, sắp xếp theo đúng trình tự thời gian từ trên xuống dưới của trang.`;
+  const shardCountInstruction =
+    pageTarget.minShards >= 5
+      ? `Trang này dài (~${pageTarget.wordCount} chữ): BẮT BUỘC trích ĐÚNG 5–6 khối ngữ cảnh liền mạch (Semantic Blocks) phủ đều Đầu -> Giữa -> Cuối trang (KHÔNG gộp cụt mất tình tiết giữa trang), sắp xếp theo đúng trình tự thời gian từ trên xuống dưới của trang.`
+      : pageTarget.minShards >= 4
+        ? `Trang này (~${pageTarget.wordCount} chữ): BẮT BUỘC trích 4–5 khối ngữ cảnh liền mạch (Semantic Blocks) phủ đều Đầu – Giữa – Cuối trang, sắp xếp theo đúng trình tự thời gian từ trên xuống dưới của trang.`
+        : `Trang này (~${pageTarget.wordCount} chữ): BẮT BUỘC trích ĐÚNG 3–4 khối ngữ cảnh liền mạch (Semantic Blocks) giàu tình tiết nhất của trang này, sắp xếp theo đúng trình tự thời gian từ trên xuống dưới của trang.`;
 
   if (!effectiveLocalOnly && (state.config?.proxyUrl || '').trim()) {
     const existingDossierSummary = sanitizeDynamicNpcDossierList(
@@ -12062,11 +12086,11 @@ export async function runLongTermMemoryAndNpcDossierStep(options: {
         : `Hãy phân tích Trang ${pageNumber} vừa hoàn tất${activeClockLabelForTurn ? ` (Mốc đồng hồ truyện: ${activeClockLabelForTurn})` : ''} để thực hiện 3 việc:`,
       '1) Nhận diện xem đây có phải cảnh cắt sang góc nhìn riêng của một NPC khác (Thế giới song song / góc nhìn Thượng Đế, KHÔNG có nhân vật chính trực tiếp ở hiện trường) hay không -> đặt "isCutaway": true/false và "focusNpc": "<Tên NPC trung tâm cảnh cắt>".',
       extendedVrMode
-        ? `2) Trích xuất Ký ức Dài hạn chuyên sâu VRMMO theo ĐOẠN VĂN HOÀN CHỈNH LIỀN MẠCH — ${shardCountInstruction} MỖI MẢNH dài 400–650 ký tự (giữ trọn đoạn văn hoàn chỉnh, KHÔNG cắt cụt câu giữa chừng, KHÔNG lấy thẻ giao diện <lk_stamp>/<lk_paper>/<lk_status>/<UpdateVariable>/<thinking>, TUYỆT ĐỐI CẤM lưu hóa đơn mua đồ, số tiền giao dịch lẻ tẻ, thực đơn ăn uống hay địa chỉ cửa hàng/quán ăn thông thường), ưu tiên hội thoại, đối đầu, giao kèo, tên vật phẩm/trang bị/pháp bảo & phẩm cấp, kỹ năng/công pháp/nghề nghiệp, nhiệm vụ ẩn, tổ đội/bang hội, danh vọng và sự kiện IRL (nếu có). Sắp xếp "shards" theo trình tự thời gian. BẮT BUỘC điền "eventTimeLabel" (thời gian truyện), "npcs" (100% tên đầy đủ từng người trực tiếp có mặt tại hiện trường, CẤM viết tắt/bỏ sót người đi cùng/dùng "mọi người"/"cả nhóm") và "absentNpcs" (tên người liên quan nhưng vắng mặt hoặc về trước). Nếu isCutaway=true, mở đầu "content" bằng "[Tuyến NPC: <Tên NPC>] ".`
-        : `2) Trích xuất Ký ức Dài hạn theo ĐOẠN VĂN HOÀN CHỈNH LIỀN MẠCH — ${shardCountInstruction} MỖI MẢNH dài 400–600 ký tự (giữ nguyên cụm đoạn văn hoàn chỉnh bảo toàn chủ ngữ, lời thoại và bối cảnh; KHÔNG cắt cụt câu giữa chừng, KHÔNG trích thẻ giao diện <lk_stamp>/<lk_paper>/<lk_status>/<UpdateVariable>/<thinking>, TUYỆT ĐỐI CẤM lưu hóa đơn mua đồ, số tiền giao dịch lẻ tẻ, thực đơn ăn uống hay địa chỉ cửa hàng/quán ăn thông thường vì tiền/tài sản do MVU quản lý). Sắp xếp "shards" theo trình tự thời gian từ trên xuống dưới. BẮT BUỘC điền "eventTimeLabel" (thời gian truyện), "npcs" (100% tên đầy đủ từng người trực tiếp có mặt tại hiện trường, CẤM viết tắt/bỏ sót người đi cùng/dùng "mọi người"/"cả nhóm") và "absentNpcs" (tên người liên quan nhưng vắng mặt hoặc về trước). Nếu isCutaway=true, mở đầu "content" bằng "[Tuyến NPC: <Tên NPC>] ".`,
+        ? `2) Trích xuất Ký ức Dài hạn chuyên sâu VRMMO theo ĐOẠN VĂN HOÀN CHỈNH LIỀN MẠCH — ${shardCountInstruction} MỖI MẢNH dài 240–480 ký tự (tách nhỏ từng tình tiết rõ ràng thay vì gộp dài, KHÔNG bỏ lọt diễn biến giữa trang, KHÔNG cắt cụt câu giữa chừng, KHÔNG lấy thẻ giao diện <lk_stamp>/<lk_paper>/<lk_status>/<UpdateVariable>/<thinking>, TUYỆT ĐỐI CẤM lưu hóa đơn mua đồ, số tiền giao dịch lẻ tẻ, thực đơn ăn uống hay địa chỉ cửa hàng/quán ăn thông thường), ưu tiên hội thoại, đối đầu, giao kèo, tên vật phẩm/trang bị/pháp bảo & phẩm cấp, kỹ năng/công pháp/nghề nghiệp, nhiệm vụ ẩn, tổ đội/bang hội, danh vọng và sự kiện IRL (nếu có). Sắp xếp "shards" theo trình tự thời gian. BẮT BUỘC điền "eventTimeLabel" (thời gian truyện), "npcs" (100% tên đầy đủ từng người trực tiếp có mặt tại hiện trường, CẤM viết tắt/bỏ sót người đi cùng/dùng "mọi người"/"cả nhóm") và "absentNpcs" (tên người liên quan nhưng vắng mặt hoặc về trước). Nếu isCutaway=true, mở đầu "content" bằng "[Tuyến NPC: <Tên NPC>] ".`
+        : `2) Trích xuất Ký ức Dài hạn theo ĐOẠN VĂN HOÀN CHỈNH LIỀN MẠCH — ${shardCountInstruction} MỖI MẢNH dài 220–450 ký tự (tách rõ từng tình tiết Đầu – Giữa – Cuối trang thay vì gộp cụt, bảo toàn chủ ngữ, lời thoại và bối cảnh; KHÔNG cắt cụt câu giữa chừng, KHÔNG trích thẻ giao diện <lk_stamp>/<lk_paper>/<lk_status>/<UpdateVariable>/<thinking>, TUYỆT ĐỐI CẤM lưu hóa đơn mua đồ, số tiền giao dịch lẻ tẻ, thực đơn ăn uống hay địa chỉ cửa hàng/quán ăn thông thường vì tiền/tài sản do MVU quản lý). Sắp xếp "shards" theo trình tự thời gian từ trên xuống dưới. BẮT BUỘC điền "eventTimeLabel" (thời gian truyện), "npcs" (100% tên đầy đủ từng người trực tiếp có mặt tại hiện trường, CẤM viết tắt/bỏ sót người đi cùng/dùng "mọi người"/"cả nhóm") và "absentNpcs" (tên người liên quan nhưng vắng mặt hoặc về trước). Nếu isCutaway=true, mở đầu "content" bằng "[Tuyến NPC: <Tên NPC>] ".`,
       extendedVrMode
-        ? `3) Cập nhật Hồ sơ NPC Động SONG TẦNG VR & IRL cho tối đa 12 NPC thực sự xuất hiện/tương tác trong trang này (CHỈ dùng tên riêng/họ tên đầy đủ hoặc nghệ danh nhân vật rõ ràng; tuyệt đối KHÔNG đưa MC, đại từ/xưng hô chung, địa điểm/thiết bị/thời gian/động từ như Studio, Hầm, Tuần, Thiếu, Ngồi, Trước, Đến, Trên, Cậu, Khi, Cánh, Bối, Các, Model, Ally, Thằng, và KHÔNG ghép chữ qua dấu chấm câu như "Y. Ngồi", "Studio A. Các"). Mỗi hồ sơ tổng hợp sâu tới 800 ký tự gồm các trường tách bạch: "identity" (thân phận/chức danh/phe phái), "personality" (nét tính cách/khí chất thể hiện rõ), "relationship" (quan hệ & thái độ hiện tại với ${mcName || 'MC'}), "firstEncounter" (CHỈ điền khi NPC mới gặp lần đầu: gặp ở đâu/khi nào, CẤM ghi đè bằng lần gặp sau), "timelineMilestone" (một câu ngắn ghi diễn biến gặp gỡ/quan hệ ở trang này để nối tiếp theo thứ tự thời gian), "keyEvents" (chuỗi sự kiện/bước ngoặt quan trọng gắn với NPC này), "lastMetTime" (mốc thời gian truyện gặp trực tiếp gần nhất), "lastMetLocation" (địa điểm gặp gần nhất), "lastMetWith" (mảng 100% tên đầy đủ tất cả người đi cùng lúc đó), "vrIdentityAndLocation", "irlIdentityAndLocation" (CHỈ điền nếu truyện đã tiết lộ rõ), "location", "latestImpression", "activeGoalOrSecret", "resources". Nếu trang này có thay đổi lớn về tài sản/nơi ở thật, trạng thái học tập/công việc (+ mốc ngày) hoặc nhóm NPC nào mới biết sự thật/tới nhà thật, cập nhật thêm vào "canonFactsUpdate".`
-        : `3) Cập nhật Hồ sơ NPC Động cho tối đa 12 NPC thực sự xuất hiện/tương tác trong trang này (CHỈ dùng tên riêng/họ tên đầy đủ hoặc nghệ danh nhân vật rõ ràng; tuyệt đối KHÔNG đưa MC, đại từ/xưng hô chung, địa điểm/thiết bị/thời gian/động từ như Studio, Hầm, Tuần, Thiếu, Ngồi, Trước, Đến, Trên, Cậu, Khi, Cánh, Bối, Các, Model, Ally, Thằng, và KHÔNG ghép chữ qua dấu chấm câu như "Y. Ngồi", "Studio A. Các"). Mỗi hồ sơ tổng hợp chi tiết tới 800 ký tự gồm rõ: "identity" (thân phận/chức danh/phe phái), "personality" (tính cách bộc lộ), "relationship" (quan hệ & thái độ với ${mcName || 'MC'}), "firstEncounter" (CHỈ điền khi NPC mới gặp lần đầu: gặp ở đâu/khi nào, CẤM ghi đè bằng lần gặp sau), "timelineMilestone" (một câu ngắn ghi diễn biến gặp gỡ/quan hệ ở trang này để nối tiếp theo thứ tự thời gian), "keyEvents" (chuỗi sự kiện quan trọng gắn với NPC này, không ghi hóa đơn/tiền lẻ), "lastMetTime" (mốc thời gian truyện gặp trực tiếp gần nhất), "lastMetLocation" (địa điểm gặp gần nhất), "lastMetWith" (mảng 100% tên đầy đủ tất cả người đi cùng lúc đó), "location" (vị trí địa lý hiện tại), "latestImpression", "activeGoalOrSecret", "resources" (vật tư/trang bị cốt truyện nổi bật nếu có). Nếu trang này có thay đổi lớn về tài sản/nơi ở thật, trạng thái học tập/công việc (+ mốc ngày) hoặc nhóm NPC nào mới biết sự thật/tới nhà thật, cập nhật thêm vào "canonFactsUpdate". Không bịa NPC ngoài cảnh.`,
+        ? `3) Cập nhật Hồ sơ NPC Động SONG TẦNG VR & IRL cho tối đa 12 NPC có TÊN RIÊNG RÕ RÀNG và thực sự có tương tác trực tiếp trong trang này. BỘ LỌC TÊN RÁC BẮT BUỘC: TUYỆT ĐỐI KHÔNG đưa MC, danh từ chung, tên quái vật/yêu thú/ma thú/boss, địa danh, vật phẩm/kỹ năng, đại từ xưng hô, chức danh chung chung không có tên riêng ("Hộ vệ áo đen", "Lão nhân nón lá", "Anh bảo vệ", "Cô lễ tân", "Chưởng quỹ tiệm đan"), hay thực thể chỉ nhắc thoáng qua không tương tác. Mỗi hồ sơ tổng hợp sâu tới 800 ký tự gồm các trường tách bạch: "identity" (thân phận/chức danh/phe phái), "personality" (nét tính cách/khí chất thể hiện rõ), "relationship" (quan hệ & thái độ hiện tại với ${mcName || 'MC'}), "firstEncounter" (CHỈ điền khi NPC mới gặp lần đầu: gặp ở đâu/khi nào, CẤM ghi đè bằng lần gặp sau), "timelineMilestone" (một câu ngắn ghi diễn biến gặp gỡ/quan hệ ở trang này để nối tiếp theo thứ tự thời gian), "keyEvents" (chuỗi sự kiện/bước ngoặt quan trọng gắn với NPC này), "lastMetTime" (mốc thời gian truyện gặp trực tiếp gần nhất), "lastMetLocation" (địa điểm gặp gần nhất), "lastMetWith" (mảng 100% tên đầy đủ tất cả người đi cùng lúc đó), "vrIdentityAndLocation", "irlIdentityAndLocation" (CHỈ điền nếu truyện đã tiết lộ rõ), "location", "latestImpression", "activeGoalOrSecret", "resources". Nếu trang này có thay đổi lớn về tài sản/nơi ở thật, trạng thái học tập/công việc (+ mốc ngày) hoặc nhóm NPC nào mới biết sự thật/tới nhà thật, cập nhật thêm vào "canonFactsUpdate".`
+        : `3) Cập nhật Hồ sơ NPC Động cho tối đa 12 NPC có TÊN RIÊNG RÕ RÀNG và thực sự có tương tác trực tiếp trong trang này. BỘ LỌC TÊN RÁC BẮT BUỘC: TUYỆT ĐỐI KHÔNG đưa MC, danh từ chung, tên quái vật/yêu thú/ma thú/boss, địa danh, vật phẩm/kỹ năng, đại từ xưng hô, chức danh chung chung không có tên riêng ("Hộ vệ áo đen", "Lão nhân nón lá", "Anh bảo vệ", "Cô lễ tân", "Chưởng quỹ tiệm đan"), hay thực thể chỉ nhắc thoáng qua không tương tác. Mỗi hồ sơ tổng hợp chi tiết tới 800 ký tự gồm rõ: "identity" (thân phận/chức danh/phe phái), "personality" (tính cách bộc lộ), "relationship" (quan hệ & thái độ với ${mcName || 'MC'}), "firstEncounter" (CHỈ điền khi NPC mới gặp lần đầu: gặp ở đâu/khi nào, CẤM ghi đè bằng lần gặp sau), "timelineMilestone" (một câu ngắn ghi diễn biến gặp gỡ/quan hệ ở trang này để nối tiếp theo thứ tự thời gian), "keyEvents" (chuỗi sự kiện quan trọng gắn với NPC này, không ghi hóa đơn/tiền lẻ), "lastMetTime" (mốc thời gian truyện gặp trực tiếp gần nhất), "lastMetLocation" (địa điểm gặp gần nhất), "lastMetWith" (mảng 100% tên đầy đủ tất cả người đi cùng lúc đó), "location" (vị trí địa lý hiện tại), "latestImpression", "activeGoalOrSecret", "resources" (vật tư/trang bị cốt truyện nổi bật nếu có). Nếu trang này có thay đổi lớn về tài sản/nơi ở thật, trạng thái học tập/công việc (+ mốc ngày) hoặc nhóm NPC nào mới biết sự thật/tới nhà thật, cập nhật thêm vào "canonFactsUpdate". Không bịa NPC ngoài cảnh.`,
       cutawayDetected.isCutaway
         ? `\n[Gợi ý hệ thống]: Trang này có dấu hiệu là cảnh cắt sang tuyến riêng${cutawayDetected.focusNpcName ? ` của ${cutawayDetected.focusNpcName}` : ''}.`
         : '',
@@ -12083,16 +12107,16 @@ export async function runLongTermMemoryAndNpcDossierStep(options: {
       '',
       'CHỈ trả về JSON hợp lệ theo mẫu sau (không markdown):',
       extendedVrMode
-        ? '{"isCutaway":false,"focusNpc":"","shards": [{"content": "Đoạn văn hoàn chỉnh 400-650 ký tự (không cắt cụt câu, không hóa đơn/thực đơn)", "eventTimeLabel": "Mốc thời gian truyện", "location": "Bản đồ/Tông môn hoặc địa điểm IRL", "npcs": ["100% tên đầy đủ từng người có mặt"], "absentNpcs": ["Tên người liên quan nhưng vắng mặt/về trước"], "keywords": ["Tên riêng", "Vật phẩm/Phẩm cấp", "Kỹ năng/Nhiệm vụ"], "importance": 4}], "npcUpdates": [{"name": "Tên NPC", "identity": "Thân phận/Chức danh", "personality": "Tính cách", "relationship": "Quan hệ với MC", "firstEncounter": "", "timelineMilestone": "Tr. X: ...", "keyEvents": "Chuỗi sự kiện quan trọng gắn với NPC này", "lastMetTime": "Mốc thời gian gặp gần nhất", "lastMetLocation": "Địa điểm gặp", "lastMetWith": ["100% tên người đi cùng"], "vrIdentityAndLocation": "IGN/Đạo hiệu · Bang hội/Tông môn · Bản đồ VR", "irlIdentityAndLocation": "", "location": "Địa điểm hiện tại", "latestImpression": "Trạng thái/Ấn tượng mới nhất", "activeGoalOrSecret": "Mục tiêu/Bí mật", "resources": "Trang bị/Tài sản lớn nếu có"}], "canonFactsUpdate": {"assetsAndResidence": "", "studyWorkStatus": "", "studyWorkSinceDate": "", "additionalFacts": "", "npcKnowledgeGroups": []}}'
-        : '{"isCutaway":false,"focusNpc":"","shards": [{"content": "Đoạn văn hoàn chỉnh 400-600 ký tự (giữ nguyên chủ ngữ, hội thoại, kết quả, không hóa đơn/thực đơn/địa chỉ quán ăn)", "eventTimeLabel": "Mốc thời gian truyện", "location": "Địa điểm", "npcs": ["100% tên đầy đủ từng người có mặt"], "absentNpcs": ["Tên người liên quan nhưng vắng mặt/về trước"], "keywords": ["Tên riêng", "Vật phẩm/Cảnh giới"], "importance": 4}], "npcUpdates": [{"name": "Tên NPC", "identity": "Thân phận/Chức danh", "personality": "Tính cách", "relationship": "Quan hệ với MC", "firstEncounter": "", "timelineMilestone": "Tr. X: ...", "keyEvents": "Chuỗi sự kiện quan trọng gắn với NPC này", "lastMetTime": "Mốc thời gian gặp gần nhất", "lastMetLocation": "Địa điểm gặp", "lastMetWith": ["100% tên người đi cùng"], "location": "Địa điểm hiện tại", "latestImpression": "Trạng thái/Ấn tượng mới nhất", "activeGoalOrSecret": "Mục tiêu/Bí mật", "resources": "Tài sản/Trang bị cốt truyện nổi bật"}], "canonFactsUpdate": {"assetsAndResidence": "", "studyWorkStatus": "", "studyWorkSinceDate": "", "additionalFacts": "", "npcKnowledgeGroups": []}}',
+        ? '{"isCutaway":false,"focusNpc":"","shards": [{"content": "Đoạn văn hoàn chỉnh 240-480 ký tự (không cắt cụt câu, không hóa đơn/thực đơn)", "eventTimeLabel": "Mốc thời gian truyện", "location": "Bản đồ/Tông môn hoặc địa điểm IRL", "npcs": ["100% tên đầy đủ từng người có mặt"], "absentNpcs": ["Tên người liên quan nhưng vắng mặt/về trước"], "keywords": ["Tên riêng", "Vật phẩm/Phẩm cấp", "Kỹ năng/Nhiệm vụ"], "importance": 4}], "npcUpdates": [{"name": "Tên NPC", "identity": "Thân phận/Chức danh", "personality": "Tính cách", "relationship": "Quan hệ với MC", "firstEncounter": "", "timelineMilestone": "Tr. X: ...", "keyEvents": "Chuỗi sự kiện quan trọng gắn với NPC này", "lastMetTime": "Mốc thời gian gặp gần nhất", "lastMetLocation": "Địa điểm gặp", "lastMetWith": ["100% tên người đi cùng"], "vrIdentityAndLocation": "IGN/Đạo hiệu · Bang hội/Tông môn · Bản đồ VR", "irlIdentityAndLocation": "", "location": "Địa điểm hiện tại", "latestImpression": "Trạng thái/Ấn tượng mới nhất", "activeGoalOrSecret": "Mục tiêu/Bí mật", "resources": "Trang bị/Tài sản lớn nếu có"}], "canonFactsUpdate": {"assetsAndResidence": "", "studyWorkStatus": "", "studyWorkSinceDate": "", "additionalFacts": "", "npcKnowledgeGroups": []}}'
+        : '{"isCutaway":false,"focusNpc":"","shards": [{"content": "Đoạn văn hoàn chỉnh 220-450 ký tự (giữ nguyên chủ ngữ, hội thoại, kết quả, không hóa đơn/thực đơn/địa chỉ quán ăn)", "eventTimeLabel": "Mốc thời gian truyện", "location": "Địa điểm", "npcs": ["100% tên đầy đủ từng người có mặt"], "absentNpcs": ["Tên người liên quan nhưng vắng mặt/về trước"], "keywords": ["Tên riêng", "Vật phẩm/Cảnh giới"], "importance": 4}], "npcUpdates": [{"name": "Tên NPC", "identity": "Thân phận/Chức danh", "personality": "Tính cách", "relationship": "Quan hệ với MC", "firstEncounter": "", "timelineMilestone": "Tr. X: ...", "keyEvents": "Chuỗi sự kiện quan trọng gắn với NPC này", "lastMetTime": "Mốc thời gian gặp gần nhất", "lastMetLocation": "Địa điểm gặp", "lastMetWith": ["100% tên người đi cùng"], "location": "Địa điểm hiện tại", "latestImpression": "Trạng thái/Ấn tượng mới nhất", "activeGoalOrSecret": "Mục tiêu/Bí mật", "resources": "Tài sản/Trang bị cốt truyện nổi bật"}], "canonFactsUpdate": {"assetsAndResidence": "", "studyWorkStatus": "", "studyWorkSinceDate": "", "additionalFacts": "", "npcKnowledgeGroups": []}}',
     ]
       .filter(Boolean)
       .join('\n');
 
     const raw = await callAiJsonOrText(state, promptText, {
       systemPrompt: extendedVrMode
-        ? 'Bạn trích xuất ký ức dài hạn VRMMO theo khối ngữ cảnh liền mạch (4–6 khối/trang, tối thiểu 340–520 ký tự/khối, không cắt vụn câu) kèm 100% tên đầy đủ người Có mặt/Vắng mặt & hồ sơ NPC song tầng VR/IRL (có mốc gặp mặt gần nhất riêng từng người). CHỈ trả về JSON hợp lệ.'
-        : 'Bạn trích xuất ký ức dài hạn theo khối ngữ cảnh liền mạch (3 khối giàu tình tiết nhất/trang, tối thiểu 280–450 ký tự/khối, sắp theo trình tự trang, không cắt vụn câu) kèm 100% tên đầy đủ người Có mặt/Vắng mặt & hồ sơ NPC (có mốc gặp mặt gần nhất riêng từng người). CHỈ trả về JSON hợp lệ.',
+        ? `Bạn trích xuất ký ức dài hạn VRMMO theo khối ngữ cảnh liền mạch (${pageTarget.minShards}–${pageTarget.maxShards} khối/trang phủ đều Đầu-Giữa-Cuối, 240–480 ký tự/khối, không cắt vụn câu) kèm 100% tên đầy đủ người Có mặt/Vắng mặt & hồ sơ NPC thực sự tương tác (cấm tuyệt đối tên rác/quái vật/chức danh chung). CHỈ trả về JSON hợp lệ.`
+        : `Bạn trích xuất ký ức dài hạn theo khối ngữ cảnh liền mạch (${pageTarget.minShards}–${pageTarget.maxShards} khối/trang phủ đều Đầu-Giữa-Cuối, 220–450 ký tự/khối, sắp theo trình tự trang, không cắt vụn câu) kèm 100% tên đầy đủ người Có mặt/Vắng mặt & hồ sơ NPC thực sự tương tác (cấm tuyệt đối tên rác/quái vật/chức danh chung). CHỈ trả về JSON hợp lệ.`,
       maxTokens: vrMemProfile.maxOutputTokens,
       taskSlot: 'utility',
       logPrefix: '[LongTerm RAG]',
@@ -12600,6 +12624,10 @@ export async function runConsolidatedFivePageMemorySync(options: {
     '';
 
   const batchLines: string[] = [];
+  const batchPageTargets = new Map<
+    number,
+    { wordCount: number; minShards: number; maxShards: number }
+  >();
   for (let p = fromPage; p <= toPage; p += 1) {
     const t = state.turns[p - 1];
     if (!t) continue;
@@ -12607,19 +12635,29 @@ export async function runConsolidatedFivePageMemorySync(options: {
       cleanNarrativePreserveParagraphs(
         stripStoryPlanningAndMeta(stripPresetUiAndMetaTagsForMemory(t.user || '')),
       ),
-      320,
+      360,
     );
     const cleanedAssist = stripLeadingSceneryParagraphsForSummary(
       stripStoryPlanningAndMeta(stripPresetUiAndMetaTagsForMemory(t.assistant || '')),
       knownNames,
     );
+    const pt = resolveTargetShardRangeForPage(cleanedAssist || u, {
+      extendedVrMode,
+    });
+    batchPageTargets.set(p, pt);
     const a = samplePageThreeZonesForSummary(
       cleanedAssist,
-      extendedVrMode ? 3800 : 2800,
+      extendedVrMode ? 4800 : 3800,
     );
+    const pageMvuSnap = resolveMvuSnapshotForPage({
+      turns: state.turns || [],
+      pageIndex: Math.max(0, p - 1),
+    }).snapshot;
+    const pageLocHint = extractLocationFromMvuState(pageMvuSnap, t.assistant || '');
+    const pageItemsHint = extractInventoryItemNamesFromMvuState(pageMvuSnap).slice(0, 8);
     if (!u && !a) continue;
     batchLines.push(
-      `[Trang ${p}]${u ? `\nHành động: ${u}` : ''}${a ? `\nDiễn biến: ${a}` : ''}`,
+      `[Trang ${p} (~${pt.wordCount} chữ · cần ${pt.minShards}–${pt.maxShards} mảnh ký ức)${pageLocHint ? ` | Địa điểm MVU: ${pageLocHint}` : ''}${pageItemsHint.length ? ` | Vật phẩm MVU: ${pageItemsHint.join(', ')}` : ''}]${u ? `\nHành động: ${u}` : ''}${a ? `\nDiễn biến: ${a}` : ''}`,
     );
   }
 
@@ -12665,9 +12703,9 @@ export async function runConsolidatedFivePageMemorySync(options: {
   if (allowSingleAiCall) {
     const promptText = [
       `Hãy thực hiện ĐÚNG 1 lần tổng hợp gộp cho chặng 5 trang (Trang ${fromPage}–${toPage})${activeClockLabel5P ? ` [Mốc đồng hồ hiện hành: ${activeClockLabel5P}]` : ''} gồm các phần đầy đủ, chính xác (KHÔNG chép thẻ <lk_stamp>/<lk_paper>/<lk_status>/<UpdateVariable>/<thinking>, CẤM lưu hóa đơn mua sắm, số tiền lẻ tẻ, thực đơn ăn uống hay địa chỉ cửa hàng thông thường):`,
-      `1) "bullets": ĐÚNG 5 gạch đầu dòng (mỗi trang 1 gạch đầu dòng ~400–600 ký tự trọn câu, bao quát Đầu–Giữa–Cuối trang, bỏ tả cảnh mở đầu và khối thông số/trạng thái; BẮT BUỘC liệt kê cuối mỗi dòng \`[Có mặt: 100% tên đầy đủ từng người | Vắng mặt / về trước: tên nếu có]\`, CẤM dùng "mọi người"/"cả nhóm"/"họ").`,
-      `2) "shards": 4–6 đoạn văn ký ức dài hạn hoàn chỉnh trong 5 trang (mỗi đoạn ~400–600 ký tự, không cắt cụt câu, ghi rõ "pageNumber" trong khoảng ${fromPage}..${toPage}, "eventTimeLabel", "npcs" liệt kê 100% tên đầy đủ từng người trực tiếp có mặt, "absentNpcs" liệt kê người vắng mặt/về trước, tên nhân vật, sự kiện/giao kèo/vật phẩm/bước ngoặt).`,
-      `3) "npcUpdates": tối đa 12 NPC thực sự xuất hiện/tương tác trong 5 trang này (CHỈ dùng tên riêng thực sự hoặc nghệ danh nhân vật; KHÔNG đưa MC ${effectiveMcName || 'Main'}, đại từ chung, địa điểm/thiết bị/thời gian/động từ hay tên giả chứa dấu chấm tắt kiểu "Y. ...", "Studio A. ..."). Điền rõ: identity (thân phận), personality (tính cách), relationship (quan hệ với MC), firstEncounter (CHỈ điền khi NPC mới gặp lần đầu, KHÔNG ghi đè bằng lần gặp sau), timelineMilestone (diễn biến gặp gỡ/quan hệ mới theo thứ tự thời gian), keyEvents (chuỗi sự kiện quan trọng gắn với NPC, dài tới 800 ký tự), lastMetTime (mốc thời gian gặp gần nhất), lastMetLocation (địa điểm gặp gần nhất), lastMetWith (mảng 100% tên đầy đủ người đi cùng lúc đó).`,
+      `1) "bullets": BẮT BUỘC viết 2–3 gạch đầu dòng CHI TIẾT cho MỖI trang (~120–200 chữ/trang, tổng 10–15 gạch đầu dòng cho chặng 5 trang, TUYỆT ĐỐI KHÔNG tóm tắt sơ sài 1 dòng/trang). Bắt đầu mỗi dòng bằng "Trang X — Diễn biến & Địa điểm:", "Trang X — Lời thoại & Cam kết:", "Trang X — Biến động & Nhân sự:" (viết biến động chỉ số/tài sản/vật phẩm liền mạch trong câu, KHÔNG dùng "- **Tài sản:**"; cuối dòng ghi \`[Có mặt: 100% tên đầy đủ từng người | Vắng mặt / về trước: tên nếu có]\`, CẤM dùng "mọi người"/"cả nhóm"/"họ").`,
+      `2) "shards": Trích đoạn văn ký ức dài hạn hoàn chỉnh theo từng trang (tổng 12–28 mảnh cho cả 5 trang; MỖI trang dài >=1.350 chữ bắt buộc tách 5–6 mảnh 220–450 ký tự phủ đều Đầu -> Giữa -> Cuối trang để KHÔNG gộp cụt tình tiết giữa trang), ghi rõ "pageNumber" trong khoảng ${fromPage}..${toPage}, "eventTimeLabel", "npcs" (100% tên đầy đủ từng người trực tiếp có mặt), "absentNpcs".`,
+      `3) "npcUpdates": tối đa 12 NPC có TÊN RIÊNG RÕ RÀNG và thực sự tương tác trực tiếp trong 5 trang này. BỘ LỌC TÊN RÁC: CẤM tuyệt đối MC ${effectiveMcName || 'Main'}, danh từ chung, tên quái vật/yêu thú/boss, địa danh, vật phẩm/kỹ năng, đại từ xưng hô, chức danh chung chung không tên riêng ("Hộ vệ áo đen", "Lão nhân nón lá", "Anh bảo vệ", "Cô lễ tân"), hay thực thể chỉ thoáng qua không có tương tác. Điền rõ: identity, personality, relationship, firstEncounter, timelineMilestone, keyEvents, lastMetTime, lastMetLocation, lastMetWith.`,
       `4) "canonFactsUpdate" (tùy chọn, CHỈ điền nếu 5 trang này có thay đổi lớn về tài sản/nơi ở thật, trạng thái học/làm + mốc ngày, hoặc nhóm NPC mới biết sự thật / tới nhà thật).`,
       knownNames.length
         ? `\nNhân vật đã biết: ${knownNames.slice(0, 24).join(', ')}`
@@ -12676,15 +12714,15 @@ export async function runConsolidatedFivePageMemorySync(options: {
       batchLines.join('\n\n'),
       '',
       'CHỈ trả về ĐÚNG 1 JSON hợp lệ (không markdown):',
-      '{"bullets":["Trang X: ... [Có mặt: ... | Vắng mặt / về trước: ...]"],"shards":[{"pageNumber":1,"eventTimeLabel":"...","content":"Đoạn văn hoàn chỉnh 400-600 ký tự","location":"...","npcs":["100% tên đầy đủ từng người có mặt"],"absentNpcs":["Tên người vắng mặt/về trước"],"keywords":["Từ khóa"],"importance":4}],"npcUpdates":[{"name":"Tên NPC","identity":"Thân phận","personality":"Tính cách","relationship":"Quan hệ với MC","firstEncounter":"","timelineMilestone":"Tr. X: ...","keyEvents":"Chuỗi sự kiện quan trọng","lastMetTime":"Mốc thời gian gặp gần nhất","lastMetLocation":"Địa điểm gặp","lastMetWith":["100% tên người đi cùng"],"location":"Địa điểm","latestImpression":"Trạng thái mới nhất","activeGoalOrSecret":"Mục tiêu/Bí mật","resources":"Tài sản/vật tư nếu có"}],"canonFactsUpdate":{"assetsAndResidence":"","studyWorkStatus":"","studyWorkSinceDate":"","additionalFacts":"","npcKnowledgeGroups":[]}}',
+      `{"bullets":["Trang ${fromPage} — Diễn biến & Địa điểm: ...","Trang ${fromPage} — Lời thoại & Cam kết: ...","Trang ${fromPage} — Biến động & Nhân sự: ... [Có mặt: ... | Vắng mặt / về trước: ...]"],"shards":[{"pageNumber":${fromPage},"eventTimeLabel":"...","content":"Đoạn văn hoàn chỉnh 220-450 ký tự","location":"...","npcs":["100% tên đầy đủ từng người có mặt"],"absentNpcs":["Tên người vắng mặt/về trước"],"keywords":["Từ khóa"],"importance":4}],"npcUpdates":[{"name":"Tên NPC","identity":"Thân phận","personality":"Tính cách","relationship":"Quan hệ với MC","firstEncounter":"","timelineMilestone":"Tr. X: ...","keyEvents":"Chuỗi sự kiện quan trọng","lastMetTime":"Mốc thời gian gặp gần nhất","lastMetLocation":"Địa điểm gặp","lastMetWith":["100% tên người đi cùng"],"location":"Địa điểm","latestImpression":"Trạng thái mới nhất","activeGoalOrSecret":"Mục tiêu/Bí mật","resources":"Tài sản/vật tư nếu có"}],"canonFactsUpdate":{"assetsAndResidence":"","studyWorkStatus":"","studyWorkSinceDate":"","additionalFacts":"","npcKnowledgeGroups":[]}}`,
     ]
       .filter(Boolean)
       .join('\n');
 
     const raw = await callAiJsonOrText(state, promptText, {
       systemPrompt:
-        'Bạn là bộ nhớ gộp tiết kiệm request của ARK LITE: tổng hợp Nhật ký 5 trang + Ký ức dài hạn + Hồ sơ NPC (kèm 100% tên đầy đủ người Có mặt/Vắng mặt và mốc gặp mặt gần nhất riêng từng người) trong ĐÚNG 1 phản hồi JSON hợp lệ, không markdown, không hóa đơn/menu/địa chỉ quán ăn và không thẻ <lk_*>.',
-      maxTokens: Math.max(vrMemProfile.maxOutputTokens, 4096),
+        'Bạn là bộ máy trích xuất gộp của ARK LITE: tạo Nhật ký 5 trang CHI TIẾT (2–3 gạch đầu dòng ~120–200 chữ cho MỖI trang) + Ký ức dài hạn phân mảnh mịn (5–6 mảnh/trang dài) + Hồ sơ NPC thực sự tương tác (lọc sạch tên rác/quái vật/chức danh chung) trong ĐÚNG 1 JSON hợp lệ.',
+      maxTokens: Math.max(vrMemProfile.maxOutputTokens, 8192),
       taskSlot: 'utility',
       logPrefix: '[Sync Gộp 5P]',
       onLog,
@@ -12698,19 +12736,31 @@ export async function runConsolidatedFivePageMemorySync(options: {
           .map((b) => cleanJournalSummaryArtifactText(String(b || '')).trim())
           .filter((b) => b.length >= 6)
           .slice(0, vrMemProfile.microMaxBullets);
-        const expectedPages = Math.max(1, toPage - fromPage + 1);
         if (cleanedBullets.length > 0) {
           const mergedBullets: string[] = [];
-          for (let idx = 0; idx < expectedPages; idx += 1) {
-            const aiB = cleanedBullets[idx] || '';
-            const locB = localMicroFallback.bullets[idx] || '';
-            mergedBullets.push(aiB.length >= 160 ? aiB : locB || aiB);
+          for (let pageNum = fromPage; pageNum <= toPage; pageNum += 1) {
+            const pageRe = new RegExp(`^trang\\s*${pageNum}\\b`, 'i');
+            const aiPageBullets = cleanedBullets.filter((b) => pageRe.test(b)).slice(0, 3);
+            const aiTotalChars = aiPageBullets.reduce((acc, b) => acc + b.length, 0);
+            const locPageBullets = localMicroFallback.bullets.filter((b) => pageRe.test(b));
+            if (aiPageBullets.length >= 2 && aiTotalChars >= 300) {
+              mergedBullets.push(...aiPageBullets);
+            } else if (aiPageBullets.length === 1 && aiPageBullets[0].length >= 420) {
+              mergedBullets.push(aiPageBullets[0]);
+              for (const lb of locPageBullets.slice(1)) {
+                mergedBullets.push(lb);
+              }
+            } else if (locPageBullets.length > 0) {
+              mergedBullets.push(...locPageBullets);
+            } else if (aiPageBullets.length > 0) {
+              mergedBullets.push(...aiPageBullets);
+            }
           }
           newMicro = {
             id: `micro_${fromPage}_${toPage}_${Date.now()}`,
             fromPage,
             toPage,
-            bullets: mergedBullets.filter(Boolean),
+            bullets: mergedBullets.filter(Boolean).slice(0, vrMemProfile.microMaxBullets),
             createdAt: Date.now(),
           };
         }
@@ -12719,9 +12769,10 @@ export async function runConsolidatedFivePageMemorySync(options: {
       if (Array.isArray(parsed.shards)) {
         const baseTs = Date.now();
         const parsedShards: LongTermMemoryShard[] = [];
+        const perPageCount = new Map<number, number>();
         for (const item of (parsed.shards as Array<Record<string, unknown>>).slice(
           0,
-          6,
+          30,
         )) {
           if (!item || typeof item !== 'object') continue;
           const rawPage = Number(item.pageNumber);
@@ -12729,6 +12780,8 @@ export async function runConsolidatedFivePageMemorySync(options: {
             Number.isFinite(rawPage) && rawPage >= fromPage && rawPage <= toPage
               ? Math.round(rawPage)
               : toPage;
+          const maxForResolved = batchPageTargets.get(resolvedPage)?.maxShards ?? 6;
+          if ((perPageCount.get(resolvedPage) || 0) >= maxForResolved) continue;
           const shardNpcs = Array.isArray(item.npcs)
             ? sanitizeEntityList(item.npcs, 12)
             : [];
@@ -12776,7 +12829,10 @@ export async function runConsolidatedFivePageMemorySync(options: {
             },
             sessionKey,
           );
-          if (clean) parsedShards.push(clean);
+          if (clean) {
+            parsedShards.push(clean);
+            perPageCount.set(resolvedPage, (perPageCount.get(resolvedPage) || 0) + 1);
+          }
         }
         extractedShards = parsedShards;
       }
@@ -12881,24 +12937,39 @@ export async function runConsolidatedFivePageMemorySync(options: {
     newMicro = localMicroFallback;
   }
 
-  // Fallback local shard for the latest page in batch if AI returned none
-  if (extractedShards.length === 0) {
-    const lastTurn = state.turns[toPage - 1];
-    if (lastTurn) {
-      const localSupplement = buildLocalPageShardsFallback({
-        sessionId: sessionKey,
-        pageNumber: toPage,
-        userText: stripStoryPlanningAndMeta(lastTurn.user || ''),
-        assistantText: stripStoryPlanningAndMeta(lastTurn.assistant || ''),
-        knownNames,
-        defaultLocation: defaultLoc,
-        mvuState: turnMvuSnap,
-        extendedVrMode,
-      });
-      for (const ls of localSupplement.slice(0, 2)) {
-        if (!isDuplicateShardContentOnPage(extractedShards, ls.content)) {
-          extractedShards.push(ls);
-        }
+  // Ensure every page in the 5-page batch meets its target shard count (especially 5–6 shards on long pages)
+  for (let p = fromPage; p <= toPage; p += 1) {
+    const pt = batchPageTargets.get(p);
+    const minForPage = pt?.minShards ?? 4;
+    const maxForPage = pt?.maxShards ?? 6;
+    const curForPage = extractedShards.filter((s) => s.pageNumber === p);
+    if (curForPage.length >= minForPage) continue;
+    const pageTurn = state.turns[p - 1];
+    if (!pageTurn) continue;
+    const pageMvuSnap = resolveMvuSnapshotForPage({
+      turns: state.turns || [],
+      pageIndex: Math.max(0, p - 1),
+    }).snapshot;
+    const localSupplement = buildLocalPageShardsFallback({
+      sessionId: sessionKey,
+      pageNumber: p,
+      userText: stripStoryPlanningAndMeta(pageTurn.user || ''),
+      assistantText: stripStoryPlanningAndMeta(pageTurn.assistant || ''),
+      knownNames,
+      defaultLocation:
+        extractLocationFromMvuState(pageMvuSnap, pageTurn.assistant || '') || defaultLoc,
+      mvuState: pageMvuSnap,
+      extendedVrMode,
+    });
+    for (const ls of localSupplement) {
+      const pageCount = extractedShards.filter((s) => s.pageNumber === p).length;
+      if (pageCount >= maxForPage || pageCount >= minForPage) break;
+      const pageShardsNow = extractedShards.filter((s) => s.pageNumber === p);
+      if (pageShardsNow.length === 0 || !isDuplicateShardContentOnPage(pageShardsNow, ls.content)) {
+        extractedShards.push({
+          ...ls,
+          id: `ltm_${sessionKey.slice(-12)}_p${p}_sup${pageCount}`,
+        });
       }
     }
   }
@@ -13451,15 +13522,13 @@ export async function runMemoryBackfillForOldSave(options: {
         extendedVrMode
           ? `[CHẾ ĐỘ VRMMO: TRÍ NHỚ MỞ RỘNG — SONG TẦNG VR & ĐỜI THỰC] Hãy đồng bộ ký ức lịch sử chuyên sâu theo ĐOẠN VĂN HOÀN CHỈNH cho lô ${batchSpan} trang cũ (Trang ${batch.fromPage}–${batch.toPage}) trong 1 JSON duy nhất (KHÔNG chép thẻ <lk_stamp>/<lk_paper>/<lk_status>/<UpdateVariable>/<thinking>, TUYỆT ĐỐI CẤM lưu hóa đơn mua sắm, số tiền lẻ tẻ, thực đơn ăn uống hay địa chỉ cửa hàng/quán ăn thông thường):`
           : `Hãy đồng bộ ký ức lịch sử bảo toàn ĐOẠN VĂN HOÀN CHỈNH cho lô ${batchSpan} trang cũ (Trang ${batch.fromPage}–${batch.toPage}) trong 1 JSON duy nhất (KHÔNG chép thẻ <lk_stamp>/<lk_paper>/<lk_status>/<UpdateVariable>/<thinking>, TUYỆT ĐỐI CẤM lưu hóa đơn mua sắm, số tiền lẻ tẻ, thực đơn ăn uống hay địa chỉ cửa hàng/quán ăn thông thường):`,
+        `1) "microSummary": BẮT BUỘC viết 2–3 gạch đầu dòng CHI TIẾT cho MỖI trang trong lô (~120–200 chữ/trang, TUYỆT ĐỐI KHÔNG tóm tắt 1 dòng/trang). Bắt đầu mỗi dòng bằng "Trang X — Diễn biến & Địa điểm:", "Trang X — Lời thoại & Cam kết:", "Trang X — Biến động & Nhân sự:" (viết biến động chỉ số/tài sản/vật phẩm liền mạch trong câu, KHÔNG dùng "- **Tài sản:**"; cuối dòng ghi \`[Có mặt: 100% tên đầy đủ từng người | Vắng mặt / về trước: tên nếu có]\`, CẤM dùng "mọi người"/"cả nhóm"/"họ"). Bỏ tả cảnh mở đầu và tiêu đề trạng thái/hậu đài.`,
         extendedVrMode
-          ? `1) "microSummary": ${batchSpan} gạch đầu dòng đầy đủ (mỗi trang trong lô 1 gạch đầu dòng dài ~420–600 ký tự trọn câu bắt đầu bằng "Trang X:", đủ 3 nhịp Đầu – Giữa – Cuối trang; cuối mỗi dòng ghi rõ \`[Có mặt: 100% tên đầy đủ từng người | Vắng mặt / về trước: tên nếu có]\`, CẤM dùng "mọi người"/"cả nhóm"/"họ"). Bỏ qua hoàn toàn đoạn mở đầu thuần tả ngoại cảnh chưa có hành động/lời thoại và KHÔNG chép tiêu đề trạng thái/hậu đài.`
-          : `1) "microSummary": ĐÚNG ${batchSpan} gạch đầu dòng tương ứng từng trang (mỗi trang 1 gạch đầu dòng dài ~400–600 ký tự trọn câu bắt đầu bằng "Trang X:", đủ 3 nhịp Đầu – Giữa – Cuối trang; cuối mỗi dòng ghi rõ \`[Có mặt: 100% tên đầy đủ từng người | Vắng mặt / về trước: tên nếu có]\`, CẤM dùng "mọi người"/"cả nhóm"/"họ"). Bỏ qua hoàn toàn đoạn mở đầu thuần tả ngoại cảnh chưa có hành động/lời thoại và KHÔNG chép tiêu đề trạng thái/hậu đài.`,
+          ? '2) "memories": CHẾ ĐỘ VRMMO MỞ RỘNG — MỖI trang dài (~1.350+ chữ) BẮT BUỘC trích 5–6 đoạn văn hoàn chỉnh liền mạch phủ đều Đầu -> Giữa -> Cuối trang (trang ngắn 4 đoạn), MỖI ĐOẠN dài 220–460 ký tự (KHÔNG gộp cụt mất tình tiết giữa trang, KHÔNG cắt cụt câu, không hóa đơn/menu), ghi rõ "eventTimeLabel", "npcs" (100% tên đầy đủ từng người trực tiếp có mặt), "absentNpcs", vật phẩm/phẩm cấp, kỹ năng, nhiệm vụ ẩn, tổ đội/bang hội, danh vọng và biến cố IRL (nếu có).'
+          : '2) "memories": Mỗi trang dài (~1.350+ chữ) BẮT BUỘC trích 5–6 đoạn văn hoàn chỉnh liền mạch phủ đều Đầu -> Giữa -> Cuối trang (trang vừa 4–5 đoạn, trang ngắn 3–4 đoạn), MỖI ĐOẠN dài 200–440 ký tự (KHÔNG gộp cụt mất tình tiết giữa trang, KHÔNG cắt cụt câu, không hóa đơn mua sắm/tiền lẻ/thực đơn/địa chỉ quán ăn), ghi rõ "eventTimeLabel", "npcs" (100% tên đầy đủ từng người trực tiếp có mặt) và "absentNpcs".',
         extendedVrMode
-          ? '2) "memories": CHẾ ĐỘ VRMMO MỞ RỘNG — MỖI TRANG BẮT BUỘC trích 3–5 đoạn văn hoàn chỉnh liền mạch, MỖI ĐOẠN dài 400–620 ký tự (KHÔNG cắt cụt câu giữa chừng, không hóa đơn/menu), ghi rõ "eventTimeLabel", "npcs" (100% tên đầy đủ từng người trực tiếp có mặt), "absentNpcs" (người liên quan vắng mặt/về trước), vật phẩm/phẩm cấp, kỹ năng, nhiệm vụ ẩn, tổ đội/bang hội, danh vọng và biến cố IRL (nếu có).'
-          : '2) "memories": Mỗi trang trích 2–4 đoạn văn hoàn chỉnh liền mạch giàu tình tiết nhất theo trình tự thời gian, MỖI ĐOẠN dài 400–600 ký tự (KHÔNG cắt cụt câu giữa chừng, không hóa đơn mua sắm/tiền lẻ/thực đơn/địa chỉ quán ăn), ghi rõ "eventTimeLabel", "npcs" (100% tên đầy đủ từng người trực tiếp có mặt) và "absentNpcs" (người liên quan vắng mặt/về trước).',
-        extendedVrMode
-          ? `3) "npcUpdates": Cập nhật hồ sơ song tầng VR & IRL cho tối đa 18 NPC thực sự xuất hiện trong lô này (CHỈ dùng tên riêng thực sự hoặc nghệ danh nhân vật; KHÔNG đưa MC, đại từ chung, địa điểm/thiết bị/thời gian/động từ hay tên giả chứa dấu chấm tắt kiểu "Y. ...", "Hầm B. ..."). Điền rõ: "identity" (thân phận/chức danh), "personality" (tính cách), "relationship" (quan hệ với ${mcName || 'MC'}), "firstEncounter" (CHỈ điền khi NPC mới gặp lần đầu: ở đâu/khi nào, CẤM ghi đè bằng lần gặp sau), "timelineMilestone" (diễn biến gặp gỡ/quan hệ ở trang này theo thứ tự thời gian), "keyEvents" (chuỗi sự kiện quan trọng gắn với NPC, dài tới 800 ký tự), "lastMetTime", "lastMetLocation", "lastMetWith" (100% tên người đi cùng lúc đó), "vrIdentityAndLocation", "irlIdentityAndLocation", "location", "latestImpression", "activeGoalOrSecret", "resources".`
-          : `3) "npcUpdates": Cập nhật hồ sơ cho tối đa 18 NPC thực sự xuất hiện trong lô này (CHỈ dùng tên riêng thực sự hoặc nghệ danh nhân vật; KHÔNG đưa MC, đại từ chung, địa điểm/thiết bị/thời gian/động từ hay tên giả chứa dấu chấm tắt kiểu "Y. ...", "Hầm B. ..."). Điền rõ: "identity" (thân phận/chức danh), "personality" (tính cách), "relationship" (quan hệ với ${mcName || 'MC'}), "firstEncounter" (CHỈ điền khi NPC mới gặp lần đầu: ở đâu/khi nào, CẤM ghi đè bằng lần gặp sau), "timelineMilestone" (diễn biến gặp gỡ/quan hệ ở trang này theo thứ tự thời gian), "keyEvents" (chuỗi sự kiện quan trọng gắn với NPC, dài tới 800 ký tự, không hóa đơn/tiền lẻ), "lastMetTime", "lastMetLocation", "lastMetWith" (100% tên người đi cùng lúc đó), "location", "latestImpression", "activeGoalOrSecret", "resources".`,
+          ? `3) "npcUpdates": Cập nhật hồ sơ song tầng VR & IRL cho tối đa 18 NPC có TÊN RIÊNG RÕ RÀNG và thực sự tương tác trực tiếp trong lô này. BỘ LỌC TÊN RÁC: CẤM MC, danh từ chung, tên quái vật/yêu thú/boss, địa danh, vật phẩm/kỹ năng, đại từ xưng hô, chức danh chung chung không có tên riêng ("Hộ vệ áo đen", "Lão nhân nón lá", "Anh bảo vệ", "Cô lễ tân"), hay thực thể chỉ nhắc thoáng qua không tương tác. Điền rõ: "identity", "personality", "relationship" (với ${mcName || 'MC'}), "firstEncounter", "timelineMilestone", "keyEvents", "lastMetTime", "lastMetLocation", "lastMetWith", "vrIdentityAndLocation", "irlIdentityAndLocation", "location", "latestImpression", "activeGoalOrSecret", "resources".`
+          : `3) "npcUpdates": Cập nhật hồ sơ cho tối đa 18 NPC có TÊN RIÊNG RÕ RÀNG và thực sự tương tác trực tiếp trong lô này. BỘ LỌC TÊN RÁC: CẤM MC, danh từ chung, tên quái vật/yêu thú/boss, địa danh, vật phẩm/kỹ năng, đại từ xưng hô, chức danh chung chung không có tên riêng ("Hộ vệ áo đen", "Lão nhân nón lá", "Anh bảo vệ", "Cô lễ tân"), hay thực thể chỉ nhắc thoáng qua không tương tác. Điền rõ: "identity", "personality", "relationship" (với ${mcName || 'MC'}), "firstEncounter", "timelineMilestone", "keyEvents", "lastMetTime", "lastMetLocation", "lastMetWith", "location", "latestImpression", "activeGoalOrSecret", "resources".`,
         `4) CẢNH CẮT TUYẾN NPC: nếu trang nào là cảnh cắt sang góc nhìn riêng của NPC khác, đặt "isCutaway": true và "focusNpc": "<Tên NPC>", mở đầu "content" bằng "[Tuyến NPC: <Tên NPC>] ", và cập nhật thẳng vào "npcUpdates".`,
         `5) "canonFactsUpdate" (tùy chọn): nếu trong lô trang này có tiết lộ/thay đổi lớn về tài sản/nơi ở thật của MC, trạng thái học tập/công việc (+ mốc ngày chính xác), hoặc nhóm NPC nào biết sự thật/từng tới nhà thật/đang tin vỏ bọc nào, hãy điền vào "canonFactsUpdate".`,
         ...(rebuildJournal
@@ -13478,17 +13547,17 @@ export async function runMemoryBackfillForOldSave(options: {
         '',
         'CHỈ trả về ĐÚNG 1 JSON hợp lệ (không markdown):',
         extendedVrMode
-          ? `{"microSummary":["Trang ${batch.fromPage}: ... [Có mặt: ... | Vắng mặt / về trước: ...]","..."],"memories":[{"pageNumber":${batch.fromPage},"isCutaway":false,"focusNpc":"","eventTimeLabel":"...","content":"Đoạn văn hoàn chỉnh 400-620 ký tự","location":"...","npcs":["100% tên đầy đủ từng người có mặt"],"absentNpcs":["Tên người vắng mặt/về trước"],"keywords":["Tên riêng 1","Vật phẩm/Phẩm cấp 2"],"importance":4}],"npcUpdates":[{"name":"...","pageNumber":${batch.toPage},"identity":"Thân phận","personality":"Tính cách","relationship":"Quan hệ với MC","firstEncounter":"","timelineMilestone":"Tr. X: ...","keyEvents":"Chuỗi sự kiện quan trọng","lastMetTime":"Mốc thời gian gặp gần nhất","lastMetLocation":"Địa điểm gặp","lastMetWith":["100% tên người đi cùng"],"vrIdentityAndLocation":"IGN/Đạo hiệu · Tông môn/Bang hội · Bản đồ VR","irlIdentityAndLocation":"","location":"Địa điểm hiện tại","latestImpression":"...","activeGoalOrSecret":"...","resources":"Trang bị/Tài sản lớn nếu có"}],"canonFactsUpdate":{"assetsAndResidence":"","studyWorkStatus":"","studyWorkSinceDate":"","additionalFacts":"","npcKnowledgeGroups":[]}${rebuildJournal ? `,"turningPoints":[{"pageNumber":${batch.fromPage},"eventTimeLabel":"...","eventLocation":"...","title":"Bước ngoặt","category":"event","content":"Mô tả trọn câu bước ngoặt lớn","witnesses":["100% tên đầy đủ người có mặt"],"absentWitnesses":["Tên người vắng mặt/về trước"]}]` : ''}}`
-          : `{"microSummary":["Trang ${batch.fromPage}: ... [Có mặt: ... | Vắng mặt / về trước: ...]","..."],"memories":[{"pageNumber":${batch.fromPage},"isCutaway":false,"focusNpc":"","eventTimeLabel":"...","content":"Đoạn văn hoàn chỉnh 400-600 ký tự","location":"...","npcs":["100% tên đầy đủ từng người có mặt"],"absentNpcs":["Tên người vắng mặt/về trước"],"keywords":["Tên riêng 1","Vật phẩm 2"],"importance":4}],"npcUpdates":[{"name":"...","pageNumber":${batch.toPage},"identity":"Thân phận","personality":"Tính cách","relationship":"Quan hệ với MC","firstEncounter":"","timelineMilestone":"Tr. X: ...","keyEvents":"Chuỗi sự kiện quan trọng","lastMetTime":"Mốc thời gian gặp gần nhất","lastMetLocation":"Địa điểm gặp","lastMetWith":["100% tên người đi cùng"],"location":"Địa điểm hiện tại","latestImpression":"...","activeGoalOrSecret":"...","resources":"Tài sản/Trang bị cốt truyện nổi bật"}],"canonFactsUpdate":{"assetsAndResidence":"","studyWorkStatus":"","studyWorkSinceDate":"","additionalFacts":"","npcKnowledgeGroups":[]}${rebuildJournal ? `,"turningPoints":[{"pageNumber":${batch.fromPage},"eventTimeLabel":"...","eventLocation":"...","title":"Bước ngoặt","category":"event","content":"Mô tả trọn câu bước ngoặt lớn","witnesses":["100% tên đầy đủ người có mặt"],"absentWitnesses":["Tên người vắng mặt/về trước"]}]` : ''}}`,
+          ? `{"microSummary":["Trang ${batch.fromPage} — Diễn biến & Địa điểm: ...","Trang ${batch.fromPage} — Lời thoại & Cam kết: ...","Trang ${batch.fromPage} — Biến động & Nhân sự: ... [Có mặt: ... | Vắng mặt / về trước: ...]"],"memories":[{"pageNumber":${batch.fromPage},"isCutaway":false,"focusNpc":"","eventTimeLabel":"...","content":"Đoạn văn hoàn chỉnh 220-460 ký tự","location":"...","npcs":["100% tên đầy đủ từng người có mặt"],"absentNpcs":["Tên người vắng mặt/về trước"],"keywords":["Tên riêng 1","Vật phẩm/Phẩm cấp 2"],"importance":4}],"npcUpdates":[{"name":"...","pageNumber":${batch.toPage},"identity":"Thân phận","personality":"Tính cách","relationship":"Quan hệ với MC","firstEncounter":"","timelineMilestone":"Tr. X: ...","keyEvents":"Chuỗi sự kiện quan trọng","lastMetTime":"Mốc thời gian gặp gần nhất","lastMetLocation":"Địa điểm gặp","lastMetWith":["100% tên người đi cùng"],"vrIdentityAndLocation":"IGN/Đạo hiệu · Tông môn/Bang hội · Bản đồ VR","irlIdentityAndLocation":"","location":"Địa điểm hiện tại","latestImpression":"...","activeGoalOrSecret":"...","resources":"Trang bị/Tài sản lớn nếu có"}],"canonFactsUpdate":{"assetsAndResidence":"","studyWorkStatus":"","studyWorkSinceDate":"","additionalFacts":"","npcKnowledgeGroups":[]}${rebuildJournal ? `,"turningPoints":[{"pageNumber":${batch.fromPage},"eventTimeLabel":"...","eventLocation":"...","title":"Bước ngoặt","category":"event","content":"Mô tả trọn câu bước ngoặt lớn","witnesses":["100% tên đầy đủ người có mặt"],"absentWitnesses":["Tên người vắng mặt/về trước"]}]` : ''}}`
+          : `{"microSummary":["Trang ${batch.fromPage} — Diễn biến & Địa điểm: ...","Trang ${batch.fromPage} — Lời thoại & Cam kết: ...","Trang ${batch.fromPage} — Biến động & Nhân sự: ... [Có mặt: ... | Vắng mặt / về trước: ...]"],"memories":[{"pageNumber":${batch.fromPage},"isCutaway":false,"focusNpc":"","eventTimeLabel":"...","content":"Đoạn văn hoàn chỉnh 200-440 ký tự","location":"...","npcs":["100% tên đầy đủ từng người có mặt"],"absentNpcs":["Tên người vắng mặt/về trước"],"keywords":["Tên riêng 1","Vật phẩm 2"],"importance":4}],"npcUpdates":[{"name":"...","pageNumber":${batch.toPage},"identity":"Thân phận","personality":"Tính cách","relationship":"Quan hệ với MC","firstEncounter":"","timelineMilestone":"Tr. X: ...","keyEvents":"Chuỗi sự kiện quan trọng","lastMetTime":"Mốc thời gian gặp gần nhất","lastMetLocation":"Địa điểm gặp","lastMetWith":["100% tên người đi cùng"],"location":"Địa điểm hiện tại","latestImpression":"...","activeGoalOrSecret":"...","resources":"Tài sản/Trang bị cốt truyện nổi bật"}],"canonFactsUpdate":{"assetsAndResidence":"","studyWorkStatus":"","studyWorkSinceDate":"","additionalFacts":"","npcKnowledgeGroups":[]}${rebuildJournal ? `,"turningPoints":[{"pageNumber":${batch.fromPage},"eventTimeLabel":"...","eventLocation":"...","title":"Bước ngoặt","category":"event","content":"Mô tả trọn câu bước ngoặt lớn","witnesses":["100% tên đầy đủ người có mặt"],"absentWitnesses":["Tên người vắng mặt/về trước"]}]` : ''}}`,
       ]
         .filter(Boolean)
         .join('\n');
 
       const callOptions = {
         systemPrompt: extendedVrMode
-          ? 'Bạn là bộ máy trích xuất ký ức dài hạn VRMMO theo khối ngữ cảnh liền mạch (gộp lô tối đa 10 trang/lần gọi, tóm tắt 3 nhịp Đầu-Giữa-Cuối 420–600 ký tự/trang, bỏ qua tả cảnh mở đầu và thẻ <lk_*>/<UpdateVariable>/<thinking>, hồ sơ NPC kèm mốc gặp đầu & dòng thời gian). CHỈ trả về JSON hợp lệ, không markdown.'
-          : 'Bạn là bộ máy trích xuất ký ức dài hạn theo khối ngữ cảnh liền mạch (gộp lô tối đa 10 trang/lần gọi, tóm tắt 3 nhịp Đầu-Giữa-Cuối 400–600 ký tự/trang, bỏ qua tả cảnh mở đầu và thẻ <lk_*>/<UpdateVariable>/<thinking>, hồ sơ NPC kèm mốc gặp đầu & dòng thời gian). CHỈ trả về JSON hợp lệ, không markdown.',
-        maxTokens: Math.max(vrMemProfile.maxOutputTokens, batchSpan >= 8 ? 8192 : 4096),
+          ? 'Bạn là bộ máy trích xuất ký ức dài hạn VRMMO: viết Nhật ký CHI TIẾT 2–3 gạch đầu dòng (~120–200 chữ)/trang, tách 5–6 khối ký ức/trang dài phủ đều Đầu-Giữa-Cuối, và hồ sơ NPC thực sự tương tác (lọc sạch tên rác/quái vật/chức danh chung). CHỈ trả về JSON hợp lệ, không markdown.'
+          : 'Bạn là bộ máy trích xuất ký ức dài hạn: viết Nhật ký CHI TIẾT 2–3 gạch đầu dòng (~120–200 chữ)/trang, tách 5–6 khối ký ức/trang dài phủ đều Đầu-Giữa-Cuối, và hồ sơ NPC thực sự tương tác (lọc sạch tên rác/quái vật/chức danh chung). CHỈ trả về JSON hợp lệ, không markdown.',
+        maxTokens: Math.max(vrMemProfile.maxOutputTokens, 8192),
         taskSlot: 'utility' as const,
         signal,
         logPrefix: `[Backfill ${batch.fromPage}-${batch.toPage}]`,
@@ -13525,7 +13594,7 @@ export async function runMemoryBackfillForOldSave(options: {
           ? parsed.microSummary
               .map((b) => cleanJournalSummaryArtifactText(String(b || '')).trim())
               .filter((b) => b.length >= 6)
-              .slice(0, Math.max(vrMemProfile.microMaxBullets, batchSpan + 4))
+              .slice(0, Math.max(vrMemProfile.microMaxBullets, batchSpan * 3 + 4))
           : [];
 
       const createdMicros: MicroJournalEntry[] = [];
@@ -13546,13 +13615,20 @@ export async function runMemoryBackfillForOldSave(options: {
         const segBullets: string[] = [];
         for (let idx = 0; idx < MICRO_JOURNAL_BATCH_PAGES; idx += 1) {
           const targetPageNum = segStart + idx;
-          const byPrefix = cleanedAiBullets.find((b) =>
-            new RegExp(`^trang\\s*${targetPageNum}\\b`, 'i').test(b),
-          );
-          const aiB = byPrefix || cleanedAiBullets[segOffset + idx] || '';
-          const locB = localSegFallback.bullets[idx] || '';
-          const chosen = aiB.length >= 180 ? aiB : locB || aiB;
-          if (chosen) segBullets.push(chosen);
+          const pageRe = new RegExp(`^trang\\s*${targetPageNum}\\b`, 'i');
+          const aiPageBullets = cleanedAiBullets.filter((b) => pageRe.test(b)).slice(0, 3);
+          const aiTotalChars = aiPageBullets.reduce((acc, b) => acc + b.length, 0);
+          const locPageBullets = localSegFallback.bullets.filter((b) => pageRe.test(b));
+          if (aiPageBullets.length >= 2 && aiTotalChars >= 300) {
+            segBullets.push(...aiPageBullets);
+          } else if (aiPageBullets.length === 1 && aiPageBullets[0].length >= 420) {
+            segBullets.push(aiPageBullets[0]);
+            segBullets.push(...locPageBullets.slice(1));
+          } else if (locPageBullets.length > 0) {
+            segBullets.push(...locPageBullets);
+          } else if (aiPageBullets.length > 0) {
+            segBullets.push(...aiPageBullets);
+          }
         }
         createdMicros.push({
           id: `micro_${segStart}_${segEnd}_${Date.now()}_${segOffset}`,
@@ -13604,7 +13680,7 @@ export async function runMemoryBackfillForOldSave(options: {
       const batchShardBaseTs = Date.now();
       const batchMemorySliceCap = Math.max(
         vrMemProfile.backfillRawMemoryCap,
-        batchSpan * (extendedVrMode ? 6 : 4),
+        batchSpan * 6,
       );
       for (const m of rawMemories.slice(0, batchMemorySliceCap)) {
         if (!m || typeof m !== 'object') continue;
@@ -20104,10 +20180,10 @@ export function extractPresentCharactersFromScene(
     sceneLineOffset += line.length + 1;
   }
 
-  // 3b. Explicit active Vietnamese character designations (e.g. "Lão nhân nón lá", "Chưởng quỹ tiệm đan", "Hộ vệ áo đen")
-  // Extracted ONLY when followed by a concrete human speech/action verb within the same clause
+  // 3b. Explicit active Vietnamese titled character designations (e.g. "Trưởng lão Huyền Thanh", "Sư tỷ Thanh Hà")
+  // Strictly requires a capitalized proper name tail and rejects generic unnamed role+clothing descriptors
   const explicitDesignationRe =
-    /(?<![\p{L}\p{N}])((?:Lão[ \t]+nhân|Ông[ \t]+lão|Bà[ \t]+lão|Lão[ \t]+giả|Chưởng[ \t]+quỹ|Chủ[ \t]+tiệm|Hộ[ \t]+vệ|Thị[ \t]+vệ|Trưởng[ \t]+lão|Chưởng[ \t]+môn|Tông[ \t]+chủ|Sư[ \t]+tôn|Sư[ \t]+phụ|Sư[ \t]+huynh|Sư[ \t]+tỷ|Sư[ \t]+muội|Sư[ \t]+đệ|Đạo[ \t]+hữu|Đạo[ \t]+trưởng|Tiền[ \t]+bối|Kiếm[ \t]+khách|Đan[ \t]+sư|Tiên[ \t]+tử|Công[ \t]+tử|Tiểu[ \t]+thư|Thiếu[ \t]+chủ|Hắc[ \t]+y[ \t]+nhân|Bạch[ \t]+y[ \t]+nhân)[ \t]+[\p{L}][\p{Ll}\p{Lu}-]{1,16}(?:[ \t]+[\p{L}][\p{Ll}\p{Lu}-]{1,16}){0,2})(?=[ \t]+(?:nói|đáp|hỏi|cười|khẽ|mỉm|gật|lắc|nhíu|cau|quay|ngước|nhìn|bước|tiến|chắp|hành|vẫy|phất|dừng|chắn|rút|đưa|trao|ngồi|đứng|thở|lên[ \t]+tiếng|cất[ \t]+giọng|buông[ \t]+lời|quát|hừ|truyền[ \t]+âm)|:)/gu;
+    /(?<![\p{L}\p{N}])((?:Lão[ \t]+nhân|Ông[ \t]+lão|Bà[ \t]+lão|Lão[ \t]+giả|Chưởng[ \t]+quỹ|Hộ[ \t]+vệ|Thị[ \t]+vệ|Trưởng[ \t]+lão|Chưởng[ \t]+môn|Tông[ \t]+chủ|Sư[ \t]+tôn|Sư[ \t]+phụ|Sư[ \t]+huynh|Sư[ \t]+tỷ|Sư[ \t]+muội|Sư[ \t]+đệ|Đạo[ \t]+hữu|Đạo[ \t]+trưởng|Tiền[ \t]+bối|Đan[ \t]+sư|Tiên[ \t]+tử|Công[ \t]+tử|Tiểu[ \t]+thư|Thiếu[ \t]+chủ|Thuyền[ \t]+trưởng|Đô[ \t]+đốc|Bác[ \t]+sĩ)[ \t]+[\p{Lu}][\p{Ll}'’-]{1,18}(?:[ \t]+[\p{Lu}][\p{Ll}'’-]{1,18}){0,2})(?=[ \t]+(?:nói|đáp|hỏi|cười|khẽ|mỉm|gật|lắc|nhíu|cau|quay|ngước|nhìn|bước|tiến|chắp|hành|vẫy|phất|dừng|chắn|rút|đưa|trao|ngồi|đứng|thở|lên[ \t]+tiếng|cất[ \t]+giọng|buông[ \t]+lời|quát|hừ|truyền[ \t]+âm)|:)/gu;
 
   // 4. Multi-word proper names & titled single names scanned clause-by-clause on unquoted narrative only
   // (never bridges across '.', ',', '!', '?', ';', '…' or newlines)
@@ -20134,7 +20210,11 @@ export function extractPresentCharactersFromScene(
       explicitDesignationRe.lastIndex = 0;
       while ((m = explicitDesignationRe.exec(clause)) !== null) {
         const desigCand = (m[1] || '').trim();
-        if (desigCand && isExplicitCharacterDesignation(desigCand)) {
+        if (
+          desigCand &&
+          isExplicitCharacterDesignation(desigCand) &&
+          !isGenericUnnamedFillerNpcName(desigCand, allowedKnownKeys)
+        ) {
           registerName(desigCand, clauseOffset + m.index, 2, false);
         }
       }
@@ -25580,7 +25660,7 @@ export function detectCharactersInTurnForPortraits(
     }
     if (alreadyEmitted) continue;
 
-    // Gate brand-new non-roster characters strictly so passing mentions / items / places / realms / unnamed fillers / teasing names never spawn as NPCs
+    // Gate brand-new non-roster characters strictly so passing mentions / monsters / items / places / realms / unnamed fillers / teasing names never spawn as NPCs
     let newEngagement: ReturnType<typeof evaluateCharacterSceneEngagement> | null =
       null;
     if (!isKnownRosterOrPortrait) {
@@ -25589,8 +25669,7 @@ export function detectCharactersInTurnForPortraits(
           resolvedName,
           cultivationBlockedKeys,
         ) ||
-        (!isExplicitCharacterDesignation(resolvedName) &&
-          isGenericUnnamedFillerNpcName(resolvedName, allowedKnownKeys)) ||
+        isGenericUnnamedFillerNpcName(resolvedName, allowedKnownKeys) ||
         isPlayfulTeasingOrParodyName(resolvedName, allowedKnownKeys)
       ) {
         continue;
@@ -25601,7 +25680,10 @@ export function detectCharactersInTurnForPortraits(
         cleanUser,
         cultivationBlockedKeys,
       );
-      if (strictNewNpcGate && !newEngagement.qualifiesAsNewNpc) {
+      if (
+        (strictNewNpcGate && !newEngagement.qualifiesAsNewNpc) ||
+        (!newEngagement.hasDialogueOrInteraction && !newEngagement.mentionedByUser)
+      ) {
         continue;
       }
     }
@@ -27562,7 +27644,7 @@ export async function enrichVividNpcProfilesWithAi(options: {
     '- "poseExpression": 1 câu ngắn gọn duy nhất mô tả DÁNG NGƯỜI (tư thế đứng/ngồi/thả lỏng/nghiêng người...) và BIỂU CẢM riêng lẻ của chính nhân vật đó để vẽ chân dung đơn (VD: "Dáng ngồi tựa lưng thả lỏng, một tay cầm ly cà phê; biểu cảm mỉm cười nhẹ, ánh mắt điềm tĩnh."). TUYỆT ĐỐI KHÔNG chứa câu thoại, tin nhắn, hay tên/hành động của người khác.',
     '',
     'NGUYÊN TẮC BẮT BUỘC:',
-    '1. CHỈ lập hồ sơ cho nhân vật CON NGƯỜI / thực thể nhân vật có sự hiện diện hoặc tương tác trực tiếp trong mạch truyện. BỎ QUA (không đưa vào mảng items) bất kỳ mục nào là công ty/tổ chức (SM, YG, JYP, HYBE...), địa điểm (Quán cà phê...), màu sắc, tên bài hát/tác phẩm, kênh giao tiếp ("nhóm chat", tin nhắn...), hoặc nghệ danh tách rời không phải nhân vật hiện diện trực tiếp. TUYỆT ĐỐI KHÔNG BAO GIỜ mô tả "nhóm chat" hay kênh tin nhắn như một NPC.',
+    '1. CHỈ lập hồ sơ cho nhân vật CON NGƯỜI / thực thể nhân vật có TÊN RIÊNG RÕ RÀNG và có sự hiện diện hoặc tương tác trực tiếp trong mạch truyện. BỎ QUA (không đưa vào mảng items) bất kỳ mục nào là danh từ chung, tên quái vật/yêu thú/ma thú/boss, địa danh, vật phẩm/trang bị/kỹ năng, đại từ xưng hô, chức danh chung chung không có tên riêng ("Hộ vệ áo đen", "Lão nhân nón lá", "Anh bảo vệ", "Cô lễ tân"), công ty/tổ chức (SM, YG, JYP, HYBE...), màu sắc, tên bài hát/tác phẩm, kênh giao tiếp ("nhóm chat", tin nhắn...), hoặc thực thể chỉ nhắc thoáng qua không có tương tác.',
     '2. Nếu là người nổi tiếng hoặc nhân vật nguyên tác quen thuộc (VD: Central Cee, MGK, Zac Bia, Kendall Jenner, Kim Kardashian, Kris Jenner, Jennie Kim, Leonardo DiCaprio, Finneas O\'Connell, Charli XCX...), hãy dùng đúng ngày sinh thật, tính chính xác tuổi theo năm hiện tại của truyện, và lồng ghép chính xác ngoại hình, gu ăn mặc thật cùng khí chất đời thực.',
     '3. TUYỆT ĐỐI CHỐNG LỐI MÒN "ĐIỀM TĨNH / CÓ ĐỊA VỊ = MẶC VEST / COM LÊ": Không bao giờ tự mặc định nhân vật trầm ổn, điềm tĩnh hay giàu có là mặc vest/com lê công sở! Style ăn mặc PHẢI phản ánh đúng nghề nghiệp/vai trò (rapper, ca sĩ, nghệ sĩ, doanh nhân trẻ, người mẫu, vận động viên, người đời thường...), vòng xã giao (thời trang, âm nhạc, nightlife, đường phố, giới tinh hoa hiện đại...) và trang phục họ thực sự mặc trong truyện.',
     mcPresent
@@ -27764,6 +27846,512 @@ export async function enrichCharacterAppearancesWithAi(options: {
     }
   }
   return { ok: res.ok, results: mapped, error: res.error };
+}
+
+export interface SynthesizedNpcCardProfile {
+  canonicalName: string;
+  role: string;
+  age?: string;
+  birthday?: string;
+  skillsAndLevel?: string;
+  fashionStyle?: string;
+  appearance: string;
+  personality?: string;
+  relationships?: string;
+  interactionSummary?: string;
+  signature?: string;
+  currentLocation?: string;
+  privateSecret?: string;
+  contextSnippet?: string;
+  foundInStory: boolean;
+  evidenceCount: number;
+  sourceMode: 'ai' | 'local';
+}
+
+export async function synthesizeNpcCardProfileFromStoryWithAi(options: {
+  state: ArkState;
+  npcName: string;
+  onLog?: (line: string) => void;
+  signal?: AbortSignal;
+}): Promise<{
+  ok: boolean;
+  profile?: SynthesizedNpcCardProfile;
+  error?: string;
+}> {
+  const { state, npcName, onLog, signal } = options;
+  const rawInputName = String(npcName || '').replace(/\s+/g, ' ').trim();
+  if (!rawInputName) {
+    return { ok: false, error: 'Vui lòng nhập tên NPC trước khi tổng hợp.' };
+  }
+
+  const celeb = lookupKnownCelebrityProfile(rawInputName);
+  const queryCanonical = celeb?.canonicalName || rawInputName;
+  const queryId = collectCharacterIdentityKeys(queryCanonical);
+  const searchTerms = Array.from(
+    new Set(
+      [
+        rawInputName,
+        queryCanonical,
+        ...(celeb?.aliases || []),
+      ]
+        .map((t) => String(t || '').trim())
+        .filter((t) => t.length >= 2),
+    ),
+  );
+  const normalizedSearchTerms = searchTerms
+    .map((t) => normalizeCharacterKey(t))
+    .filter((k) => k.length >= 2);
+
+  const matchesText = (txt: string): boolean => {
+    if (!txt) return false;
+    const norm = normalizeCharacterKey(txt);
+    if (!norm) return false;
+    return normalizedSearchTerms.some(
+      (term) =>
+        norm === term ||
+        norm.includes(` ${term} `) ||
+        norm.startsWith(`${term} `) ||
+        norm.endsWith(` ${term}`) ||
+        (term.includes(' ') && norm.includes(term)),
+    );
+  };
+
+  const sessionKey = getMemorySessionKey(state);
+  const mergedMem = mergeMemoryWithExtrasCache(state.memory, sessionKey);
+  const activeComp = getStoryBoundCompanionFromState(state);
+  const storyClock = normalizeStoryClock(mergedMem?.storyClock);
+  const formattedClock = formatStoryClock(storyClock);
+  const rawMcName = (
+    state.player?.name ||
+    activeComp?.mc?.name ||
+    extractMcNameFromMvuState(
+      resolveMvuSnapshotForPage({
+        turns: state.turns || [],
+        pageIndex: Math.max(0, (state.turns?.length || 1) - 1),
+      }).snapshot,
+    ) ||
+    ''
+  ).trim();
+
+  // 1. Gather evidence from Companion NPCs / Canon Candidates / Existing Dossiers / Character States
+  const compNpc =
+    (activeComp?.npcs || []).find((n) => {
+      const nId = collectCharacterIdentityKeys(n.name || '');
+      return areIdentityKeysShadowMatch(queryId.aliasKeys, nId.aliasKeys);
+    }) ||
+    (activeComp?.canonCandidates || []).find((n) => {
+      const nId = collectCharacterIdentityKeys(n.name || '');
+      return areIdentityKeysShadowMatch(queryId.aliasKeys, nId.aliasKeys);
+    });
+
+  const matchedDossier = (mergedMem.npcDossiers || []).find((d) => {
+    const dId = collectCharacterIdentityKeys(d.name || '');
+    return areIdentityKeysShadowMatch(queryId.aliasKeys, dId.aliasKeys);
+  });
+
+  const matchedCharState = (mergedMem.characterStates || []).find((s) => {
+    const sId = collectCharacterIdentityKeys(s.name || '');
+    return areIdentityKeysShadowMatch(queryId.aliasKeys, sId.aliasKeys);
+  });
+
+  // 2. Scan story turns for all occurrences of this NPC
+  const turns = state.turns || [];
+  const matchedTurnExcerpts: string[] = [];
+  for (let i = 0; i < turns.length; i += 1) {
+    const t = turns[i];
+    if (!t) continue;
+    const cleanAssist = cleanNarrativePreserveParagraphs(
+      stripStoryPlanningAndMeta(stripPresetUiAndMetaTagsForMemory(t.assistant || '')),
+    );
+    const cleanUser = cleanNarrativePreserveParagraphs(
+      stripStoryPlanningAndMeta(stripPresetUiAndMetaTagsForMemory(t.user || '')),
+    );
+    if (!matchesText(cleanAssist) && !matchesText(cleanUser)) continue;
+
+    const matchingParas = cleanAssist
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter((p) => matchesText(p));
+    const snippetSource =
+      matchingParas.length > 0
+        ? matchingParas.slice(0, 3).join(' ')
+        : cleanAssist.slice(0, 900);
+    const userHint =
+      cleanUser && matchesText(cleanUser)
+        ? ` | Người chơi: ${trimToCleanSentence(cleanUser, 180)}`
+        : '';
+    matchedTurnExcerpts.push(
+      `[Trang ${i + 1}${userHint}]\n${trimToCleanSentence(snippetSource, 750)}`,
+    );
+  }
+  const selectedTurnExcerpts =
+    matchedTurnExcerpts.length > 10
+      ? [
+          ...matchedTurnExcerpts.slice(0, 3),
+          ...matchedTurnExcerpts.slice(-7),
+        ]
+      : matchedTurnExcerpts;
+
+  // 3. Scan Long-Term Memory Shards & Journal Summaries
+  const matchedShards = (mergedMem.longTermShards || [])
+    .filter(
+      (s) =>
+        (s.npcs || []).some((n) => matchesText(n)) ||
+        (s.keywords || []).some((k) => matchesText(k)) ||
+        matchesText(s.content || ''),
+    )
+    .slice(-12)
+    .map(
+      (s) =>
+        `- [Ký ức Tr.${s.pageNumber}${s.location ? ` · ${s.location}` : ''}]: ${trimToCleanSentence(s.content, 360)}`,
+    );
+
+  const matchedJournalLines: string[] = [];
+  for (const m of mergedMem.microSummaries || []) {
+    for (const b of m.bullets || []) {
+      if (matchesText(b)) {
+        matchedJournalLines.push(`- [Nhật ký Tr.${m.fromPage}–${m.toPage}]: ${trimToCleanSentence(b, 320)}`);
+      }
+    }
+  }
+  for (const macro of mergedMem.macroSummaries || []) {
+    if (matchesText(macro.summary || '')) {
+      matchedJournalLines.push(
+        `- [${macro.title}]: ${trimToCleanSentence(macro.summary, 360)}`,
+      );
+    }
+  }
+
+  // 4. Scan World Lorebook entries
+  const filteredLore = filterWorldLorebookForGenre(
+    state.world?.lorebook || [],
+    state.world?.genre,
+  );
+  const matchedLore = filteredLore
+    .filter(
+      (entry) =>
+        matchesText(entry.name || '') ||
+        (entry.keywords || []).some((k: string) => matchesText(k)) ||
+        matchesText(entry.content || ''),
+    )
+    .slice(0, 4)
+    .map(
+      (entry) =>
+        `- [Lorebook · ${entry.name}]: ${trimToCleanSentence(entry.content, 360)}`,
+    );
+
+  const evidenceCount =
+    matchedTurnExcerpts.length +
+    matchedShards.length +
+    matchedJournalLines.length +
+    matchedLore.length +
+    (matchedDossier ? 1 : 0) +
+    (compNpc ? 1 : 0);
+
+  const compNpcDesc =
+    compNpc && 'desc' in compNpc ? String(compNpc.desc || '').trim() : '';
+
+  // Build deterministic local baseline profile
+  const localResolved = resolveLocalVividNpcProfile({
+    name: matchedDossier?.name || compNpc?.name || queryCanonical,
+    isMc: false,
+    comp: activeComp,
+    cleanStoryText: selectedTurnExcerpts.join('\n\n'),
+    storyClock: mergedMem.storyClock,
+  });
+
+  const localBirthday = localResolved.birthday || celeb?.birthday;
+  const localAge =
+    localResolved.age ||
+    (localBirthday ? computeAgeFromBirthday(localBirthday, storyClock) : '');
+
+  const localProfile: SynthesizedNpcCardProfile = {
+    canonicalName: matchedDossier?.name || compNpc?.name || queryCanonical,
+    role:
+      sanitizeNpcFieldText(
+        'role',
+        matchedDossier?.identity || compNpc?.role || localResolved.role || celeb?.role,
+      ) || 'NPC trong truyện',
+    ...(localAge ? { age: localAge } : {}),
+    ...(localBirthday ? { birthday: localBirthday } : {}),
+    ...(matchedDossier?.resources || compNpcDesc
+      ? {
+          skillsAndLevel: trimToCleanSentence(
+            [matchedDossier?.resources, compNpcDesc].filter(Boolean).join(' · '),
+            260,
+          ),
+        }
+      : {}),
+    ...(localResolved.fashionStyle || celeb?.fashionStyle
+      ? { fashionStyle: localResolved.fashionStyle || celeb?.fashionStyle }
+      : {}),
+    appearance:
+      sanitizeNpcFieldText(
+        'appearance',
+        localResolved.appearance || celeb?.appearance || compNpcDesc,
+      ) || '',
+    ...(sanitizeNpcFieldText(
+      'personality',
+      matchedDossier?.personality || localResolved.personality || celeb?.personality,
+    )
+      ? {
+          personality: sanitizeNpcFieldText(
+            'personality',
+            matchedDossier?.personality ||
+              localResolved.personality ||
+              celeb?.personality,
+          ),
+        }
+      : {}),
+    ...(sanitizeNpcFieldText(
+      'relationships',
+      matchedDossier?.relationship ||
+        matchedDossier?.latestImpression ||
+        localResolved.relationships ||
+        celeb?.relationships,
+    )
+      ? {
+          relationships: sanitizeNpcFieldText(
+            'relationships',
+            matchedDossier?.relationship ||
+              matchedDossier?.latestImpression ||
+              localResolved.relationships ||
+              celeb?.relationships,
+          ),
+        }
+      : {}),
+    ...(matchedDossier?.keyEvents ||
+    matchedDossier?.chronologicalTimeline?.length ||
+    matchedShards.length > 0
+      ? {
+          interactionSummary: trimToCleanSentence(
+            matchedDossier?.keyEvents ||
+              matchedDossier?.chronologicalTimeline?.[0] ||
+              matchedShards.slice(-2).join(' '),
+            420,
+          ),
+        }
+      : {}),
+    ...(localResolved.signature || celeb?.signature
+      ? { signature: localResolved.signature || celeb?.signature }
+      : {}),
+    ...(matchedDossier?.location ||
+    matchedDossier?.lastMetLocation ||
+    matchedCharState?.location
+      ? {
+          currentLocation:
+            matchedDossier?.location ||
+            matchedDossier?.lastMetLocation ||
+            matchedCharState?.location,
+        }
+      : {}),
+    ...(matchedDossier?.activeGoalOrSecret
+      ? { privateSecret: trimToCleanSentence(matchedDossier.activeGoalOrSecret, 240) }
+      : {}),
+    ...(selectedTurnExcerpts.length > 0
+      ? {
+          contextSnippet: trimToCleanSentence(
+            selectedTurnExcerpts[selectedTurnExcerpts.length - 1],
+            220,
+          ),
+        }
+      : {}),
+    foundInStory: evidenceCount > 0,
+    evidenceCount,
+    sourceMode: 'local',
+  };
+
+  if (
+    isRequestSaverModeEnabled(state.config) ||
+    !(state.config?.proxyUrl || '').trim()
+  ) {
+    return { ok: true, profile: localProfile };
+  }
+
+  const dossierBlock = matchedDossier
+    ? [
+        `- Thân phận: ${matchedDossier.identity || 'Chưa rõ'}`,
+        `- Tính cách: ${matchedDossier.personality || 'Chưa rõ'}`,
+        `- Quan hệ với MC: ${matchedDossier.relationship || matchedDossier.latestImpression || 'Chưa rõ'}`,
+        `- Lần gặp đầu: ${matchedDossier.firstEncounter || 'Chưa rõ'}`,
+        `- Chuỗi sự kiện: ${matchedDossier.keyEvents || 'Chưa rõ'}`,
+        `- Vị trí: ${matchedDossier.location || matchedDossier.lastMetLocation || 'Chưa rõ'}`,
+        `- Mục tiêu/Bí mật/Tài nguyên: ${[matchedDossier.activeGoalOrSecret, matchedDossier.resources].filter(Boolean).join(' · ') || 'Chưa rõ'}`,
+      ].join('\n')
+    : '';
+
+  const worldHint = activeComp?.worldSetting
+    ? trimToCleanSentence(activeComp.worldSetting, 260)
+    : state.world?.name || '';
+
+  const prompt = [
+    `Hãy rà soát toàn bộ dữ liệu truyện, ký ức dài hạn, hồ sơ nhân vật và lorebook dưới đây để TỔNG HỢP ĐẦY ĐỦ HỒ SƠ THẺ NPC cho nhân vật: "${rawInputName}"${rawMcName ? ` (Nhân vật chính hiện tại: ${rawMcName})` : ''}.`,
+    `Mốc thời gian hiện tại trong truyện: ${formattedClock.fullLabel} (Năm ${storyClock.year}).`,
+    worldHint ? `Bối cảnh thế giới: ${worldHint}` : '',
+    compNpc ? `\nThông tin thiết lập sẵn của NPC: ${compNpc.name} (${compNpc.role || 'Chưa rõ'}) — ${compNpcDesc || compNpc.appearance || ''}` : '',
+    dossierBlock ? `\nHồ sơ NPC Động đã ghi nhận:\n${dossierBlock}` : '',
+    matchedCharState
+      ? `\nTrạng thái hiện tại: ${matchedCharState.status || ''} | Vị trí: ${matchedCharState.location || ''} | Tâm trạng: ${matchedCharState.mood || ''}`
+      : '',
+    matchedLore.length ? `\nMục Lorebook liên quan:\n${matchedLore.join('\n')}` : '',
+    matchedJournalLines.length
+      ? `\nNhật ký có nhắc tới nhân vật:\n${matchedJournalLines.slice(-10).join('\n')}`
+      : '',
+    matchedShards.length
+      ? `\nKho Ký Ức Dài Hạn (RAG):\n${matchedShards.join('\n')}`
+      : '',
+    selectedTurnExcerpts.length
+      ? `\nCác đoạn trích diễn biến thực tế trong lịch sử truyện:\n${selectedTurnExcerpts.join('\n\n')}`
+      : '\n(Chưa tìm thấy đoạn văn cụ thể trong lịch sử truyện gần đây — nếu đây là nhân vật nguyên tác/người thật quen thuộc hãy dùng tri thức chuẩn xác, nếu hoàn toàn mới hãy ghi nhận trung thực những gì suy ra hợp lý từ bối cảnh mà không bịa quá đà.)',
+    '',
+    'Hãy trả về DUY NHẤT 1 JSON hợp lệ theo mẫu sau (tiếng Việt tự nhiên, súc tích, bám sát 100% diễn biến đã xảy ra trong truyện, KHÔNG markdown):',
+    '{"canonicalName":"Tên chuẩn của NPC","role":"Vai trò / Thân phận / Nghề nghiệp cụ thể","age":"Tuổi tác (nếu biết)","birthday":"DD/MM/YYYY (nếu biết)","skillsAndLevel":"Cấp độ / Cảnh giới / Kỹ năng / Công pháp / Sở trường (nếu có trong thế giới truyện)","fashionStyle":"Style ăn mặc & trang phục thực tế trong truyện","appearance":"Ngoại hình chi tiết (vóc dáng, khuôn mặt, kiểu tóc, khí chất)","personality":"Tính cách, thái độ ứng xử & đặc điểm tâm lý","relationships":"Mối quan hệ & mức độ thân sơ / hảo cảm hiện tại với nhân vật chính và nhân vật liên quan","interactionSummary":"Tóm tắt mạch lạc các diễn biến, cuộc đối thoại, giao kèo hoặc sự kiện đã tương tác giữa NPC này với nhân vật chính","signature":"Điểm nhấn / Thói quen / Câu cửa miệng / Biệt danh","currentLocation":"Vị trí địa lý hiện tại gần nhất của NPC","privateSecret":"Động cơ ẩn / Bí mật riêng (nếu truyện đã hé lộ hoặc có manh mối)","contextSnippet":"1 câu ghi nhận cảnh xuất hiện gần nhất"}',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  onLog?.(`[Thẻ NPC AI] Đang rà soát lịch sử truyện & ký ức để tổng hợp hồ sơ "${rawInputName}"...`);
+
+  try {
+    const raw = await callAiJsonOrText(state, prompt, {
+      systemPrompt:
+        'Bạn là trợ lý tổng hợp hồ sơ nhân vật cho tiểu thuyết nhập vai tiếng Việt. Bắt buộc tổng hợp trung thực mọi dữ kiện từ lịch sử truyện, ký ức dài hạn, nhật ký và lorebook vào các trường hồ sơ thẻ NPC. CHỈ xuất JSON hợp lệ, không markdown.',
+      maxTokens: 2400,
+      signal,
+      timeoutMs: 35_000,
+      taskSlot: 'utility',
+      logPrefix: '[Thẻ NPC AI]',
+      onLog,
+    });
+    if (!raw || !raw.trim()) {
+      return { ok: true, profile: localProfile };
+    }
+    const parsed = parseAiJsonObject(raw);
+    if (!parsed) {
+      return { ok: true, profile: localProfile };
+    }
+
+    const pickStr = (key: string, fallback = '') =>
+      typeof parsed[key] === 'string' && String(parsed[key]).trim()
+        ? String(parsed[key]).trim()
+        : fallback;
+
+    const mergedBirthday = pickStr('birthday', localProfile.birthday || '');
+    const mergedAge =
+      pickStr('age', localProfile.age || '') ||
+      computeAgeFromBirthday(mergedBirthday, storyClock) ||
+      '';
+
+    const synthesized: SynthesizedNpcCardProfile = {
+      canonicalName: pickStr('canonicalName', localProfile.canonicalName),
+      role:
+        sanitizeNpcFieldText('role', pickStr('role', localProfile.role)) ||
+        localProfile.role,
+      ...(mergedAge ? { age: mergedAge } : {}),
+      ...(mergedBirthday ? { birthday: mergedBirthday } : {}),
+      ...(pickStr('skillsAndLevel', localProfile.skillsAndLevel || '')
+        ? {
+            skillsAndLevel: trimToCleanSentence(
+              pickStr('skillsAndLevel', localProfile.skillsAndLevel || ''),
+              320,
+            ),
+          }
+        : {}),
+      ...(sanitizeNpcFieldText(
+        'fashionStyle',
+        pickStr('fashionStyle', localProfile.fashionStyle || ''),
+      )
+        ? {
+            fashionStyle: sanitizeNpcFieldText(
+              'fashionStyle',
+              pickStr('fashionStyle', localProfile.fashionStyle || ''),
+            ),
+          }
+        : {}),
+      appearance:
+        sanitizeNpcFieldText(
+          'appearance',
+          pickStr('appearance', localProfile.appearance),
+        ) || localProfile.appearance,
+      ...(sanitizeNpcFieldText(
+        'personality',
+        pickStr('personality', localProfile.personality || ''),
+      )
+        ? {
+            personality: sanitizeNpcFieldText(
+              'personality',
+              pickStr('personality', localProfile.personality || ''),
+            ),
+          }
+        : {}),
+      ...(sanitizeNpcFieldText(
+        'relationships',
+        pickStr('relationships', localProfile.relationships || ''),
+      )
+        ? {
+            relationships: sanitizeNpcFieldText(
+              'relationships',
+              pickStr('relationships', localProfile.relationships || ''),
+            ),
+          }
+        : {}),
+      ...(pickStr('interactionSummary', localProfile.interactionSummary || '')
+        ? {
+            interactionSummary: trimToCleanSentence(
+              pickStr('interactionSummary', localProfile.interactionSummary || ''),
+              520,
+            ),
+          }
+        : {}),
+      ...(sanitizeNpcFieldText(
+        'signature',
+        pickStr('signature', localProfile.signature || ''),
+      )
+        ? {
+            signature: sanitizeNpcFieldText(
+              'signature',
+              pickStr('signature', localProfile.signature || ''),
+            ),
+          }
+        : {}),
+      ...(pickStr('currentLocation', localProfile.currentLocation || '')
+        ? {
+            currentLocation: trimToCleanSentence(
+              pickStr('currentLocation', localProfile.currentLocation || ''),
+              120,
+            ),
+          }
+        : {}),
+      ...(pickStr('privateSecret', localProfile.privateSecret || '')
+        ? {
+            privateSecret: trimToCleanSentence(
+              pickStr('privateSecret', localProfile.privateSecret || ''),
+              260,
+            ),
+          }
+        : {}),
+      ...(pickStr('contextSnippet', localProfile.contextSnippet || '')
+        ? {
+            contextSnippet: trimToCleanSentence(
+              pickStr('contextSnippet', localProfile.contextSnippet || ''),
+              220,
+            ),
+          }
+        : {}),
+      foundInStory: evidenceCount > 0,
+      evidenceCount,
+      sourceMode: 'ai',
+    };
+
+    onLog?.(
+      `[Thẻ NPC AI] Đã tổng hợp xong hồ sơ "${synthesized.canonicalName}" (${evidenceCount} nguồn dữ kiện truyện/ký ức).`,
+    );
+    return { ok: true, profile: synthesized };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    onLog?.(`[Thẻ NPC AI] Lỗi tổng hợp AI (${msg}), dùng bản tổng hợp cục bộ.`);
+    return { ok: true, profile: localProfile };
+  }
 }
 
 // Wikipedia & Fanfic Deep Lookup helpers

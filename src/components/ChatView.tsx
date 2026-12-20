@@ -65,6 +65,7 @@ import {
   getImageProviderLabel,
   getTurnAttachedImages,
   getTurnStoryImages,
+  isArkDefaultUiEnabled,
   resolveEnabledStoryImagePositions,
   STORY_IMAGE_POSITION_META,
   STORY_IMAGE_POSITIONS,
@@ -109,6 +110,7 @@ import {
   stripStoryPlanningAndMeta,
   unlockRankingNpcIntelWithAi,
   type MemoryBackfillProgress,
+  type SynthesizedNpcCardProfile,
   type TurnSuggestionCategory,
   type TurnSuggestionItem,
 } from '../utils/api';
@@ -517,6 +519,11 @@ interface ChatViewProps {
   ) => void;
   onSyncPortraitsFromCompanion: () => void;
   onCleanJunkPortraits: () => void;
+  onSynthesizeNpcCardProfile?: (npcName: string) => Promise<{
+    ok: boolean;
+    profile?: SynthesizedNpcCardProfile;
+    error?: string;
+  }>;
   onAutoFillAppearances: () => void;
   onRefreshPortraitAppearance: (portraitId: string, force?: boolean) => void;
   onGeneratePortrait: (portraitId: string) => void;
@@ -676,6 +683,7 @@ export const ChatView = memo(function ChatView({
   onUpdatePortraitBank,
   onSyncPortraitsFromCompanion,
   onCleanJunkPortraits,
+  onSynthesizeNpcCardProfile,
   onAutoFillAppearances,
   onRefreshPortraitAppearance,
   onGeneratePortrait,
@@ -737,11 +745,12 @@ export const ChatView = memo(function ChatView({
   );
   const [kgStudioOpen, setKgStudioOpen] = useState(false);
 
+  const hasActiveLkPrismPack = Boolean(activeLkPrismPack);
   useEffect(() => {
-    if (!activeLkPrismPack && kgStudioOpen) {
+    if (!hasActiveLkPrismPack && kgStudioOpen) {
       setKgStudioOpen(false);
     }
-  }, [activeLkPrismPack, kgStudioOpen]);
+  }, [hasActiveLkPrismPack, kgStudioOpen]);
 
   const handleUpdateActivePrismPack = useCallback(
     (updater: (prevPack: SillyTavernPresetPack) => SillyTavernPresetPack) => {
@@ -1560,33 +1569,39 @@ export const ChatView = memo(function ChatView({
     };
   }, []);
 
+  const latestUnreadPhoneNotif = phoneUnread.latestUnreadNotification;
+  const latestUnreadNotifId = latestUnreadPhoneNotif?.id ?? null;
+  const latestUnreadNotifKind = latestUnreadPhoneNotif?.kind ?? null;
+  const latestUnreadNotifSender = latestUnreadPhoneNotif?.senderName ?? '';
+  const latestUnreadNotifPreview = latestUnreadPhoneNotif?.preview ?? '';
+  const totalUnreadPhoneAlerts = phoneUnread.totalAllUnread;
+
   // Live floating toast whenever an NPC sends a DM / group message or comments on Wavy's MXH post (only when Showbiz Smartphone UI is enabled)
   useEffect(() => {
     if (!canUseShowbizPhoneUi) {
-      setPhoneActivityToast(null);
+      setPhoneActivityToast((prev) => (prev === null ? prev : null));
       return;
     }
     if (!isHydrated) return;
-    const latest = phoneUnread.latestUnreadNotification;
     if (!phoneNotifInitRef.current) {
       phoneNotifInitRef.current = true;
-      lastSeenPhoneNotifIdRef.current = latest?.id || null;
+      lastSeenPhoneNotifIdRef.current = latestUnreadNotifId;
       return;
     }
-    if (!latest) return;
-    if (lastSeenPhoneNotifIdRef.current === latest.id) return;
-    lastSeenPhoneNotifIdRef.current = latest.id;
+    if (!latestUnreadNotifId || !latestUnreadNotifKind) return;
+    if (lastSeenPhoneNotifIdRef.current === latestUnreadNotifId) return;
+    lastSeenPhoneNotifIdRef.current = latestUnreadNotifId;
     if (activeUtility === 'showbiz_phone') return;
 
     if (phoneActivityToastTimerRef.current !== null) {
       window.clearTimeout(phoneActivityToastTimerRef.current);
     }
     setPhoneActivityToast({
-      id: latest.id,
-      kind: latest.kind,
-      senderName: latest.senderName,
-      preview: latest.preview,
-      totalUnread: phoneUnread.totalAllUnread,
+      id: latestUnreadNotifId,
+      kind: latestUnreadNotifKind,
+      senderName: latestUnreadNotifSender,
+      preview: latestUnreadNotifPreview,
+      totalUnread: totalUnreadPhoneAlerts,
     });
     phoneActivityToastTimerRef.current = window.setTimeout(() => {
       setPhoneActivityToast(null);
@@ -1596,25 +1611,34 @@ export const ChatView = memo(function ChatView({
     canUseShowbizPhoneUi,
     isHydrated,
     activeUtility,
-    phoneUnread.latestUnreadNotification,
-    phoneUnread.totalAllUnread,
+    latestUnreadNotifId,
+    latestUnreadNotifKind,
+    latestUnreadNotifSender,
+    latestUnreadNotifPreview,
+    totalUnreadPhoneAlerts,
   ]);
+
+  const onUpdateShowbizPhoneRef = useRef(onUpdateShowbizPhone);
+  onUpdateShowbizPhoneRef.current = onUpdateShowbizPhone;
+  const bgContractSyncAttemptsRef = useRef<Map<string, number>>(new Map());
+  const bgContractTurnCount = appState.turns?.length || 0;
+  const bgContractLastTurnId =
+    bgContractTurnCount > 0
+      ? appState.turns[bgContractTurnCount - 1]?.id || String(bgContractTurnCount)
+      : '0';
 
   // Background non-blocking story -> contract offer watcher (only when Showbiz Smartphone UI is enabled)
   useEffect(() => {
     if (!canUseShowbizPhoneUi) {
-      setStoryContractToast(null);
+      setStoryContractToast((prev) => (prev === null ? prev : null));
       return;
     }
     if (!isHydrated) return;
     if (isGenerating || Boolean(streamingText)) return;
     if (activeUtility === 'showbiz_phone') return;
-    if (!onUpdateShowbizPhone) return;
+    if (!onUpdateShowbizPhoneRef.current) return;
 
-    const turnCount = appState.turns?.length || 0;
-    const lastTurnId =
-      turnCount > 0 ? appState.turns[turnCount - 1]?.id || String(turnCount) : '0';
-    const sbPhone = appState.showbizPhone;
+    const sbPhone = chatAppStateRef.current.showbizPhone;
     const eco = sbPhone?.economy;
     const reachBucket = Math.floor(
       ((sbPhone?.creatorStats?.instaFollowers || 0) +
@@ -1622,10 +1646,9 @@ export const ChatView = memo(function ChatView({
         (sbPhone?.creatorStats?.spotifyMonthlyListeners || 0)) /
         2500,
     );
+    const turnCycleKey = `${appState.activeSlotId || 'active'}|${bgContractTurnCount}|${bgContractLastTurnId}`;
     const sig = [
-      appState.activeSlotId || 'active',
-      turnCount,
-      lastTurnId,
+      turnCycleKey,
       reachBucket,
       eco?.companyFounded ? 1 : 0,
       eco?.contracts?.length ?? -1,
@@ -1633,18 +1656,29 @@ export const ChatView = memo(function ChatView({
     ].join('|');
 
     if (bgContractSyncSigRef.current === sig) return;
+    const attempts = bgContractSyncAttemptsRef.current.get(turnCycleKey) || 0;
+    if (attempts >= 2) {
+      bgContractSyncSigRef.current = sig;
+      return;
+    }
     const isInitial = !bgContractSyncReadyRef.current;
     bgContractSyncReadyRef.current = true;
     bgContractSyncSigRef.current = sig;
+    if (bgContractSyncAttemptsRef.current.size > 60) {
+      bgContractSyncAttemptsRef.current.clear();
+    }
+    bgContractSyncAttemptsRef.current.set(turnCycleKey, attempts + 1);
 
     let cancelled = false;
     const runBgSync = () => {
       if (cancelled) return;
+      const updatePhone = onUpdateShowbizPhoneRef.current;
+      if (!updatePhone) return;
       const curState = chatAppStateRef.current;
       const curPhone = curState.showbizPhone || createDefaultShowbizPhoneState();
       const synced = syncContractsAndBrandStockWithStory(curState, curPhone);
       if (!synced.changed) return;
-      onUpdateShowbizPhone((prev) => {
+      updatePhone((prev) => {
         const fresh = syncContractsAndBrandStockWithStory(
           chatAppStateRef.current,
           prev,
@@ -1696,14 +1730,14 @@ export const ChatView = memo(function ChatView({
     streamingText,
     activeUtility,
     appState.activeSlotId,
-    appState.turns,
+    bgContractTurnCount,
+    bgContractLastTurnId,
     appState.showbizPhone?.creatorStats?.instaFollowers,
     appState.showbizPhone?.creatorStats?.youtubeSubscribers,
     appState.showbizPhone?.creatorStats?.spotifyMonthlyListeners,
     appState.showbizPhone?.economy?.companyFounded,
     appState.showbizPhone?.economy?.contracts?.length,
     appState.showbizPhone?.economy?.lastContractsSyncTurnCount,
-    onUpdateShowbizPhone,
   ]);
 
   // 2-way avatar sync between Ảnh NV/NPC (PortraitBank) and Điện thoại Showbiz + auto-fetch real photos for story NPCs
@@ -1779,6 +1813,11 @@ export const ChatView = memo(function ChatView({
   }, [activeUtility, portraitBank?.portraits]);
 
   const lastTwoWayAvatarSyncSigRef = useRef<string>('');
+  const twoWaySyncPassCountRef = useRef<number>(0);
+  const applyFetchedNpcAvatarsRef = useRef(applyFetchedNpcAvatars);
+  applyFetchedNpcAvatarsRef.current = applyFetchedNpcAvatars;
+  const onUpdatePortraitBankRef = useRef(onUpdatePortraitBank);
+  onUpdatePortraitBankRef.current = onUpdatePortraitBank;
 
   useEffect(() => {
     if (!isHydrated || !isViewActive) return;
@@ -1792,26 +1831,45 @@ export const ChatView = memo(function ChatView({
       const curBank = curState.portraitBank;
       const curPhone = curState.showbizPhone || createDefaultShowbizPhoneState();
 
-      // Step 1: Asynchronous 2-way avatar copy (deduped per snapshot signature to prevent tab-switch stalls)
-      const bankSig = (curBank?.portraits || [])
-        .map((p) => `${p.id}:${p.imageData ? p.imageData.length : 0}:${p.imageData ? p.imageData.slice(0, 18) : ''}`)
-        .join('|');
-      const phoneAvatarEntries = Object.entries(curPhone.artistAvatarUrls || {});
-      const phoneSig = `${phoneAvatarEntries.length}:${curPhone.customMcAvatarData?.length || 0}:${(curPhone.contacts || []).filter((c) => Boolean(c.avatarData)).length}`;
-      const twoWaySig = `${bankSig}#${phoneSig}`;
+      const buildTwoWaySig = (
+        bank: PortraitBankConfig | undefined,
+        phone: ShowbizPhoneState,
+      ) => {
+        const bankSig = (bank?.portraits || [])
+          .map(
+            (p) =>
+              `${p.id}:${p.imageData ? p.imageData.length : 0}:${p.imageData ? p.imageData.slice(0, 18) : ''}`,
+          )
+          .join('|');
+        const phoneAvatarEntries = Object.entries(phone.artistAvatarUrls || {});
+        const phoneSig = `${phoneAvatarEntries.length}:${phone.customMcAvatarData?.length || 0}:${(phone.contacts || []).filter((c) => Boolean(c.avatarData)).length}`;
+        return `${bankSig}#${phoneSig}`;
+      };
+
+      const twoWaySig = buildTwoWaySig(curBank, curPhone);
 
       let effectivePortraits = curBank?.portraits || [];
-      if (lastTwoWayAvatarSyncSigRef.current !== twoWaySig) {
+      if (
+        lastTwoWayAvatarSyncSigRef.current !== twoWaySig &&
+        twoWaySyncPassCountRef.current < 8
+      ) {
         lastTwoWayAvatarSyncSigRef.current = twoWaySig;
         const twoWay = syncAvatarsTwoWayBetweenPortraitBankAndPhone(
           curBank,
           curPhone,
         );
         effectivePortraits = twoWay.portraitBank.portraits || [];
+        if (twoWay.bankChanged || twoWay.phoneChanged) {
+          twoWaySyncPassCountRef.current += 1;
+          lastTwoWayAvatarSyncSigRef.current = buildTwoWaySig(
+            twoWay.portraitBank,
+            twoWay.phone,
+          );
+        }
         if (twoWay.bankChanged) {
-          onUpdatePortraitBank(() => twoWay.portraitBank);
-        } else if (twoWay.phoneChanged && onUpdateShowbizPhone) {
-          onUpdateShowbizPhone(() => twoWay.phone);
+          onUpdatePortraitBankRef.current(() => twoWay.portraitBank);
+        } else if (twoWay.phoneChanged && onUpdateShowbizPhoneRef.current) {
+          onUpdateShowbizPhoneRef.current(() => twoWay.phone);
         }
       }
 
@@ -1842,7 +1900,7 @@ export const ChatView = memo(function ChatView({
         delayMs: 150,
         shouldStop: () => cancelled,
         onChunkFound: (chunkMap) => {
-          applyFetchedNpcAvatars(chunkMap);
+          applyFetchedNpcAvatarsRef.current(chunkMap);
         },
       }).finally(() => {
         bgNpcAvatarFetchRunningRef.current = false;
@@ -1860,9 +1918,6 @@ export const ChatView = memo(function ChatView({
     streamingText,
     activeUtility,
     missingPortraitSignature,
-    applyFetchedNpcAvatars,
-    onUpdatePortraitBank,
-    onUpdateShowbizPhone,
   ]);
 
   const handleAutoFetchRealNpcAvatars = useCallback(async () => {
@@ -2511,13 +2566,13 @@ export const ChatView = memo(function ChatView({
   // Reset all per-page transient UI states whenever active page or turn identity changes
   // so editing drafts, modals, or prompt previews can NEVER bleed across pages after switch/delete.
   useEffect(() => {
-    setEditingUserIdx(null);
-    setEditingAiIdx(null);
-    setQuickCharacterName(null);
-    setDraftOpenOverride(null);
-    setAiSuggestions([]);
-    setAiSuggestionError(null);
-    setShowScrollToBottomBtn(false);
+    setEditingUserIdx((prev) => (prev === null ? prev : null));
+    setEditingAiIdx((prev) => (prev === null ? prev : null));
+    setQuickCharacterName((prev) => (prev === null ? prev : null));
+    setDraftOpenOverride((prev) => (prev === null ? prev : null));
+    setAiSuggestions((prev) => (prev.length === 0 ? prev : []));
+    setAiSuggestionError((prev) => (prev === null ? prev : null));
+    setShowScrollToBottomBtn((prev) => (prev ? false : prev));
     prevHasMainStoryRef.current = false;
   }, [safePage, currentTurnId, streamingTurnIndex, streamingTurnId]);
 
@@ -2538,7 +2593,7 @@ export const ChatView = memo(function ChatView({
       isUserTouchingRef.current = false;
       touchStartYRef.current = null;
       touchMovedUpwardRef.current = false;
-      setShowScrollToBottomBtn(false);
+      setShowScrollToBottomBtn((prev) => (prev ? false : prev));
       return;
     }
 
@@ -2901,22 +2956,28 @@ export const ChatView = memo(function ChatView({
   const wasGeneratingRef = useRef<boolean>(isGenerating);
   const autoSuggestedTurnSigRef = useRef<string>('');
 
+  const onCancelAiSuggestionsRef = useRef(onCancelAiSuggestions);
+  onCancelAiSuggestionsRef.current = onCancelAiSuggestions;
+  const wasGeneratingCancelRef = useRef<boolean>(isGenerating);
+
   useEffect(() => {
     if (prevSuggestionSignatureRef.current === currentTurnSignature) return;
     prevSuggestionSignatureRef.current = currentTurnSignature;
     aiSuggestLockRef.current = false;
-    onCancelAiSuggestions();
-    setAiSuggestions([]);
-    setAiSuggestionError(null);
-  }, [currentTurnSignature, onCancelAiSuggestions]);
+    onCancelAiSuggestionsRef.current();
+    setAiSuggestions((prev) => (prev.length === 0 ? prev : []));
+    setAiSuggestionError((prev) => (prev === null ? prev : null));
+  }, [currentTurnSignature]);
 
   useEffect(() => {
-    if (isGenerating) {
-      onCancelAiSuggestions();
-      setAiSuggestions([]);
-      setAiSuggestionError(null);
+    const prevGenerating = wasGeneratingCancelRef.current;
+    wasGeneratingCancelRef.current = isGenerating;
+    if (isGenerating && !prevGenerating) {
+      onCancelAiSuggestionsRef.current();
+      setAiSuggestions((prev) => (prev.length === 0 ? prev : []));
+      setAiSuggestionError((prev) => (prev === null ? prev : null));
     }
-  }, [isGenerating, onCancelAiSuggestions]);
+  }, [isGenerating]);
 
 
 
@@ -3381,9 +3442,14 @@ export const ChatView = memo(function ChatView({
     safePage,
   ]);
 
+  const onApplyRootStateRef = useRef(onApplyRootState);
+  onApplyRootStateRef.current = onApplyRootState;
+  const attemptedMvuRepairKeysRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
+    const applyRootState = onApplyRootStateRef.current;
     if (
-      !onApplyRootState ||
+      !applyRootState ||
       isStreamingCurrentPage ||
       !resolvedMvu.needsTechniqueQualityRepair ||
       !resolvedMvu.snapshot ||
@@ -3394,10 +3460,30 @@ export const ChatView = memo(function ChatView({
     }
     const targetIdx = resolvedMvu.sourcePageIndex;
     const repairedSnapshot = resolvedMvu.snapshot;
-    onApplyRootState((prev) => {
+    const sourceTurn = turnsRef.current[targetIdx];
+    const repairKey = `${sourceTurn?.id || 'no_id'}:${targetIdx}:${sourceTurn?.assistant?.length ?? 0}`;
+    if (attemptedMvuRepairKeysRef.current.has(repairKey)) {
+      return;
+    }
+    if (attemptedMvuRepairKeysRef.current.size > 200) {
+      attemptedMvuRepairKeysRef.current.clear();
+    }
+    attemptedMvuRepairKeysRef.current.add(repairKey);
+
+    applyRootState((prev) => {
       const prevTurns = prev.turns || [];
       const targetTurn = prevTurns[targetIdx];
       if (!targetTurn) return prev;
+      try {
+        if (
+          targetTurn.mvuState &&
+          JSON.stringify(targetTurn.mvuState) === JSON.stringify(repairedSnapshot)
+        ) {
+          return prev;
+        }
+      } catch {
+        // Proceed if comparison fails serialization
+      }
       const nextTurns = prevTurns.map((t, i) =>
         i === targetIdx ? { ...t, mvuState: repairedSnapshot } : t,
       );
@@ -3407,7 +3493,6 @@ export const ChatView = memo(function ChatView({
       };
     }, 'mvu_technique_quality_reconcile');
   }, [
-    onApplyRootState,
     isStreamingCurrentPage,
     resolvedMvu.needsTechniqueQualityRepair,
     resolvedMvu.snapshot,
@@ -3890,6 +3975,7 @@ export const ChatView = memo(function ChatView({
               onUpdatePortraitBank={onUpdatePortraitBank}
               onSyncFromCompanion={onSyncPortraitsFromCompanion}
               onCleanJunkPortraits={onCleanJunkPortraits}
+              onSynthesizeNpcCardProfile={onSynthesizeNpcCardProfile}
               onAutoFillAppearances={onAutoFillAppearances}
               onRefreshPortraitAppearance={onRefreshPortraitAppearance}
               onGeneratePortrait={onGeneratePortrait}
@@ -6836,6 +6922,10 @@ export const ChatView = memo(function ChatView({
             /sillytavern/i.test(appState.world?.genreLabel || '')
           }
           cardRegexRules={appState.world?.characterCard?.regexRules}
+          useArkDefaultUI={isArkDefaultUiEnabled(
+            appState.config,
+            appState.tawaPreset,
+          )}
         />
       )}
       </div>

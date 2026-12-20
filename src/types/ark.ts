@@ -6710,6 +6710,10 @@ export interface CharacterPortrait {
   lastAppliedComparisonPatch?: string;
   personality?: string;
   relationships?: string;
+  /** Cấp độ / cảnh giới / kỹ năng nổi bật của nhân vật (nếu có) */
+  skillsAndLevel?: string;
+  /** Tóm tắt diễn biến đã tương tác giữa nhân vật này và MC */
+  interactionSummary?: string;
   signature?: string;
   /** Vị trí hiện tại của nhân vật/NPC để cách ly nhận thức theo phân cảnh */
   currentLocation?: string;
@@ -7011,6 +7015,8 @@ export interface AppConfig {
   requestSaverMode?: boolean;
   /** Ép 3k+ chữ & Chống tua: tự động nối ngầm lệnh OOC chống tua nhanh & ép >= 3.200 chữ vào cuối tin nhắn user cuối cùng trong payload API (mặc định BẬT) */
   force3kAntiSkipEnabled?: boolean;
+  /** Bật bộ thẻ giao diện mặc định & prompt định dạng UI của Ark (tự động BẬT khi dùng preset mặc định của Ark, tự động TẮT khi chuyển/nhập preset ngoài) */
+  useArkDefaultUI?: boolean;
   safetySettings: SafetySetting[];
 }
 
@@ -7024,6 +7030,24 @@ export function isForce3kAntiSkipEnabled(
   config?: Partial<AppConfig> | null,
 ): boolean {
   return config?.force3kAntiSkipEnabled !== false;
+}
+
+export function hasActiveExternalSillyTavernPreset(
+  tawaPreset?: Partial<TawaPreset> | null,
+): boolean {
+  const activeId = tawaPreset?.activeSillyTavernPresetId;
+  if (!activeId || !Array.isArray(tawaPreset?.sillyTavernPresets)) return false;
+  return tawaPreset.sillyTavernPresets.some((p) => Boolean(p) && p.id === activeId);
+}
+
+export function isArkDefaultUiEnabled(
+  config?: Partial<AppConfig> | null,
+  tawaPreset?: Partial<TawaPreset> | null,
+): boolean {
+  if (typeof config?.useArkDefaultUI === 'boolean') {
+    return config.useArkDefaultUI;
+  }
+  return !hasActiveExternalSillyTavernPreset(tawaPreset);
 }
 
 export function hasImageGeneratorConfigured(
