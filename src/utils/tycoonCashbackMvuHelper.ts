@@ -13,6 +13,7 @@ import type {
   MvuTycoonCashbackRelationItem,
   PlayerInfo,
   TycoonCashbackCity,
+  TycoonCashbackCurrencyCode,
   TycoonCashbackDramaMode,
   TycoonCashbackModeId,
   TycoonCashbackProfile,
@@ -23,13 +24,26 @@ import {
   TYCOON_CASHBACK_LOREBOOK_NPC_PRIORITY_RULE,
   TYCOON_CASHBACK_MINOR_NPC_NAMING_RULE,
   detectTycoonCashbackRegion,
+  getTycoonCashbackCurrencyMeta,
   getTycoonCashbackDramaMeta,
   getTycoonCashbackModeMeta,
   normalizeTycoonCashbackProfile,
   resolveTycoonCashbackIdentity,
   resolveTycoonCashbackOpeningBalance,
+  type TycoonCashbackCurrencyOption,
   type TycoonCashbackWealthTier,
 } from '../data/tycoonCashbackBuiltInLorebook';
+
+declare module '../types/ark' {
+  interface MvuTycoonCashbackMeta {
+    currencyCode?: TycoonCashbackCurrencyCode;
+  }
+  interface MvuTycoonCashbackRelationItem {
+    gender?: 'male' | 'female';
+  }
+}
+
+export type TycoonCashbackRelationGender = 'male' | 'female';
 
 export interface TycoonCashbackBranchRules {
   systemType: TycoonCashbackModeId;
@@ -106,6 +120,7 @@ export interface TycoonCashbackBranchRuleContext {
   openingBalanceFormatted?: string;
   wealthTier?: TycoonCashbackWealthTier;
   identityLabel?: string;
+  currencyCode?: TycoonCashbackCurrencyCode;
 }
 
 export function getTycoonCashbackBranchRules(
@@ -120,6 +135,8 @@ export function getTycoonCashbackBranchRules(
   const balLabel = (ctx.openingBalanceFormatted || '').trim();
   const wealthTier: TycoonCashbackWealthTier = ctx.wealthTier || 'rock_bottom';
   const identityLabel = (ctx.identityLabel || '').trim();
+  const currencyCode: TycoonCashbackCurrencyCode = ctx.currencyCode || 'CNY';
+  const fmtMoney = (amt: number) => formatCashbackMoney(amt, currencyCode);
   const isWealthy = wealthTier === 'wealthy';
   const isMiddle = wealthTier === 'middle_class';
 
@@ -179,7 +196,7 @@ export function getTycoonCashbackBranchRules(
         spentAmount: 0,
         validCondition: questCondition,
         deadline: 'Trong 24 giờ tới',
-        reward: 'Giải ngân nóng +¥500,000 Tiền Mặt Cá Nhân + 250 Điểm Hệ Thống',
+        reward: `Giải ngân nóng +${fmtMoney(500_000)} Tiền Mặt Cá Nhân + 250 Điểm Hệ Thống`,
         cashbackMultiplier: 5,
         status: 'active',
       },
@@ -203,13 +220,16 @@ export function getTycoonCashbackBranchRules(
   }
 
   if (mode === 'daily_black_card') {
+    const blackCardLimitStr = fmtMoney(500_000);
+    const blackCardZeroStr = fmtMoney(0);
+    const blackCardBonusStr = fmtMoney(200_000);
     const initMsg = isWealthy
-      ? `【Đinh! Thẻ Đen Vô Hạn Theo Ngày đã kích hoạt】 Số dư cá nhân hiện hữu: ${balLabel || 'tài lực vững mạnh'}. Đã cấp thêm hạn mức Quỹ Hệ Thống hôm nay: ¥500,000 phục vụ mở rộng trải nghiệm private club, thương hiệu bespoke, bất động sản và siêu xe. 00:00 đêm nay hạn mức chưa dùng sẽ tự reset!`
+      ? `【Đinh! Thẻ Đen Vô Hạn Theo Ngày đã kích hoạt】 Số dư cá nhân hiện hữu: ${balLabel || 'tài lực vững mạnh'}. Đã cấp thêm hạn mức Quỹ Hệ Thống hôm nay: ${blackCardLimitStr} phục vụ mở rộng trải nghiệm private club, thương hiệu bespoke, bất động sản và siêu xe. 00:00 đêm nay hạn mức chưa dùng sẽ tự reset!`
       : isMiddle
-        ? `【Đinh! Thẻ Đen Vô Hạn Theo Ngày đã kích hoạt】 Số dư cá nhân mở màn: ${balLabel || 'ổn định'}. Đã cấp hạn mức Quỹ Hệ Thống hôm nay: ¥500,000 giúp Ký chủ nâng cấp toàn diện lối sống. Lưu ý: 00:00 đêm nay toàn bộ hạn mức chưa tiêu sẽ tự reset!`
+        ? `【Đinh! Thẻ Đen Vô Hạn Theo Ngày đã kích hoạt】 Số dư cá nhân mở màn: ${balLabel || 'ổn định'}. Đã cấp hạn mức Quỹ Hệ Thống hôm nay: ${blackCardLimitStr} giúp Ký chủ nâng cấp toàn diện lối sống. Lưu ý: 00:00 đêm nay toàn bộ hạn mức chưa tiêu sẽ tự reset!`
         : balLabel
-          ? `【Đinh! Thẻ Đen Vô Hạn Theo Ngày đã kích hoạt】 Số dư cá nhân mở màn: ${balLabel}. Đã cấp hạn mức Quỹ Hệ Thống hôm nay: ¥500,000. Lưu ý: 00:00 đêm nay toàn bộ hạn mức chưa tiêu sẽ tự xóa sạch!`
-          : '【Đinh! Thẻ Đen Vô Hạn Theo Ngày đã kích hoạt】 Đã cấp hạn mức Quỹ Hệ Thống hôm nay: ¥500,000. Lưu ý: 00:00 đêm nay toàn bộ hạn mức chưa tiêu sẽ tự xóa sạch!';
+          ? `【Đinh! Thẻ Đen Vô Hạn Theo Ngày đã kích hoạt】 Số dư cá nhân mở màn: ${balLabel}. Đã cấp hạn mức Quỹ Hệ Thống hôm nay: ${blackCardLimitStr}. Lưu ý: 00:00 đêm nay toàn bộ hạn mức chưa tiêu sẽ tự xóa sạch!`
+          : `【Đinh! Thẻ Đen Vô Hạn Theo Ngày đã kích hoạt】 Đã cấp hạn mức Quỹ Hệ Thống hôm nay: ${blackCardLimitStr}. Lưu ý: 00:00 đêm nay toàn bộ hạn mức chưa tiêu sẽ tự xóa sạch!`;
 
     return {
       systemType: 'daily_black_card',
@@ -228,11 +248,11 @@ export function getTycoonCashbackBranchRules(
         targetAmount: 500_000,
         spentAmount: 0,
         validCondition: isWealthy
-          ? 'Tiêu hết toàn bộ hạn mức ¥500,000 từ Quỹ Hệ Thống trong ngày cho private club, đồng hồ/hàng hiệu bespoke, siêu xe hoặc trải nghiệm đỉnh cấp; không tính chuyển khoản giữ hộ.'
-          : 'Tiêu hết toàn bộ hạn mức ¥500,000 từ Quỹ Hệ Thống trong ngày (mua sắm, ăn chơi thượng lưu, xe/đồng hồ...); không tính chuyển khoản giữ hộ hoặc đầu cơ rửa tiền.',
+          ? `Tiêu hết toàn bộ hạn mức ${blackCardLimitStr} từ Quỹ Hệ Thống trong ngày cho private club, đồng hồ/hàng hiệu bespoke, siêu xe hoặc trải nghiệm đỉnh cấp; không tính chuyển khoản giữ hộ.`
+          : `Tiêu hết toàn bộ hạn mức ${blackCardLimitStr} từ Quỹ Hệ Thống trong ngày (mua sắm, ăn chơi thượng lưu, xe/đồng hồ...); không tính chuyển khoản giữ hộ hoặc đầu cơ rửa tiền.`,
         deadline: 'Trước 00:00 đêm nay',
         reward:
-          'Mở khóa Tài Sản Cứng (Bất động sản lõi trung tâm hoặc Siêu xe) + ¥200,000 Tiền Mặt Cá Nhân + 300 Điểm Hệ Thống',
+          `Mở khóa Tài Sản Cứng (Bất động sản lõi trung tâm hoặc Siêu xe) + ${blackCardBonusStr} Tiền Mặt Cá Nhân + 300 Điểm Hệ Thống`,
         status: 'active',
       },
       starterMessages: [
@@ -248,7 +268,7 @@ export function getTycoonCashbackBranchRules(
           sender: 'system',
           category: 'quest',
           content:
-            'Nhiệm vụ ngày: "Tiêu Sạch Hạn Mức Thẻ Đen Ngày 1" (¥0 / ¥500,000). Hoàn thành 100% để mở khóa tài sản bất động sản hoặc siêu xe vĩnh viễn.',
+            `Nhiệm vụ ngày: "Tiêu Sạch Hạn Mức Thẻ Đen Ngày 1" (${blackCardZeroStr} / ${blackCardLimitStr}). Hoàn thành 100% để mở khóa tài sản bất động sản hoặc siêu xe vĩnh viễn.`,
           timestampLabel: 'Nhiệm vụ #1',
         },
       ],
@@ -256,11 +276,12 @@ export function getTycoonCashbackBranchRules(
   }
 
   if (mode === 'cashback_x2_x10') {
+    const starterFundStr = fmtMoney(100_000);
     const initMsg = isWealthy
-      ? `【Đinh! Hệ Thống Hoàn Tiền Tiêu Xài x2–x10 đã kích hoạt】 Số dư cá nhân mở màn: ${balLabel || 'nền tảng giàu sẵn'}. Quỹ Hệ Thống đã nạp hạn mức khởi động ¥100,000 để Ký chủ khuếch đại sức chi tại các sân chơi đỉnh cấp và nhân bội dòng tiền!`
+      ? `【Đinh! Hệ Thống Hoàn Tiền Tiêu Xài x2–x10 đã kích hoạt】 Số dư cá nhân mở màn: ${balLabel || 'nền tảng giàu sẵn'}. Quỹ Hệ Thống đã nạp hạn mức khởi động ${starterFundStr} để Ký chủ khuếch đại sức chi tại các sân chơi đỉnh cấp và nhân bội dòng tiền!`
       : balLabel
-        ? `【Đinh! Hệ Thống Hoàn Tiền Tiêu Xài x2–x10 đã kích hoạt】 Số dư cá nhân mở màn: ${balLabel}. Quỹ Hệ Thống đã nạp ¥100,000. Tiêu càng sảng khoái, hoàn tiền về Tiền Mặt Cá Nhân càng đậm!`
-        : '【Đinh! Hệ Thống Hoàn Tiền Tiêu Xài x2–x10 đã kích hoạt】 Quỹ Hệ Thống đã nạp ¥100,000. Tiêu càng sảng khoái, hoàn tiền về Tiền Mặt Cá Nhân càng đậm!';
+        ? `【Đinh! Hệ Thống Hoàn Tiền Tiêu Xài x2–x10 đã kích hoạt】 Số dư cá nhân mở màn: ${balLabel}. Quỹ Hệ Thống đã nạp ${starterFundStr}. Tiêu càng sảng khoái, hoàn tiền về Tiền Mặt Cá Nhân càng đậm!`
+        : `【Đinh! Hệ Thống Hoàn Tiền Tiêu Xài x2–x10 đã kích hoạt】 Quỹ Hệ Thống đã nạp ${starterFundStr}. Tiêu càng sảng khoái, hoàn tiền về Tiền Mặt Cá Nhân càng đậm!`;
 
     return {
       systemType: 'cashback_x2_x10',
@@ -300,6 +321,8 @@ export function getTycoonCashbackBranchRules(
   }
 
   // Canonical default: 'self_spending' (Tiêu Cho Bản Thân)
+  const selfZeroStr = fmtMoney(0);
+  const selfTargetStr = fmtMoney(50_000);
   const selfQuestTitle = isWealthy
     ? 'Mở Khóa Trải Nghiệm Đỉnh Cấp Bản Thân'
     : isMiddle
@@ -315,10 +338,10 @@ export function getTycoonCashbackBranchRules(
         : '【Đinh! Hệ Thống Thần Hào — Nhánh "Tiêu Cho Bản Thân" đã kích hoạt】 Tài khoản cá nhân của Ký chủ vừa chạm đáy, vừa hay Quỹ Hệ Thống đã giải ngân sẵn hạn mức khởi đầu. Nhắc trước: từng xu trong Quỹ này chỉ được tính nếu Ký chủ tiêu cho CHÍNH MÌNH!';
 
   const selfQuestMsg = isWealthy
-    ? `Nhiệm vụ đầu tiên: "${selfQuestTitle}" (¥0 / ¥50,000). Lựa chọn một trải nghiệm xứng tầm đẳng cấp (private club, ẩm thực Michelin, đồng hồ/trang phục bespoke hoặc nâng cấp sưu tầm cá nhân) — hoàn thành sẽ hoàn tiền x4 về Tiền Mặt Cá Nhân!`
+    ? `Nhiệm vụ đầu tiên: "${selfQuestTitle}" (${selfZeroStr} / ${selfTargetStr}). Lựa chọn một trải nghiệm xứng tầm đẳng cấp (private club, ẩm thực Michelin, đồng hồ/trang phục bespoke hoặc nâng cấp sưu tầm cá nhân) — hoàn thành sẽ hoàn tiền x4 về Tiền Mặt Cá Nhân!`
     : isMiddle
-      ? `Nhiệm vụ đầu tiên: "${selfQuestTitle}" (¥0 / ¥50,000). Phá vỡ giới hạn chi tiêu quen thuộc bằng một trải nghiệm ẩm thực, thời trang hoặc nâng cấp cá nhân chuẩn thượng lưu — hoàn thành sẽ hoàn tiền x4 về Tiền Mặt Cá Nhân!`
-      : 'Nhiệm vụ đầu tiên: "Nâng Cấp Trải Nghiệm Bản Thân Đầu Tiên" (¥0 / ¥50,000). Rời khỏi không gian chật hẹp hiện tại, ăn một bữa ra trò hoặc sắm sửa cho bản thân — hoàn thành sẽ hoàn tiền x4 về Tiền Mặt Cá Nhân!';
+      ? `Nhiệm vụ đầu tiên: "${selfQuestTitle}" (${selfZeroStr} / ${selfTargetStr}). Phá vỡ giới hạn chi tiêu quen thuộc bằng một trải nghiệm ẩm thực, thời trang hoặc nâng cấp cá nhân chuẩn thượng lưu — hoàn thành sẽ hoàn tiền x4 về Tiền Mặt Cá Nhân!`
+      : `Nhiệm vụ đầu tiên: "Nâng Cấp Trải Nghiệm Bản Thân Đầu Tiên" (${selfZeroStr} / ${selfTargetStr}). Rời khỏi không gian chật hẹp hiện tại, ăn một bữa ra trò hoặc sắm sửa cho bản thân — hoàn thành sẽ hoàn tiền x4 về Tiền Mặt Cá Nhân!`;
 
   return {
     systemType: 'self_spending',
@@ -364,32 +387,165 @@ export function getTycoonCashbackBranchRules(
   };
 }
 
-export function formatCashbackRmb(amount: number): string {
-  const safe = Number.isFinite(amount) ? Math.round(amount) : 0;
-  return `¥${safe.toLocaleString('en-US')}`;
+export function normalizeTycoonCashbackCurrencyCode(
+  raw: unknown,
+): TycoonCashbackCurrencyCode | undefined {
+  const s = String(raw || '').trim().toUpperCase();
+  if (!s) return undefined;
+  if (s === 'CNY' || s === 'RMB' || s === 'TỆ' || s === 'TE') return 'CNY';
+  if (s === 'USD' || s === 'US$' || s === '$' || s === 'ĐÔ' || s === 'DOLLAR')
+    return 'USD';
+  if (s === 'VND' || s === 'VNĐ' || s === '₫' || s === 'Đ') return 'VND';
+  if (s === 'JPY' || s === 'YEN' || s === 'YÊN') return 'JPY';
+  if (s === 'KRW' || s === '₩' || s === 'WON') return 'KRW';
+  if (s === 'EUR' || s === '€' || s === 'EURO') return 'EUR';
+  if (s === 'GBP' || s === '£' || s === 'POUND' || s === 'BẢNG') return 'GBP';
+  if (s === 'SGD' || s === 'S$') return 'SGD';
+  if (s === 'AED' || s === 'DIRHAM') return 'AED';
+  return undefined;
 }
 
-export function formatCashbackCompactRmb(amount: number): string {
+export function resolveTycoonCashbackCurrency(options?: {
+  currencyCode?: unknown;
+  profile?: Partial<TycoonCashbackProfile> | null;
+  city?: string | null;
+}): TycoonCashbackCurrencyOption {
+  const profile = options?.profile;
+  if (profile?.currencyCustomOverride && profile.currencyCode) {
+    return getTycoonCashbackCurrencyMeta(profile.currencyCode);
+  }
+  const explicit = normalizeTycoonCashbackCurrencyCode(options?.currencyCode);
+  if (explicit) {
+    return getTycoonCashbackCurrencyMeta(explicit);
+  }
+  if (profile?.currencyCode) {
+    return getTycoonCashbackCurrencyMeta(profile.currencyCode);
+  }
+  return detectTycoonCashbackRegion(options?.city || profile?.city).currency;
+}
+
+export function formatCashbackMoney(
+  amount: number,
+  currencyCode?: TycoonCashbackCurrencyCode | null,
+): string {
+  const code = currencyCode || 'CNY';
+  const safe = Number.isFinite(amount) ? Math.round(amount) : 0;
+  const abs = Math.abs(safe);
+  const sign = safe < 0 ? '-' : '';
+  switch (code) {
+    case 'USD':
+      return `${sign}$${abs.toLocaleString('en-US')}`;
+    case 'EUR':
+      return `${sign}€${abs.toLocaleString('en-US')}`;
+    case 'GBP':
+      return `${sign}£${abs.toLocaleString('en-US')}`;
+    case 'SGD':
+      return `${sign}S$${abs.toLocaleString('en-US')}`;
+    case 'AED':
+      return `${sign}${abs.toLocaleString('en-US')} AED`;
+    case 'VND':
+      return `${sign}${abs.toLocaleString('vi-VN')}đ`;
+    case 'KRW':
+      return `${sign}₩${abs.toLocaleString('en-US')}`;
+    case 'JPY':
+      return `${sign}¥${abs.toLocaleString('en-US')}`;
+    case 'CNY':
+    default:
+      return `${sign}¥${abs.toLocaleString('en-US')}`;
+  }
+}
+
+export function formatCashbackCompactMoney(
+  amount: number,
+  currencyCode?: TycoonCashbackCurrencyCode | null,
+): string {
+  const code = currencyCode || 'CNY';
   const safe = Number.isFinite(amount) ? amount : 0;
   const abs = Math.abs(safe);
   const sign = safe < 0 ? '-' : '';
-  if (abs >= 100_000_000) {
-    const val = abs / 100_000_000;
-    return `${sign}¥${val % 1 === 0 ? val.toFixed(0) : val.toFixed(2)} ức`;
+  const fmt = (val: number, decimals = 1): string => {
+    if (val % 1 === 0) return val.toFixed(0);
+    return Number(val.toFixed(decimals)).toString();
+  };
+
+  if (code === 'CNY') {
+    if (abs >= 100_000_000) {
+      return `${sign}¥${fmt(abs / 100_000_000, 2)} ức`;
+    }
+    if (abs >= 1_000_000) {
+      return `${sign}¥${fmt(abs / 1_000_000, 2)} triệu`;
+    }
+    if (abs >= 10_000) {
+      return `${sign}¥${fmt(abs / 10_000, 1)} vạn`;
+    }
+    return `${sign}¥${Math.round(abs).toLocaleString('en-US')}`;
   }
-  if (abs >= 1_000_000) {
-    const val = abs / 1_000_000;
-    return `${sign}¥${val % 1 === 0 ? val.toFixed(0) : val.toFixed(2)} triệu`;
+
+  if (code === 'VND') {
+    if (abs >= 1_000_000_000) {
+      return `${sign}${fmt(abs / 1_000_000_000, 2)} tỷ đ`;
+    }
+    if (abs >= 1_000_000) {
+      return `${sign}${fmt(abs / 1_000_000, 1)} triệu đ`;
+    }
+    if (abs >= 1_000) {
+      return `${sign}${fmt(abs / 1_000, 0)}K đ`;
+    }
+    return `${sign}${Math.round(abs).toLocaleString('vi-VN')}đ`;
   }
-  if (abs >= 10_000) {
-    const val = abs / 10_000;
-    return `${sign}¥${val % 1 === 0 ? val.toFixed(0) : val.toFixed(1)} vạn`;
-  }
-  return `${sign}¥${Math.round(abs).toLocaleString('en-US')}`;
+
+  const wrap = (numStr: string): string => {
+    switch (code) {
+      case 'USD':
+        return `${sign}$${numStr}`;
+      case 'EUR':
+        return `${sign}€${numStr}`;
+      case 'GBP':
+        return `${sign}£${numStr}`;
+      case 'SGD':
+        return `${sign}S$${numStr}`;
+      case 'AED':
+        return `${sign}${numStr} AED`;
+      case 'KRW':
+        return `${sign}₩${numStr}`;
+      case 'JPY':
+        return `${sign}¥${numStr}`;
+      default:
+        return `${sign}¥${numStr}`;
+    }
+  };
+
+  if (abs >= 1_000_000_000) return wrap(`${fmt(abs / 1_000_000_000, 2)}B`);
+  if (abs >= 1_000_000) return wrap(`${fmt(abs / 1_000_000, 2)}M`);
+  if (abs >= 1_000) return wrap(`${fmt(abs / 1_000, 1)}K`);
+  return wrap(Math.round(abs).toLocaleString('en-US'));
 }
 
-export function formatCashbackCurrencyLabel(meta: MvuTycoonCashbackMeta): string {
-  return `Quỹ HT ${formatCashbackCompactRmb(meta.systemFund)} · Cá nhân ${formatCashbackCompactRmb(meta.personalCash)} · Tài sản ${formatCashbackCompactRmb(meta.totalAssetsValue)}`;
+export function formatCashbackRmb(
+  amount: number,
+  currencyCode?: TycoonCashbackCurrencyCode | null,
+): string {
+  return formatCashbackMoney(amount, currencyCode);
+}
+
+export function formatCashbackCompactRmb(
+  amount: number,
+  currencyCode?: TycoonCashbackCurrencyCode | null,
+): string {
+  return formatCashbackCompactMoney(amount, currencyCode);
+}
+
+export function formatCashbackCurrencyLabel(
+  meta: MvuTycoonCashbackMeta,
+  currencyCodeOverride?: TycoonCashbackCurrencyCode | null,
+): string {
+  const code =
+    currencyCodeOverride ||
+    resolveTycoonCashbackCurrency({
+      currencyCode: meta.currencyCode,
+      city: meta.city,
+    }).code;
+  return `Quỹ HT ${formatCashbackCompactMoney(meta.systemFund, code)} · Cá nhân ${formatCashbackCompactMoney(meta.personalCash, code)} · Tài sản ${formatCashbackCompactMoney(meta.totalAssetsValue, code)}`;
 }
 
 export function parseCashbackMoneyRmb(raw: unknown, fallback = 0): number {
@@ -398,23 +554,430 @@ export function parseCashbackMoneyRmb(raw: unknown, fallback = 0): number {
   }
   const str = String(raw || '').trim();
   if (!str) return fallback;
-  const cleaned = str.replace(/,/g, '').replace(/\s+/g, ' ');
-  const m = /(-?\d+(?:\.\d+)?)\s*(ức|tỷ|ty|triệu|trieu|vạn|van|nghìn|nghin|k|m|b)?/i.exec(
-    cleaned,
+  // Handle Vietnamese thousands-dot notation (e.g. "480.000đ" -> "480000")
+  const normalizedDots = str.replace(/\b(\d{1,3}(?:\.\d{3})+)\b/g, (seg) =>
+    seg.replace(/\./g, ''),
   );
+  const cleaned = normalizedDots.replace(/,/g, '').replace(/\s+/g, ' ');
+  const m =
+    /(-?\d+(?:\.\d+)?)\s*(ức|tỷ|ty|triệu|trieu|vạn|van|nghìn|nghin|k|m|b)?/i.exec(
+      cleaned,
+    );
   if (!m) return fallback;
   const base = Number(m[1]);
   if (!Number.isFinite(base)) return fallback;
   const unit = (m[2] || '').toLowerCase();
   let multiplier = 1;
-  if (unit === 'ức' || unit === 'b') multiplier = 100_000_000;
-  else if (unit === 'tỷ' || unit === 'ty') multiplier = 1_000_000_000;
+  if (unit === 'ức') multiplier = 100_000_000;
+  else if (unit === 'tỷ' || unit === 'ty' || unit === 'b')
+    multiplier = 1_000_000_000;
   else if (unit === 'triệu' || unit === 'trieu' || unit === 'm')
     multiplier = 1_000_000;
   else if (unit === 'vạn' || unit === 'van') multiplier = 10_000;
   else if (unit === 'nghìn' || unit === 'nghin' || unit === 'k')
     multiplier = 1_000;
   return Math.max(0, Math.round(base * multiplier));
+}
+
+const CASHBACK_FEMALE_EXPLICIT_RX =
+  /(?:^|[\s,.;:!?()[\]"'/-])(bạn\s*cùng\s*phòng\s*nữ|quản\s*gia\s*nữ|thư\s*ký\s*nữ|nữ\s*quản\s*gia|nữ\s*tổng\s*tài|nữ\s*chính|nữ\s*thần|nữ\s*sinh|nữ\s*nhân|nữ\s*phục\s*vụ|nữ\s*tiếp\s*tân|nữ\s*nhân\s*viên|nữ\s*quản\s*lý|nữ\s*diễn\s*viên|nữ\s*ca\s*sĩ|nữ\s*streamer|nữ\s*bác\s*sĩ|nữ|tiểu\s*thư|thiên\s*kim|hoa\s*khôi|mỹ\s*nhân|mỹ\s*nữ|trà\s*xanh|bạch\s*nguyệt\s*quang|phu\s*nhân|cô\s*nương|cô\s*gái|cô\s*chủ|cô\s*giáo|cô\s*ấy|cô\s*ta|cô|chị\s*gái|chị\s*họ|chị\s*ấy|chị|em\s*gái|bạn\s*gái|bạn\s*gái\s*cũ|vợ\s*cũ|người\s*yêu\s*cũ|đàn\s*chị|nàng|thiếu\s*nữ|bà\s*chủ|mẹ|dì|mợ|y\s*tá|female|woman|girl|lady|she|her|sister|actress)(?=$|[\s,.;:!?()[\]"'/-])/i;
+
+const CASHBACK_MALE_EXPLICIT_RX =
+  /(?:^|[\s,.;:!?()[\]"'/-])(bạn\s*cùng\s*phòng\s*nam|bạn\s*thân\s*nam|quản\s*gia\s*nam|thư\s*ký\s*nam|quản\s*lý\s*nam|sếp\s*nam|nam\s*tổng\s*tài|nam\s*chính|nam\s*thần|nam\s*sinh|nam\s*nhân|nam\s*nhân\s*viên|nam\s*quản\s*lý|nam\s*diễn\s*viên|nam\s*ca\s*sĩ|nam|thiếu\s*gia|công\s*tử|phú\s*nhị\s*đại|bạn\s*trai|chồng\s*cũ|anh\s*trai|anh\s*họ|anh\s*chàng|anh\s*ấy|anh\s*ta|em\s*trai|đàn\s*anh|ông\s*chủ|ông\s*bạn|ông\s*ấy|ông\s*ta|ông|chú\s*em|chú|bác|cậu\s*ta|cậu\s*ấy|cậu\s*bạn|cậu|thằng\s*bạn|thằng|bố|cha|gã|hắn|chàng\s*trai|chàng|thanh\s*niên|đàn\s*ông|con\s*trai|lão\s*đại|đại\s*ca|tình\s*địch|male|man|boy|guy|he|him|his|brother|bro|dude)(?=$|[\s,.;:!?()[\]"'/-])/i;
+
+const CASHBACK_FEMALE_ROLE_HINT_RX =
+  /(lễ\s*tân|tiếp\s*tân|tiếp\s*viên|thư\s*ký|tư\s*vấn\s*viên|người\s*mẫu|hoa\s*hậu|idol\s*nữ|nữ\s*idol|hot\s*girl|y\s*tá|nữ\s*thần)/i;
+
+const CASHBACK_MALE_ROLE_HINT_RX =
+  /(bạn\s*cùng\s*phòng|roommate|tài\s*xế|bảo\s*vệ|vệ\s*sĩ|tổng\s*giám\s*đốc|phó\s*tổng|giám\s*đốc|chủ\s*tịch|đại\s*gia|đối\s*thủ|trưởng\s*phòng|cạ\s*cứng|chiến\s*hữu|bạn\s*nhậu|anh\s*em|huấn\s*luyện\s*viên)/i;
+
+const CASHBACK_FEMALE_GIVEN_NAMES = new Set([
+  'linh',
+  'nhi',
+  'hương',
+  'lan',
+  'mai',
+  'trang',
+  'tuyết',
+  'vy',
+  'yến',
+  'nhã',
+  'thư',
+  'uyên',
+  'kiều',
+  'giai',
+  'mẫn',
+  'hân',
+  'nghi',
+  'dao',
+  'my',
+  'mi',
+  'trâm',
+  'trinh',
+  'thảo',
+  'huyền',
+  'nguyệt',
+  'như',
+  'quỳnh',
+  'diễm',
+  'hạnh',
+  'oanh',
+  'ngân',
+  'dung',
+  'nhung',
+  'khả',
+  'băng',
+  'ly',
+  'lệ',
+  'trúc',
+  'hiền',
+  'diệu',
+  'châu',
+  'thúy',
+  'duyên',
+  'loan',
+  'đào',
+  'cúc',
+  'ngà',
+  'sương',
+  'bích',
+  'nhược',
+  'lộ',
+  'thiến',
+  'dĩnh',
+  'tĩnh',
+  'mạn',
+  'vãn',
+  'nhan',
+  'san',
+  'vân',
+  'ngọc',
+  'hồng',
+  'thu',
+  'chi',
+  'mộng',
+  'thủy',
+  'mỹ',
+  'hiểu',
+  'ngưng',
+  'tịch',
+  'phương',
+  'lộc',
+  'mịch',
+  'phi',
+  'tư',
+  'anna',
+  'emma',
+  'sophia',
+  'lily',
+  'chloe',
+  'emily',
+  'olivia',
+  'grace',
+  'claire',
+  'elena',
+  'alice',
+  'mia',
+  'eva',
+  'sara',
+  'sarah',
+  'lucy',
+  'hannah',
+  'jessica',
+  'rachel',
+  'victoria',
+  'sophie',
+  'isabella',
+  'jennie',
+  'jisoo',
+  'lisa',
+  'rose',
+  'rosé',
+  'yoona',
+  'irene',
+  'karina',
+  'winter',
+  'wonyoung',
+  'suzy',
+  'iu',
+  'tzuyu',
+  'mina',
+  'sana',
+  'momo',
+  'taylor',
+  'scarlett',
+  'zendaya',
+  'margot',
+  'selena',
+  'ariana',
+  'bella',
+  'gigi',
+  'kendall',
+  'kylie',
+  'sydney',
+  'sabrina',
+  'sakura',
+  'yui',
+  'kanna',
+  'haruka',
+  'minami',
+  'hana',
+]);
+
+const CASHBACK_FEMALE_MIDDLE_NAMES = new Set([
+  'thị',
+  'ngọc',
+  'mỹ',
+  'kiều',
+  'tuyết',
+  'thu',
+  'diễm',
+  'khả',
+  'nhã',
+  'bích',
+  'tiểu',
+  'hồng',
+]);
+
+const CASHBACK_MALE_GIVEN_NAMES = new Set([
+  'hùng',
+  'dũng',
+  'hạo',
+  'long',
+  'phong',
+  'quân',
+  'tuấn',
+  'kiệt',
+  'lực',
+  'đạt',
+  'huy',
+  'khoa',
+  'khang',
+  'khôi',
+  'cường',
+  'thắng',
+  'thịnh',
+  'phát',
+  'tài',
+  'tiến',
+  'trung',
+  'trọng',
+  'tùng',
+  'vũ',
+  'vương',
+  'hải',
+  'sơn',
+  'đức',
+  'bảo',
+  'nam',
+  'bình',
+  'hoàng',
+  'hưng',
+  'kiên',
+  'lâm',
+  'lộc',
+  'mạnh',
+  'nghĩa',
+  'phúc',
+  'quang',
+  'quốc',
+  'sang',
+  'tân',
+  'thành',
+  'thiện',
+  'thông',
+  'toàn',
+  'triết',
+  'trí',
+  'vinh',
+  'việt',
+  'hậu',
+  'trạch',
+  'thần',
+  'hiên',
+  'dật',
+  'kiêu',
+  'hàn',
+  'kình',
+  'tước',
+  'hách',
+  'đình',
+  'dương',
+  'hào',
+  'chí',
+  'đông',
+  'hiếu',
+  'duy',
+  'minh',
+  'khánh',
+  'khải',
+  'mặc',
+  'phàm',
+  'bác',
+  'ngôn',
+  'david',
+  'alex',
+  'kevin',
+  'daniel',
+  'michael',
+  'james',
+  'john',
+  'lucas',
+  'leo',
+  'ryan',
+  'eric',
+  'jason',
+  'mark',
+  'peter',
+  'tom',
+  'jack',
+  'william',
+  'henry',
+  'thomas',
+  'chris',
+]);
+
+const CASHBACK_MALE_MIDDLE_NAMES = new Set([
+  'văn',
+  'đức',
+  'quốc',
+  'mạnh',
+  'tiến',
+  'hữu',
+  'công',
+  'trọng',
+  'chí',
+  'đình',
+  'duy',
+  'quang',
+  'tuấn',
+  'hạo',
+  'minh',
+  'hoàng',
+  'khải',
+  'bá',
+  'tấn',
+  'đăng',
+  'thế',
+]);
+
+const CASHBACK_MALE_COMPOUND_GIVEN_RX =
+  /\b(hạo\s*nhiên|tử\s*hiên|tử\s*mặc|tử\s*thần|trạch\s*vũ|nhất\s*phàm|nhất\s*bác|vũ\s*trạch|gia\s*hào|gia\s*khang|gia\s*huy|gia\s*bảo|minh\s*quân|minh\s*khôi|minh\s*triết|thiên\s*vũ|trác\s*nhiên)\b/i;
+
+export function normalizeTycoonCashbackGender(
+  raw: unknown,
+): TycoonCashbackRelationGender | undefined {
+  const g = String(raw || '')
+    .toLocaleLowerCase('vi-VN')
+    .trim();
+  if (!g) return undefined;
+  if (
+    /^(nữ|nu|female|woman|girl|f|cô|chị|bà|she|her)$/i.test(g) ||
+    /\b(nữ|female|woman|girl)\b/i.test(g)
+  ) {
+    return 'female';
+  }
+  if (
+    /^(nam|male|man|boy|m|ông|anh|he|him)$/i.test(g) ||
+    /\b(nam|male|man|boy)\b/i.test(g)
+  ) {
+    return 'male';
+  }
+  return undefined;
+}
+
+export function inferTycoonCashbackRelationGender(input: {
+  gender?: unknown;
+  name?: string;
+  role?: string;
+  kind?: string;
+  shockLevel?: string;
+  note?: string;
+  statusNote?: string;
+  beautyScore?: number;
+}): TycoonCashbackRelationGender {
+  // 1. Explicit gender field always wins
+  const explicit = normalizeTycoonCashbackGender(input.gender);
+  if (explicit) return explicit;
+
+  const stripPlaceNam = (text: string) =>
+    text.replace(
+      /\b(việt\s*nam|đông\s*nam|nam\s*kinh|hà\s*nam|quảng\s*nam|hồ\s*nam|nam\s*sơn|nam\s*thành|trung\s*nam|phía\s*nam|miền\s*nam|hướng\s*nam)\b/gi,
+      ' ',
+    );
+
+  const roleOnly = stripPlaceNam(`${input.role || ''} ${input.kind || ''}`);
+  const noteContext = stripPlaceNam(
+    [input.shockLevel || '', input.note || '', input.statusNote || ''].join(' '),
+  );
+
+  // 2. Role-level explicit gender markers take priority over narrative notes
+  const roleHasFemale = CASHBACK_FEMALE_EXPLICIT_RX.test(roleOnly);
+  const roleHasMale = CASHBACK_MALE_EXPLICIT_RX.test(roleOnly);
+  if (roleHasFemale && !roleHasMale) return 'female';
+  if (roleHasMale && !roleHasFemale) return 'male';
+
+  // 3. Role-level strong hints (checked BEFORE beautyScore so roommates/drivers/rivals stay male)
+  const roleHintMale = CASHBACK_MALE_ROLE_HINT_RX.test(roleOnly);
+  const roleHintFemale = CASHBACK_FEMALE_ROLE_HINT_RX.test(roleOnly);
+  if (roleHintMale && !roleHintFemale && !roleHasFemale) return 'male';
+  if (roleHintFemale && !roleHintMale && !roleHasMale) return 'female';
+
+  // Standalone "anh" / "em" in role/title
+  if (
+    /(?:^|[\s,.;:!?()[\]"'/-])anh(?=$|[\s,.;:!?()[\]"'/-])/i.test(roleOnly)
+  ) {
+    return 'male';
+  }
+  if (
+    /(?:^|[\s,.;:!?()[\]"'/-])em(?=$|[\s,.;:!?()[\]"'/-])/i.test(roleOnly)
+  ) {
+    return 'female';
+  }
+
+  // 4. Narrative context / pronouns ("cậu ta", "anh ta", "bạn cùng phòng nam", "cô ta", "nàng"...)
+  const noteHasFemale = CASHBACK_FEMALE_EXPLICIT_RX.test(noteContext);
+  const noteHasMale = CASHBACK_MALE_EXPLICIT_RX.test(noteContext);
+  if (noteHasMale && !noteHasFemale) return 'male';
+  if (noteHasFemale && !noteHasMale) return 'female';
+
+  // 5. Name token & compound analysis (ignoring surname on multi-word names)
+  const cleanName = (input.name || '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[^\p{L}\s]/gu, ' ')
+    .trim()
+    .toLocaleLowerCase('vi-VN');
+
+  if (cleanName && CASHBACK_MALE_COMPOUND_GIVEN_RX.test(cleanName)) {
+    return 'male';
+  }
+
+  const tokens = cleanName.split(/\s+/).filter(Boolean);
+  if (tokens.length > 0) {
+    const lastToken = tokens[tokens.length - 1];
+    const middleTokens = tokens.length >= 3 ? tokens.slice(1, -1) : [];
+
+    if (middleTokens.some((t) => CASHBACK_MALE_MIDDLE_NAMES.has(t))) {
+      return 'male';
+    }
+    if (middleTokens.some((t) => CASHBACK_FEMALE_MIDDLE_NAMES.has(t))) {
+      return 'female';
+    }
+    if (CASHBACK_MALE_GIVEN_NAMES.has(lastToken)) {
+      return 'male';
+    }
+    if (CASHBACK_FEMALE_GIVEN_NAMES.has(lastToken)) {
+      return 'female';
+    }
+  }
+
+  // 6. Weak tie-breaker: only high female-tier beautyScore (>= 80) when no male hint matched
+  if (typeof input.beautyScore === 'number' && input.beautyScore >= 80) {
+    return 'female';
+  }
+
+  // 7. Do NOT blindly push ambiguous NPCs into Female
+  return 'male';
 }
 
 function normalizeCity(raw: unknown, fallback: TycoonCashbackCity): TycoonCashbackCity {
@@ -680,12 +1243,25 @@ function sanitizeRelationships(raw: unknown): MvuTycoonCashbackRelationItem[] {
     const rawAff = Number(o.affinity ?? o.haoCam);
     const shockLevel = String(o.shockLevel || o.kinhNgac || '').trim();
     const note = String(o.note || o.statusNote || '').trim();
+    const rawGender =
+      o.gender ?? o.sex ?? o.gioiTinh ?? o.gioi_tinh ?? o['giới tính'];
+    const gender = inferTycoonCashbackRelationGender({
+      gender: rawGender,
+      name,
+      role,
+      shockLevel,
+      note,
+      beautyScore: Number.isFinite(rawBeauty) ? rawBeauty : undefined,
+    });
+    const beautyScore =
+      gender === 'female' && Number.isFinite(rawBeauty) && rawBeauty > 0
+        ? Math.min(100, Math.max(0, Math.round(rawBeauty)))
+        : undefined;
     out.push({
       name,
       role,
-      ...(Number.isFinite(rawBeauty) && rawBeauty > 0
-        ? { beautyScore: Math.min(100, Math.max(0, Math.round(rawBeauty))) }
-        : {}),
+      gender,
+      ...(beautyScore !== undefined ? { beautyScore } : {}),
       affinity: Number.isFinite(rawAff)
         ? Math.min(100, Math.max(0, Math.round(rawAff)))
         : 50,
@@ -711,10 +1287,15 @@ export function createDefaultTycoonCashbackMeta(
   });
   const openingBal = resolveTycoonCashbackOpeningBalance(normalized);
   const identity = resolveTycoonCashbackIdentity(normalized);
+  const resolvedCurrency = resolveTycoonCashbackCurrency({
+    profile: normalized,
+    city: normalized.city,
+  });
   const branch = getTycoonCashbackBranchRules(resolvedSystemType, {
     openingBalanceFormatted: openingBal.formatted,
     wealthTier: openingBal.wealthTier,
     identityLabel: identity.label,
+    currencyCode: resolvedCurrency.code,
   });
 
   return {
@@ -722,6 +1303,7 @@ export function createDefaultTycoonCashbackMeta(
     systemTypeLabel: branch.label,
     systemRuleSummary: branch.validSpendRule,
     city: normalized.city,
+    currencyCode: resolvedCurrency.code,
     dramaMode: normalized.dramaMode,
     storyDate: clockLabel || 'Thứ Ba · 12/05/2026 · 09:30',
     systemFund: branch.starterFundRmb,
@@ -758,6 +1340,12 @@ export function sanitizeMvuTycoonCashbackMeta(
         rawSystemType: raw.systemType ?? raw.systemMode ?? profile?.systemMode,
         profile,
       });
+  const resolvedCity = normalizeCity(raw.city ?? raw.location, base.city);
+  const resolvedCurrency = resolveTycoonCashbackCurrency({
+    currencyCode: raw.currencyCode ?? raw.currency ?? base.currencyCode,
+    profile,
+    city: resolvedCity,
+  });
   const profileOpening = profile
     ? resolveTycoonCashbackOpeningBalance(profile)
     : null;
@@ -771,8 +1359,9 @@ export function sanitizeMvuTycoonCashbackMeta(
           openingBalanceFormatted: profileOpening.formatted,
           wealthTier: profileOpening.wealthTier,
           identityLabel: profileIdentity?.label,
+          currencyCode: resolvedCurrency.code,
         }
-      : undefined,
+      : { currencyCode: resolvedCurrency.code },
   );
 
   const systemFund = parseCashbackMoneyRmb(
@@ -850,7 +1439,8 @@ export function sanitizeMvuTycoonCashbackMeta(
       String(raw.systemTypeLabel || '').trim() || branch.label,
     systemRuleSummary:
       String(raw.systemRuleSummary || '').trim() || branch.validSpendRule,
-    city: normalizeCity(raw.city ?? raw.location, base.city),
+    city: resolvedCity,
+    currencyCode: resolvedCurrency.code,
     dramaMode: normalizeDramaMode(raw.dramaMode, base.dramaMode),
     storyDate: String(raw.storyDate || raw.date || base.storyDate).trim(),
     systemFund,
@@ -879,7 +1469,14 @@ export function mergeMvuTycoonCashbackMeta(
 
   // Always lock character-creation systemType from prev if valid
   const systemType = prev.systemType || incoming.systemType;
-  const branch = getTycoonCashbackBranchRules(systemType);
+  const mergedCity = incoming.city || prev.city;
+  const mergedCurrencyCode = resolveTycoonCashbackCurrency({
+    currencyCode: incoming.currencyCode || prev.currencyCode,
+    city: mergedCity,
+  }).code;
+  const branch = getTycoonCashbackBranchRules(systemType, {
+    currencyCode: mergedCurrencyCode,
+  });
 
   // Merge quests preserving locally claimed statuses and deduplicating by id & title (keep latest)
   const prevQuestByKey = new Map<string, MvuTycoonCashbackQuestItem>();
@@ -961,10 +1558,22 @@ export function mergeMvuTycoonCashbackMeta(
   for (const r of incoming.relationships || []) {
     const key = r.name.trim().toLowerCase();
     const oldR = relMap.get(key);
+    const mergedGender =
+      r.gender ||
+      oldR?.gender ||
+      inferTycoonCashbackRelationGender({
+        name: r.name,
+        role: r.role || oldR?.role,
+        shockLevel: r.shockLevel || oldR?.shockLevel,
+        note: r.note || oldR?.note,
+        beautyScore: r.beautyScore ?? oldR?.beautyScore,
+      });
     relMap.set(key, {
       ...(oldR || {}),
       ...r,
-      beautyScore: r.beautyScore ?? oldR?.beautyScore,
+      gender: mergedGender,
+      beautyScore:
+        mergedGender === 'female' ? r.beautyScore ?? oldR?.beautyScore : undefined,
       shockLevel: r.shockLevel || oldR?.shockLevel,
       note: r.note || oldR?.note,
     });
@@ -976,7 +1585,8 @@ export function mergeMvuTycoonCashbackMeta(
     systemType,
     systemTypeLabel: branch.label,
     systemRuleSummary: incoming.systemRuleSummary || prev.systemRuleSummary || branch.validSpendRule,
-    city: incoming.city || prev.city,
+    city: mergedCity,
+    currencyCode: mergedCurrencyCode,
     dramaMode: incoming.dramaMode || prev.dramaMode,
     storyDate: incoming.storyDate || prev.storyDate,
     systemFund: Number.isFinite(incoming.systemFund)
@@ -1019,9 +1629,16 @@ export function syncTycoonCashbackSnapshotFromMeta(
   baseSnapshot?: MvuSnapshot | null,
   mcName?: string,
 ): MvuSnapshot {
-  const branch = getTycoonCashbackBranchRules(meta.systemType);
+  const currencyCode = resolveTycoonCashbackCurrency({
+    currencyCode: meta.currencyCode,
+    city: meta.city,
+  }).code;
+  const branch = getTycoonCashbackBranchRules(meta.systemType, {
+    currencyCode,
+  });
   const normalizedMeta: MvuTycoonCashbackMeta = {
     ...meta,
+    currencyCode,
     systemTypeLabel: meta.systemTypeLabel || branch.label,
     systemRuleSummary: meta.systemRuleSummary || branch.validSpendRule,
   };
@@ -1029,18 +1646,30 @@ export function syncTycoonCashbackSnapshotFromMeta(
   const prevDestiny = baseSnapshot?.destiny || ({} as MvuDestinyProfile);
   const syncedRelations: MvuRelationItem[] =
     normalizedMeta.relationships.length > 0
-      ? normalizedMeta.relationships.map((r) => ({
-          name: r.name,
-          kind: r.role || 'Nhân mạch',
-          realm:
-            typeof r.beautyScore === 'number' && r.beautyScore > 0
-              ? `Nhan sắc ${r.beautyScore}/100`
-              : r.role || 'Nhân vật',
-          faction: normalizedMeta.city || '',
-          attitude: r.shockLevel || r.role || 'Bình thường',
-          affinity: r.affinity,
-          statusNote: r.note || r.shockLevel || r.role,
-        }))
+      ? normalizedMeta.relationships.map((r) => {
+          const gender = inferTycoonCashbackRelationGender({
+            gender: r.gender,
+            name: r.name,
+            role: r.role,
+            shockLevel: r.shockLevel,
+            note: r.note,
+            beautyScore: r.beautyScore,
+          });
+          return {
+            name: r.name,
+            kind: r.role || 'Nhân mạch',
+            realm:
+              gender === 'female' &&
+              typeof r.beautyScore === 'number' &&
+              r.beautyScore > 0
+                ? `Nhan sắc ${r.beautyScore}/100`
+                : r.role || 'Nhân vật',
+            faction: normalizedMeta.city || '',
+            attitude: r.shockLevel || r.role || 'Bình thường',
+            affinity: r.affinity,
+            statusNote: r.note || r.shockLevel || r.role,
+          };
+        })
       : baseSnapshot?.relations || [];
 
   const activeQuestCount = normalizedMeta.activeQuests.filter(
@@ -1055,15 +1684,15 @@ export function syncTycoonCashbackSnapshotFromMeta(
       title: `Hệ Thống Lv.${normalizedMeta.systemLevel} · ${branch.shortBadge}`,
       realm: `${branch.shortBadge} · ${normalizedMeta.systemPoints}/${normalizedMeta.systemPointsNext || normalizedMeta.systemLevel * 1000} Điểm`,
       aptitude: branch.label,
-      faction: `Quỹ HT ${formatCashbackCompactRmb(normalizedMeta.systemFund)}`,
+      faction: `Quỹ HT ${formatCashbackCompactMoney(normalizedMeta.systemFund, currencyCode)}`,
       location: normalizedMeta.city,
     },
     vitals: {
       ...(baseSnapshot?.vitals || {}),
       hp: baseSnapshot?.vitals?.hp || { current: 100, max: 100 },
       condition: `${activeQuestCount} nhiệm vụ đang mở`,
-      currency: formatCashbackCurrencyLabel(normalizedMeta),
-      reputation: `Tổng tài sản ${formatCashbackCompactRmb(normalizedMeta.totalAssetsValue)}`,
+      currency: formatCashbackCurrencyLabel(normalizedMeta, currencyCode),
+      reputation: `Tổng tài sản ${formatCashbackCompactMoney(normalizedMeta.totalAssetsValue, currencyCode)}`,
     },
     techniques: baseSnapshot?.techniques || [],
     inventory: baseSnapshot?.inventory || [],
@@ -1098,6 +1727,7 @@ export function buildTycoonCashbackProfilePromptBlock(
     openingBalanceFormatted: openingBal.formatted,
     wealthTier: openingBal.wealthTier,
     identityLabel: identity.label,
+    currencyCode: region.currency.code,
   });
   const dramaMeta = getTycoonCashbackDramaMeta(p.dramaMode);
   const modeMeta = getTycoonCashbackModeMeta(resolvedType);
@@ -1107,7 +1737,7 @@ export function buildTycoonCashbackProfilePromptBlock(
   return [
     '[HỒ SƠ KHỞI ĐẦU THẦN HÀO CẨU HUYẾT — BẮT BUỘC TUÂN THỦ 100%]',
     `- Thành phố & Khu vực xuất phát: ${region.city} (${region.countryLabel} · năm 2026).`,
-    `- Đơn vị tiền tệ & Hệ sinh thái địa phương: ${region.currency.label} (số dư mở màn: ${openingBal.formatted}) · MXH: ${region.socialApps} · Ngân hàng/Thanh toán: ${region.bankingApps}.`,
+    `- Đơn vị tiền tệ & Hệ sinh thái địa phương: ${region.currency.label} (mã tiền tệ MVU currencyCode = "${region.currency.code}", số dư mở màn: ${openingBal.formatted}) · MXH: ${region.socialApps} · Ngân hàng/Thanh toán: ${region.bankingApps}.`,
     `- Số dư tiền mặt cá nhân mở màn (bắt buộc đồng bộ ở lượt đầu): ${openingBal.formatted} (giá trị MVU personalCash khởi đầu = ${openingBal.amount}; quy đổi tương đương ~$${usdApprox} USD / ~${cnyApprox} tệ).`,
     `- PHÂN TẦNG QUY MÔ TÀI SẢN MỞ MÀN (BẮT BUỘC): ${openingBal.wealthTierMeta.label}.`,
     `- Thân phận / Nghề nghiệp khởi đầu (đồng bộ sâu vào văn phong & môi trường): ${identity.label} — ${identity.backstorySummary}`,
@@ -1119,6 +1749,7 @@ export function buildTycoonCashbackProfilePromptBlock(
     `- ƯU TIÊN LOREBOOK NGƯỜI CHƠI SỐ 1 (MỌI KHU VỰC): ${TYCOON_CASHBACK_LOREBOOK_NPC_PRIORITY_RULE}`,
     `- QUY TẮC ĐẶT TÊN NPC QUẦN CHÚNG PHỤ: ${TYCOON_CASHBACK_MINOR_NPC_NAMING_RULE}`,
     `- Quy tắc NPC theo khu vực (${region.countryLabel}): ${region.npcNamingRule}`,
+    `- Quy tắc phân loại NPC trong MVU relationships: BẮT BUỘC ghi rõ trường "gender": "male" hoặc "female" cho mọi NPC; KHÔNG chấm "beautyScore" (nhan sắc) cho nhân vật nam.`,
     `- Nhánh Hệ Thống đã chọn: ${branch.label} (${resolvedType}).`,
     `- Quy tắc nhánh Hệ Thống: ${modeMeta.systemRuleDetail}`,
     `- Tách bạch tài chính bắt buộc: Quỹ Hệ Thống (CHỈ dùng giải ngân cho nhiệm vụ hợp lệ theo nhánh) ≠ Tiền Mặt Cá Nhân (tiền thưởng/hoàn tiền tiêu tự do) ≠ Tổng Tài Sản (bất động sản, siêu xe, hàng hiệu, cổ phần).`,

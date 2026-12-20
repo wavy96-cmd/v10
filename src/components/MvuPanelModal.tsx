@@ -178,10 +178,12 @@ import { ResolvedAvatarImage } from './ResolvedAvatarImage';
 import { MvuPortraitPickerModal } from './MvuPortraitPickerModal';
 import {
   createDefaultTycoonCashbackMeta,
-  formatCashbackCompactRmb,
-  formatCashbackRmb,
+  formatCashbackCompactMoney,
+  formatCashbackMoney,
   getTycoonCashbackBranchRules,
+  inferTycoonCashbackRelationGender,
   parseCashbackMoneyRmb,
+  resolveTycoonCashbackCurrency,
   resolveTycoonCashbackSystemType,
   syncTycoonCashbackSnapshotFromMeta,
 } from '../utils/tycoonCashbackMvuHelper';
@@ -1155,7 +1157,10 @@ function parseCashbackBonusFromReward(quest: MvuTycoonCashbackQuestItem): number
     }
   }
   const moneyMatch =
-    /(?:¥|￥|\+)\s*([0-9][0-9,]*(?:\.\d+)?)\s*(ức|tỷ|ty|triệu|trieu|vạn|van|nghìn|nghin|k|m|b)?/i.exec(
+    /(?:S\$|¥|￥|\$|€|£|₩|\+)\s*([0-9][0-9.,]*)\s*(ức|tỷ|ty|triệu|trieu|vạn|van|nghìn|nghin|k|m|b)?(?:\s*(?:đ|₫|vnd|usd|eur|gbp|sgd|aed|jpy|krw|cny|tệ))?/i.exec(
+      reward,
+    ) ||
+    /([0-9][0-9.,]*)\s*(ức|tỷ|ty|triệu|trieu|vạn|van|nghìn|nghin|k|m|b)?\s*(?:đ|₫|vnd|aed|tệ|yên|won)\b/i.exec(
       reward,
     );
   if (moneyMatch) {
@@ -1274,237 +1279,6 @@ function getCashbackRelationInitial(name: string): string {
   return match ? match[0].toLocaleUpperCase('vi-VN') : '?';
 }
 
-const CASHBACK_FEMALE_EXPLICIT_RX =
-  /(?:^|[\s,.;:!?()[\]"'/-])(quản\s*gia\s*nữ|thư\s*ký\s*nữ|nữ\s*quản\s*gia|nữ\s*tổng\s*tài|nữ\s*chính|nữ\s*thần|nữ\s*sinh|nữ\s*nhân|nữ\s*phục\s*vụ|nữ\s*tiếp\s*tân|nữ\s*nhân\s*viên|nữ\s*quản\s*lý|nữ\s*diễn\s*viên|nữ\s*ca\s*sĩ|nữ\s*streamer|nữ|tiểu\s*thư|thiên\s*kim|hoa\s*khôi|mỹ\s*nhân|mỹ\s*nữ|trà\s*xanh|bạch\s*nguyệt\s*quang|phu\s*nhân|cô\s*nương|cô\s*gái|cô\s*chủ|cô\s*giáo|cô\s*ấy|cô\s*ta|cô|chị\s*gái|chị\s*họ|chị\s*ấy|chị|em\s*gái|bạn\s*gái|vợ\s*cũ|người\s*yêu\s*cũ|đàn\s*chị|nàng|thiếu\s*nữ|bà\s*chủ|mẹ|dì|mợ|nữ\s*bác\s*sĩ|y\s*tá)(?=$|[\s,.;:!?()[\]"'/-])/i;
-
-const CASHBACK_MALE_EXPLICIT_RX =
-  /(?:^|[\s,.;:!?()[\]"'/-])(quản\s*gia\s*nam|thư\s*ký\s*nam|nam\s*tổng\s*tài|nam\s*chính|nam\s*thần|nam\s*sinh|nam\s*nhân|nam\s*nhân\s*viên|nam\s*quản\s*lý|nam\s*diễn\s*viên|nam\s*ca\s*sĩ|thiếu\s*gia|công\s*tử|phú\s*nhị\s*đại|bạn\s*trai|chồng\s*cũ|anh\s*trai|anh\s*họ|anh\s*ấy|anh\s*ta|em\s*trai|đàn\s*anh|ông\s*chủ|ông\s*ấy|ông\s*ta|ông|chú|bác|cậu|bố|cha|gã|hắn|chàng\s*trai|thanh\s*niên|lão\s*đại|đại\s*ca|sếp\s*nam|tình\s*địch)(?=$|[\s,.;:!?()[\]"'/-])/i;
-
-const CASHBACK_FEMALE_ROLE_HINT_RX =
-  /(lễ\s*tân|tiếp\s*tân|tiếp\s*viên|thư\s*ký|tư\s*vấn\s*viên|người\s*mẫu|hoa\s*hậu|idol|streamer|y\s*tá)/i;
-
-const CASHBACK_MALE_ROLE_HINT_RX =
-  /(tài\s*xế|bảo\s*vệ|vệ\s*sĩ|bạn\s*cùng\s*phòng|tổng\s*giám\s*đốc|phó\s*tổng|giám\s*đốc|chủ\s*tịch|đại\s*gia|đối\s*thủ|trưởng\s*phòng)/i;
-
-const CASHBACK_FEMALE_GIVEN_NAMES = new Set([
-  'linh',
-  'nhi',
-  'hương',
-  'lan',
-  'mai',
-  'trang',
-  'tuyết',
-  'vy',
-  'yến',
-  'nhã',
-  'thư',
-  'uyên',
-  'kiều',
-  'giai',
-  'mẫn',
-  'hân',
-  'nghi',
-  'dao',
-  'my',
-  'mi',
-  'trâm',
-  'trinh',
-  'thảo',
-  'huyền',
-  'nguyệt',
-  'như',
-  'quỳnh',
-  'diễm',
-  'hạnh',
-  'oanh',
-  'ngân',
-  'dung',
-  'nhung',
-  'khả',
-  'băng',
-  'ly',
-  'lệ',
-  'trúc',
-  'hiền',
-  'diệu',
-  'châu',
-  'thúy',
-  'duyên',
-  'loan',
-  'đào',
-  'cúc',
-  'ngà',
-  'sương',
-  'bích',
-  'nhược',
-  'lộ',
-  'thiến',
-  'dĩnh',
-  'tĩnh',
-  'mạn',
-  'vãn',
-  'nhan',
-  'san',
-  'vân',
-  'ngọc',
-  'hồng',
-  'thu',
-  'chi',
-  'mộng',
-  'thủy',
-  'mỹ',
-  'hiểu',
-  'ngưng',
-  'tịch',
-  'phương',
-  'anna',
-  'emma',
-  'sophia',
-  'lily',
-  'chloe',
-  'emily',
-  'olivia',
-  'grace',
-  'claire',
-  'elena',
-  'alice',
-  'mia',
-  'eva',
-  'sara',
-  'sarah',
-  'lucy',
-  'hannah',
-  'jessica',
-  'rachel',
-  'victoria',
-  'sophie',
-  'isabella',
-]);
-
-const CASHBACK_FEMALE_MIDDLE_NAMES = new Set([
-  'thị',
-  'ngọc',
-  'mỹ',
-  'kiều',
-  'tuyết',
-  'thu',
-  'diễm',
-  'khả',
-  'nhã',
-  'bích',
-  'tiểu',
-  'hồng',
-]);
-
-const CASHBACK_MALE_GIVEN_NAMES = new Set([
-  'hùng',
-  'dũng',
-  'hạo',
-  'long',
-  'phong',
-  'quân',
-  'tuấn',
-  'kiệt',
-  'lực',
-  'đạt',
-  'huy',
-  'khoa',
-  'khang',
-  'khôi',
-  'cường',
-  'thắng',
-  'thịnh',
-  'phát',
-  'tài',
-  'tiến',
-  'trung',
-  'trọng',
-  'tùng',
-  'vũ',
-  'vương',
-  'hải',
-  'sơn',
-  'đức',
-  'bảo',
-  'nam',
-  'bình',
-  'hoàng',
-  'hưng',
-  'kiên',
-  'lâm',
-  'lộc',
-  'mạnh',
-  'nghĩa',
-  'phúc',
-  'quang',
-  'quốc',
-  'sang',
-  'tân',
-  'thành',
-  'thiện',
-  'thông',
-  'toàn',
-  'triết',
-  'trí',
-  'vinh',
-  'việt',
-  'hậu',
-  'trạch',
-  'thần',
-  'hiên',
-  'dật',
-  'kiêu',
-  'hàn',
-  'kình',
-  'tước',
-  'hách',
-  'đình',
-  'dương',
-  'hào',
-  'chí',
-  'đông',
-  'hiếu',
-  'duy',
-  'minh',
-  'khánh',
-  'david',
-  'alex',
-  'kevin',
-  'daniel',
-  'michael',
-  'james',
-  'john',
-  'lucas',
-  'leo',
-  'ryan',
-  'eric',
-  'jason',
-  'mark',
-  'peter',
-  'tom',
-  'jack',
-  'william',
-  'henry',
-  'thomas',
-  'chris',
-]);
-
-const CASHBACK_MALE_MIDDLE_NAMES = new Set([
-  'văn',
-  'đức',
-  'quốc',
-  'mạnh',
-  'tiến',
-  'hữu',
-  'công',
-  'trọng',
-  'chí',
-  'đình',
-  'duy',
-  'quang',
-  'tuấn',
-]);
-
 function inferCashbackRelationGender(
   rel: MvuTycoonCashbackRelationItem,
   snapshotRel: MvuRelationItem | null,
@@ -1514,89 +1288,21 @@ function inferCashbackRelationGender(
   const rawSnap = (snapshotRel || null) as Record<string, unknown> | null;
   const genderKeys = [/^(gender|sex|gioi[\s_-]?tinh|giới[\s_-]?tính)$/i];
   const explicitGender =
+    rel.gender ||
     readCashbackRecordString(rawRel, genderKeys) ||
     readCashbackRecordString(rawSnap, genderKeys) ||
     readCashbackRecordString(statRec, genderKeys);
 
-  if (explicitGender) {
-    const g = explicitGender.toLocaleLowerCase('vi-VN').trim();
-    if (/^(nữ|nu|female|woman|girl|f|cô|chị|bà)$/i.test(g) || /\b(nữ|female|woman|girl)\b/i.test(g)) {
-      return 'female';
-    }
-    if (/^(nam|male|man|boy|m|ông|anh)$/i.test(g) || /\b(nam|male|man|boy)\b/i.test(g)) {
-      return 'male';
-    }
-  }
-
-  const sanitizedContext = [
-    rel.role || '',
-    snapshotRel?.kind || '',
-    rel.name || '',
-    rel.shockLevel || '',
-    rel.note || '',
-    snapshotRel?.statusNote || '',
-  ]
-    .join(' ')
-    .replace(/\b(việt\s*nam|đông\s*nam|nam\s*kinh|hà\s*nam|quảng\s*nam|hồ\s*nam)\b/gi, ' ');
-
-  const roleOnly = `${rel.role || ''} ${snapshotRel?.kind || ''}`.replace(
-    /\b(việt\s*nam|đông\s*nam|nam\s*kinh|hà\s*nam|quảng\s*nam|hồ\s*nam)\b/gi,
-    ' ',
-  );
-
-  // Role-level explicit markers take priority over narrative note mentions
-  const roleHasFemale = CASHBACK_FEMALE_EXPLICIT_RX.test(roleOnly);
-  const roleHasMale = CASHBACK_MALE_EXPLICIT_RX.test(roleOnly);
-  if (roleHasFemale && !roleHasMale) return 'female';
-  if (roleHasMale && !roleHasFemale) return 'male';
-
-  const ctxHasFemale = CASHBACK_FEMALE_EXPLICIT_RX.test(sanitizedContext);
-  const ctxHasMale = CASHBACK_MALE_EXPLICIT_RX.test(sanitizedContext);
-  if (ctxHasFemale && !ctxHasMale) return 'female';
-  if (ctxHasMale && !ctxHasFemale) return 'male';
-
-  // Standalone "anh" in role/title (excluding "doanh", "thanh", "khánh", "bánh")
-  if (/(?:^|[\s,.;:!?()[\]"'/-])anh(?=$|[\s,.;:!?()[\]"'/-])/i.test(roleOnly)) {
-    return 'male';
-  }
-  if (/(?:^|[\s,.;:!?()[\]"'/-])em(?=$|[\s,.;:!?()[\]"'/-])/i.test(roleOnly)) {
-    return 'female';
-  }
-
-  // Name token analysis (ignoring surname on multi-word names)
-  const cleanName = (rel.name || '')
-    .replace(/\([^)]*\)/g, ' ')
-    .replace(/[^\p{L}\s]/gu, ' ')
-    .trim()
-    .toLocaleLowerCase('vi-VN');
-  const tokens = cleanName.split(/\s+/).filter(Boolean);
-  if (tokens.length > 0) {
-    const lastToken = tokens[tokens.length - 1];
-    const middleTokens = tokens.length >= 3 ? tokens.slice(1, -1) : [];
-
-    if (middleTokens.some((t) => CASHBACK_FEMALE_MIDDLE_NAMES.has(t))) {
-      return 'female';
-    }
-    if (middleTokens.some((t) => CASHBACK_MALE_MIDDLE_NAMES.has(t))) {
-      return 'male';
-    }
-    if (CASHBACK_FEMALE_GIVEN_NAMES.has(lastToken)) {
-      return 'female';
-    }
-    if (CASHBACK_MALE_GIVEN_NAMES.has(lastToken)) {
-      return 'male';
-    }
-  }
-
-  // Beauty score in Thần Hào Cẩu Huyết tracks female targets
-  if (typeof rel.beautyScore === 'number' && rel.beautyScore > 0) {
-    return 'female';
-  }
-
-  if (CASHBACK_FEMALE_ROLE_HINT_RX.test(roleOnly)) return 'female';
-  if (CASHBACK_MALE_ROLE_HINT_RX.test(roleOnly)) return 'male';
-
-  return 'female';
+  return inferTycoonCashbackRelationGender({
+    gender: explicitGender,
+    name: rel.name,
+    role: rel.role,
+    kind: snapshotRel?.kind,
+    shockLevel: rel.shockLevel,
+    note: rel.note,
+    statusNote: snapshotRel?.statusNote,
+    beautyScore: rel.beautyScore,
+  });
 }
 
 function resolveCashbackRelationAttitude(
@@ -1820,9 +1526,19 @@ function TycoonCashbackStatusModal({
     rawSystemType: meta.systemType,
     profile,
   });
+  const currencyMeta = useMemo(
+    () =>
+      resolveTycoonCashbackCurrency({
+        currencyCode: meta.currencyCode,
+        profile,
+        city: meta.city,
+      }),
+    [meta.currencyCode, profile, meta.city],
+  );
+  const currencyCode = currencyMeta.code;
   const branch = useMemo(
-    () => getTycoonCashbackBranchRules(resolvedSystemType),
-    [resolvedSystemType],
+    () => getTycoonCashbackBranchRules(resolvedSystemType, { currencyCode }),
+    [resolvedSystemType, currencyCode],
   );
 
   const pageTag = isLiveStream
@@ -1862,6 +1578,7 @@ function TycoonCashbackStatusModal({
 
       const nextMeta = {
         ...meta,
+        currencyCode,
         personalCash: (meta.personalCash || 0) + rewardCash,
         systemLevel: nextLevel,
         systemPoints: nextPoints,
@@ -1923,7 +1640,9 @@ function TycoonCashbackStatusModal({
 
       const baseRole = (rel.role || '').trim() || snapshotRel?.kind || 'Nhân vật';
       const roleLabel =
-        typeof rel.beautyScore === 'number' && rel.beautyScore > 0
+        gender === 'female' &&
+        typeof rel.beautyScore === 'number' &&
+        rel.beautyScore > 0
           ? `${baseRole} · Nhan sắc ${rel.beautyScore}/100`
           : baseRole;
 
@@ -2011,8 +1730,12 @@ function TycoonCashbackStatusModal({
           {item.latestNote}
         </div>
 
-        {/* Bottom row: Two parallel horizontal progress bars (Thiện cảm & Rung động) */}
-        <div className="grid min-w-0 grid-cols-2 gap-3 border-t border-white/[0.06] pt-2.5">
+        {/* Bottom row: Thiện cảm (+ Rung động for female NPCs only) */}
+        <div
+          className={`grid min-w-0 gap-3 border-t border-white/[0.06] pt-2.5 ${
+            isFemale ? 'grid-cols-2' : 'grid-cols-1'
+          }`}
+        >
           <div className="min-w-0">
             <div className="flex items-center justify-between gap-1 text-[11px]">
               <span className="truncate font-medium text-slate-300">
@@ -2038,22 +1761,24 @@ function TycoonCashbackStatusModal({
             </div>
           </div>
 
-          <div className="min-w-0">
-            <div className="flex items-center justify-between gap-1 text-[11px]">
-              <span className="truncate font-medium text-slate-300">
-                Rung động
-              </span>
-              <span className="shrink-0 font-bold text-pink-300 tabular-nums">
-                {item.romancePct}%
-              </span>
+          {isFemale && (
+            <div className="min-w-0">
+              <div className="flex items-center justify-between gap-1 text-[11px]">
+                <span className="truncate font-medium text-slate-300">
+                  Rung động
+                </span>
+                <span className="shrink-0 font-bold text-pink-300 tabular-nums">
+                  {item.romancePct}%
+                </span>
+              </div>
+              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-pink-500 via-rose-400 to-orange-400 transition-all duration-300"
+                  style={{ width: `${item.romancePct}%` }}
+                />
+              </div>
             </div>
-            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-pink-500 via-rose-400 to-orange-400 transition-all duration-300"
-                style={{ width: `${item.romancePct}%` }}
-              />
-            </div>
-          </div>
+          )}
         </div>
       </div>
     );
@@ -2061,14 +1786,14 @@ function TycoonCashbackStatusModal({
 
   return (
     <div
-      className="fixed inset-0 z-[92] flex items-end justify-center bg-black/80 pt-[max(1rem,var(--safe-t))] sm:items-center sm:p-4"
+      className="fixed inset-0 z-[9999] flex items-end justify-center overflow-hidden overscroll-contain bg-black/80 pt-[max(1rem,var(--safe-t))] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Bảng Trạng Thái Hệ Thống Thần Hào Cẩu Huyết"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[calc(100dvh-max(1.25rem,var(--safe-t)))] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border border-amber-400/25 bg-[#0b111c] text-slate-100 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.85)] sm:max-h-[90dvh] sm:rounded-3xl"
+        className="flex max-h-[85dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border border-amber-400/25 bg-[#0b111c] text-slate-100 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.85)] sm:max-h-[90dvh] sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top System Header (pinned, never shrinks, generous top padding for safe-area) */}
@@ -2143,7 +1868,7 @@ function TycoonCashbackStatusModal({
         </div>
 
         {/* Single-Column Vertical Scrollable Body */}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4 sm:px-5">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-4 py-4 [touch-action:pan-y] [-webkit-overflow-scrolling:touch] sm:px-5">
           {/* 1. TÀI CHÍNH */}
           <section
             className="flex shrink-0 min-w-0 flex-col gap-2.5"
@@ -2168,11 +1893,11 @@ function TycoonCashbackStatusModal({
                     <span className="truncate">Quỹ Hệ Thống</span>
                   </span>
                   <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 tabular-nums">
-                    {formatCashbackCompactRmb(meta.systemFund)}
+                    {formatCashbackCompactMoney(meta.systemFund, currencyCode)}
                   </span>
                 </div>
                 <div className="mt-1 break-words text-base font-extrabold tracking-tight text-amber-100 tabular-nums">
-                  {formatCashbackRmb(meta.systemFund)}
+                  {formatCashbackMoney(meta.systemFund, currencyCode)}
                 </div>
                 <div className="mt-0.5 break-words text-[11px] text-amber-200/75">
                   Chỉ giải ngân cho nhiệm vụ hợp lệ ({branch.shortBadge})
@@ -2183,8 +1908,15 @@ function TycoonCashbackStatusModal({
                     <div className="mt-2 inline-flex flex-wrap items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200 tabular-nums">
                       <span>Hạn mức ngày:</span>
                       <span>
-                        {formatCashbackCompactRmb(meta.dailySpentAmount ?? 0)} /{' '}
-                        {formatCashbackCompactRmb(meta.dailySpendLimit)}
+                        {formatCashbackCompactMoney(
+                          meta.dailySpentAmount ?? 0,
+                          currencyCode,
+                        )}{' '}
+                        /{' '}
+                        {formatCashbackCompactMoney(
+                          meta.dailySpendLimit,
+                          currencyCode,
+                        )}
                       </span>
                     </div>
                   )}
@@ -2197,11 +1929,11 @@ function TycoonCashbackStatusModal({
                     <span className="truncate">Tiền Mặt Cá Nhân</span>
                   </span>
                   <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200 tabular-nums">
-                    {formatCashbackCompactRmb(meta.personalCash)}
+                    {formatCashbackCompactMoney(meta.personalCash, currencyCode)}
                   </span>
                 </div>
                 <div className="mt-1 break-words text-base font-extrabold tracking-tight text-white tabular-nums">
-                  {formatCashbackRmb(meta.personalCash)}
+                  {formatCashbackMoney(meta.personalCash, currencyCode)}
                 </div>
                 <div className="mt-0.5 break-words text-[11px] text-emerald-200/75">
                   Thưởng &amp; hoàn tiền được tiêu tự do
@@ -2219,7 +1951,7 @@ function TycoonCashbackStatusModal({
                   </span>
                 </div>
                 <div className="mt-1 break-words text-base font-extrabold tracking-tight text-sky-100 tabular-nums">
-                  {formatCashbackRmb(meta.totalAssetsValue)}
+                  {formatCashbackMoney(meta.totalAssetsValue, currencyCode)}
                 </div>
                 <div className="mt-0.5 break-words text-[11px] text-sky-200/75">
                   Nhà, siêu xe, đồ hiệu &amp; cổ phần đang sở hữu
@@ -2343,8 +2075,13 @@ function TycoonCashbackStatusModal({
                             Tiến độ đã tiêu / Hạn mức
                           </span>
                           <span className="font-bold text-white tabular-nums">
-                            {formatCashbackRmb(quest.spentAmount)} /{' '}
-                            {formatCashbackRmb(quest.targetAmount)} ({pct}%)
+                            {formatCashbackMoney(quest.spentAmount, currencyCode)}{' '}
+                            /{' '}
+                            {formatCashbackMoney(
+                              quest.targetAmount,
+                              currencyCode,
+                            )}{' '}
+                            ({pct}%)
                           </span>
                         </div>
                         <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
@@ -2434,7 +2171,7 @@ function TycoonCashbackStatusModal({
                 <span>Danh Sách Tài Sản Đang Sở Hữu</span>
               </h3>
               <span className="text-xs font-bold text-sky-200 tabular-nums">
-                Tổng: {formatCashbackRmb(meta.totalAssetsValue)}
+                Tổng: {formatCashbackMoney(meta.totalAssetsValue, currencyCode)}
               </span>
             </div>
 
@@ -2464,7 +2201,10 @@ function TycoonCashbackStatusModal({
                         </div>
                         {asset.estimatedValueRmb > 0 && (
                           <span className="shrink-0 rounded-md bg-sky-500/15 px-2 py-0.5 text-[11px] font-bold text-sky-200 tabular-nums">
-                            {formatCashbackCompactRmb(asset.estimatedValueRmb)}
+                            {formatCashbackCompactMoney(
+                              asset.estimatedValueRmb,
+                              currencyCode,
+                            )}
                           </span>
                         )}
                       </div>
@@ -3418,7 +3158,7 @@ export function MvuPanelModal({
 
     return createPortal(
       <div
-        className="fixed inset-0 z-[98] flex items-end justify-center bg-black/82 sm:items-center sm:p-4"
+        className="fixed inset-0 z-[10005] flex items-end justify-center bg-black/82 sm:items-center sm:p-4"
         role="dialog"
         aria-modal="true"
         aria-label="Sổ Nhật Ký Hành Trình và Kho Ký Ức"
@@ -5072,7 +4812,7 @@ export function MvuPanelModal({
               setJournalOpen(true);
             }}
             aria-label="Mở Sổ Nhật Ký Hành Trình"
-            className="fixed top-2.5 left-3 z-[96] inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-[#0e1422]/92 px-3 py-1.5 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-md transition-colors hover:border-amber-300/60 hover:bg-amber-500/20 hover:text-white"
+            className="fixed top-2.5 left-3 z-[10000] inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-[#0e1422]/92 px-3 py-1.5 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-md transition-colors hover:border-amber-300/60 hover:bg-amber-500/20 hover:text-white"
           >
             <BookOpen className="h-3.5 w-3.5 shrink-0 text-amber-300" />
             <span>Nhật ký</span>

@@ -33,10 +33,12 @@ import type {
 } from '../types/ark';
 import {
   createDefaultTycoonCashbackMeta,
-  formatCashbackCompactRmb,
-  formatCashbackRmb,
+  formatCashbackCompactMoney,
+  formatCashbackMoney,
   getTycoonCashbackBranchRules,
+  inferTycoonCashbackRelationGender,
   parseCashbackMoneyRmb,
+  resolveTycoonCashbackCurrency,
   resolveTycoonCashbackSystemType,
   syncTycoonCashbackSnapshotFromMeta,
 } from '../utils/tycoonCashbackMvuHelper';
@@ -131,9 +133,13 @@ function parseBonusCashFromReward(quest: MvuTycoonCashbackQuestItem): number {
       return Math.round(quest.targetAmount * mult);
     }
   }
-  const moneyMatch = /(?:¥|￥|\+)\s*([0-9][0-9,]*(?:\.\d+)?)\s*(ức|tỷ|ty|triệu|trieu|vạn|van|nghìn|nghin|k|m|b)?/i.exec(
-    reward,
-  );
+  const moneyMatch =
+    /(?:S\$|¥|￥|\$|€|£|₩|\+)\s*([0-9][0-9.,]*)\s*(ức|tỷ|ty|triệu|trieu|vạn|van|nghìn|nghin|k|m|b)?(?:\s*(?:đ|₫|vnd|usd|eur|gbp|sgd|aed|jpy|krw|cny|tệ))?/i.exec(
+      reward,
+    ) ||
+    /([0-9][0-9.,]*)\s*(ức|tỷ|ty|triệu|trieu|vạn|van|nghìn|nghin|k|m|b)?\s*(?:đ|₫|vnd|aed|tệ|yên|won)\b/i.exec(
+      reward,
+    );
   if (moneyMatch) {
     const parsed = parseCashbackMoneyRmb(
       `${moneyMatch[1]} ${moneyMatch[2] || ''}`,
@@ -170,9 +176,19 @@ export function TycoonCashbackMvu({
     rawSystemType: meta.systemType,
     profile,
   });
+  const currencyMeta = useMemo(
+    () =>
+      resolveTycoonCashbackCurrency({
+        currencyCode: meta.currencyCode,
+        profile,
+        city: meta.city,
+      }),
+    [meta.currencyCode, profile, meta.city],
+  );
+  const currencyCode = currencyMeta.code;
   const branch = useMemo(
-    () => getTycoonCashbackBranchRules(resolvedSystemType),
-    [resolvedSystemType],
+    () => getTycoonCashbackBranchRules(resolvedSystemType, { currencyCode }),
+    [resolvedSystemType, currencyCode],
   );
 
   const [activeTab, setActiveTab] = useState<CashbackTabId>('system');
@@ -270,7 +286,7 @@ export function TycoonCashbackMvu({
         category: 'cashback',
         content:
           rewardCash > 0
-            ? `【Đinh! Đã nhận thưởng "${quest.title}"】 Cộng +${formatCashbackRmb(rewardCash)} vào Tiền Mặt Cá Nhân và +${rewardPoints} Điểm Hệ Thống.`
+            ? `【Đinh! Đã nhận thưởng "${quest.title}"】 Cộng +${formatCashbackMoney(rewardCash, currencyCode)} vào Tiền Mặt Cá Nhân và +${rewardPoints} Điểm Hệ Thống.`
             : `【Đinh! Đã xác nhận nhận thưởng "${quest.title}"】 +${rewardPoints} Điểm Hệ Thống. Đang chuẩn bị giải ngân phần thưởng đặc biệt.`,
         timestampLabel: 'Nhận thưởng',
         ...(rewardCash > 0 ? { amountDelta: rewardCash } : {}),
@@ -278,6 +294,7 @@ export function TycoonCashbackMvu({
 
       const nextMeta = {
         ...meta,
+        currencyCode,
         personalCash: (meta.personalCash || 0) + rewardCash,
         systemLevel: nextLevel,
         systemPoints: nextPoints,
@@ -333,14 +350,14 @@ export function TycoonCashbackMvu({
 
   return (
     <div
-      className="fixed inset-0 z-[92] flex items-end justify-center bg-black/80 backdrop-blur-sm sm:items-center sm:p-4"
+      className="fixed inset-0 z-[9999] flex items-end justify-center overflow-hidden overscroll-contain bg-black/80 backdrop-blur-sm sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Bảng Điều Khiển Hệ Thống Thần Hào Cẩu Huyết"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border border-amber-400/25 bg-[#0b111c] text-slate-100 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.85)] sm:rounded-3xl"
+        className="flex max-h-[85dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border border-amber-400/25 bg-[#0b111c] text-slate-100 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.85)] sm:max-h-[90dvh] sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top System Header */}
@@ -424,11 +441,11 @@ export function TycoonCashbackMvu({
                 <span>Quỹ Hệ Thống</span>
               </span>
               <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 tabular-nums">
-                {formatCashbackCompactRmb(meta.systemFund)}
+                {formatCashbackCompactMoney(meta.systemFund, currencyCode)}
               </span>
             </div>
             <div className="mt-1 truncate text-base font-extrabold tracking-tight text-amber-100 tabular-nums">
-              {formatCashbackRmb(meta.systemFund)}
+              {formatCashbackMoney(meta.systemFund, currencyCode)}
             </div>
             <div className="mt-0.5 truncate text-[10px] text-amber-200/70">
               Chỉ giải ngân nhiệm vụ ({branch.shortBadge})
@@ -442,11 +459,11 @@ export function TycoonCashbackMvu({
                 <span>Tiền Mặt Cá Nhân</span>
               </span>
               <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200 tabular-nums">
-                {formatCashbackCompactRmb(meta.personalCash)}
+                {formatCashbackCompactMoney(meta.personalCash, currencyCode)}
               </span>
             </div>
             <div className="mt-1 truncate text-base font-extrabold tracking-tight text-white tabular-nums">
-              {formatCashbackRmb(meta.personalCash)}
+              {formatCashbackMoney(meta.personalCash, currencyCode)}
             </div>
             <div className="mt-0.5 truncate text-[10px] text-emerald-200/70">
               Thưởng / Hoàn tiền được tiêu tự do
@@ -464,7 +481,7 @@ export function TycoonCashbackMvu({
               </span>
             </div>
             <div className="mt-1 truncate text-base font-extrabold tracking-tight text-sky-100 tabular-nums">
-              {formatCashbackRmb(meta.totalAssetsValue)}
+              {formatCashbackMoney(meta.totalAssetsValue, currencyCode)}
             </div>
             <div className="mt-0.5 truncate text-[10px] text-sky-200/70">
               Nhà, siêu xe, hàng hiệu &amp; cổ phần
@@ -473,7 +490,7 @@ export function TycoonCashbackMvu({
         </div>
 
         {/* Tab Strip */}
-        <div className="flex gap-1.5 overflow-x-auto border-b border-white/[0.07] bg-[#0c1320] px-4 py-2 sm:px-5">
+        <div className="flex shrink-0 gap-1.5 overflow-x-auto border-b border-white/[0.07] bg-[#0c1320] px-4 py-2 sm:px-5">
           {tabs.map((tab) => {
             const active = activeTab === tab.id;
             return (
@@ -494,7 +511,7 @@ export function TycoonCashbackMvu({
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-5">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 [touch-action:pan-y] [-webkit-overflow-scrolling:touch] sm:px-5">
           {activeTab === 'system' && (
             <>
               {/* Active Branch Rule Summary */}
@@ -509,8 +526,15 @@ export function TycoonCashbackMvu({
                     meta.dailySpendLimit > 0 && (
                       <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200 tabular-nums">
                         Hạn mức ngày:{' '}
-                        {formatCashbackCompactRmb(meta.dailySpentAmount ?? 0)} /{' '}
-                        {formatCashbackCompactRmb(meta.dailySpendLimit)}
+                        {formatCashbackCompactMoney(
+                          meta.dailySpentAmount ?? 0,
+                          currencyCode,
+                        )}{' '}
+                        /{' '}
+                        {formatCashbackCompactMoney(
+                          meta.dailySpendLimit,
+                          currencyCode,
+                        )}
                       </span>
                     )}
                 </div>
@@ -623,8 +647,16 @@ export function TycoonCashbackMvu({
                                 Đã tiêu hợp lệ
                               </span>
                               <span className="font-bold text-white tabular-nums">
-                                {formatCashbackRmb(quest.spentAmount)} /{' '}
-                                {formatCashbackRmb(quest.targetAmount)} ({pct}%)
+                                {formatCashbackMoney(
+                                  quest.spentAmount,
+                                  currencyCode,
+                                )}{' '}
+                                /{' '}
+                                {formatCashbackMoney(
+                                  quest.targetAmount,
+                                  currencyCode,
+                                )}{' '}
+                                ({pct}%)
                               </span>
                             </div>
                             <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
@@ -761,7 +793,11 @@ export function TycoonCashbackMvu({
                               {typeof msg.amountDelta === 'number' &&
                                 msg.amountDelta > 0 && (
                                   <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200 tabular-nums">
-                                    +{formatCashbackRmb(msg.amountDelta)}
+                                    +
+                                    {formatCashbackMoney(
+                                      msg.amountDelta,
+                                      currencyCode,
+                                    )}
                                   </span>
                                 )}
                               {msg.timestampLabel && (
@@ -835,7 +871,7 @@ export function TycoonCashbackMvu({
                   <span>Danh Mục Tài Sản Đã Sở Hữu</span>
                 </h3>
                 <span className="text-xs font-bold text-sky-200 tabular-nums">
-                  Tổng: {formatCashbackRmb(meta.totalAssetsValue)}
+                  Tổng: {formatCashbackMoney(meta.totalAssetsValue, currencyCode)}
                 </span>
               </div>
 
@@ -865,7 +901,10 @@ export function TycoonCashbackMvu({
                           </div>
                           {asset.estimatedValueRmb > 0 && (
                             <span className="shrink-0 rounded-md bg-sky-500/15 px-2 py-0.5 text-[11px] font-bold text-sky-200 tabular-nums">
-                              {formatCashbackCompactRmb(asset.estimatedValueRmb)}
+                              {formatCashbackCompactMoney(
+                                asset.estimatedValueRmb,
+                                currencyCode,
+                              )}
                             </span>
                           )}
                         </div>
@@ -902,42 +941,63 @@ export function TycoonCashbackMvu({
 
               {meta.relationships.length > 0 ? (
                 <div className="space-y-2">
-                  {meta.relationships.map((rel, idx) => (
-                    <div
-                      key={`${rel.name}-${idx}`}
-                      className="rounded-2xl border border-white/[0.08] bg-[#121c2e] px-3.5 py-2.5"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="truncate text-xs font-bold text-white">
-                              {rel.name}
-                            </span>
-                            {typeof rel.beautyScore === 'number' &&
-                              rel.beautyScore > 0 && (
-                                <span className="rounded bg-amber-500/18 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 tabular-nums">
-                                  Nhan sắc {rel.beautyScore}/100
-                                </span>
-                              )}
+                  {meta.relationships.map((rel, idx) => {
+                    const gender = inferTycoonCashbackRelationGender({
+                      gender: rel.gender,
+                      name: rel.name,
+                      role: rel.role,
+                      shockLevel: rel.shockLevel,
+                      note: rel.note,
+                      beautyScore: rel.beautyScore,
+                    });
+                    const isFemale = gender === 'female';
+                    return (
+                      <div
+                        key={`${rel.name}-${idx}`}
+                        className="rounded-2xl border border-white/[0.08] bg-[#121c2e] px-3.5 py-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-xs font-bold text-white">
+                                {rel.name}
+                              </span>
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                  isFemale
+                                    ? 'bg-pink-500/18 text-pink-200'
+                                    : 'bg-sky-500/18 text-sky-200'
+                                }`}
+                              >
+                                {isFemale ? 'Nữ' : 'Nam'}
+                              </span>
+                              {isFemale &&
+                                typeof rel.beautyScore === 'number' &&
+                                rel.beautyScore > 0 && (
+                                  <span className="rounded bg-amber-500/18 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 tabular-nums">
+                                    Nhan sắc {rel.beautyScore}/100
+                                  </span>
+                                )}
+                            </div>
+                            <div className="text-[11px] text-sky-200/90">
+                              {rel.role}
+                              {rel.shockLevel ? ` · ${rel.shockLevel}` : ''}
+                            </div>
                           </div>
-                          <div className="text-[11px] text-sky-200/90">
-                            {rel.role}
-                            {rel.shockLevel ? ` · ${rel.shockLevel}` : ''}
-                          </div>
-                        </div>
 
-                        <div className="flex shrink-0 items-center gap-1 rounded-lg bg-rose-500/15 px-2 py-1 text-[11px] font-bold text-rose-200 ring-1 ring-inset ring-rose-400/30 tabular-nums">
-                          <Heart className="h-3 w-3 fill-rose-400 text-rose-400" />
-                          <span>{rel.affinity}/100</span>
+                          <div className="flex shrink-0 items-center gap-1 rounded-lg bg-rose-500/15 px-2 py-1 text-[11px] font-bold text-rose-200 ring-1 ring-inset ring-rose-400/30 tabular-nums">
+                            <Heart className="h-3 w-3 fill-rose-400 text-rose-400" />
+                            <span>{rel.affinity}/100</span>
+                          </div>
                         </div>
+                        {rel.note && (
+                          <div className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
+                            {rel.note}
+                          </div>
+                        )}
                       </div>
-                      {rel.note && (
-                        <div className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
-                          {rel.note}
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="rounded-2xl border border-dashed border-white/[0.1] bg-[#101827] px-4 py-7 text-center text-xs text-slate-400">
