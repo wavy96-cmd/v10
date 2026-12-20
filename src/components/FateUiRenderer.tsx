@@ -133,6 +133,47 @@ const SUPPORTED_STANDALONE_TYPES = new Set([
   'banner',
 ]);
 
+// Types that Kính Giới Preset owns when active — never steal these into Ark FateUI before Kính Giới Regex runs
+const KINH_GIOI_DEFERRED_STANDALONE_TYPES = new Set([
+  'stamp',
+  'parallel',
+  'parallel_world',
+  'parallel-world',
+  'wave_parallel',
+  'undertone',
+  'subtext',
+  'hidden_line',
+  'hidden_plot',
+  'an_tuyen',
+  'tuyen_ngam',
+  'tuyen_an',
+  'song_song',
+  'extra',
+  'sidestory',
+  'side_story',
+  'side-story',
+  'omake',
+  'bonus',
+  'ngoai_truyen',
+  'ngoai-truyen',
+  'phien_ngoai',
+  'phien-ngoai',
+  'title',
+  'title_card',
+  'title-card',
+  'header',
+  'header_effect',
+  'header-effect',
+  'scene_title',
+  'chapter_title',
+  'banner',
+]);
+
+function isKinhGioiDeferredStandaloneType(rawType: string): boolean {
+  const norm = rawType.trim().toLowerCase();
+  return /^lk_[a-z0-9_-]+$/i.test(norm) || KINH_GIOI_DEFERRED_STANDALONE_TYPES.has(norm);
+}
+
 const TECHNICAL_TAG_BLOCK_RE =
   /<(UpdateVariable|Analysis|JSONPatch|CP32_EVENT|lk_cot|tawa_cot|cot|thinking|thought|think|reasoning|reflection)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi;
 const STRAY_TECHNICAL_TAG_RE =
@@ -162,15 +203,19 @@ const WEBNOVEL_CONTEXT_HINT_RE =
  * Strip technical metadata tags (<UpdateVariable>, <Analysis>, <JSONPatch>, <thinking>)
  * and unwrap <content>...</content> cleanly for display.
  */
-export function stripTechnicalAiTags(raw: string): string {
+export function stripTechnicalAiTags(
+  raw: string,
+  options?: { preserveLkpMarkers?: boolean },
+): string {
   if (!raw) return '';
   let out = raw;
   out = out.replace(TECHNICAL_TAG_BLOCK_RE, '');
   out = out.replace(STRAY_TECHNICAL_TAG_RE, '');
   if (
-    out.includes('lkp-prose-on') ||
-    out.includes('::::') ||
-    out.includes('◇')
+    !options?.preserveLkpMarkers &&
+    (out.includes('lkp-prose-on') ||
+      out.includes('::::') ||
+      out.includes('◇'))
   ) {
     if (out.includes('lkp-prose-on')) {
       out = out
@@ -250,9 +295,23 @@ export function sanitizeTripleColonCardLine(line: string): string {
  * 3. Splits ANY closing `:::` glued to line content (`}:::`, `.:::`, `]:::`, or any char before `:::`) onto `\n:::`.
  * 4. Splits inline opening `:::type` markers onto their own line.
  */
-export function preprocessFateUiAndTripleColons(input: string): string {
+export function preprocessFateUiAndTripleColons(
+  input: string,
+  options?: { skipLenticularWrap?: boolean },
+): string {
   if (!input) return input;
-  let out = input;
+  // Temporarily protect <style> and <script> blocks so Kính Giới CSS/JS is never mutated
+  const protectedAssets: string[] = [];
+  let out = /<(?:style|script)\b/i.test(input)
+    ? input.replace(
+        /<(style|script)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+        (full) => {
+          const idx = protectedAssets.length;
+          protectedAssets.push(full);
+          return `\uE00DARKFATEASSET_${idx}\uE00E`;
+        },
+      )
+    : input;
 
   // 1. Separate glued `<fate_ui>:::` and `:::</fate_ui>` as well as standalone `<fate_ui>` / `</fate_ui>` tags
   if (/<\/?fate_ui\b/i.test(out)) {
@@ -300,9 +359,16 @@ export function preprocessFateUiAndTripleColons(input: string): string {
       .replace(TRIPLE_COLON_CLOSE_LEADING_TEXT_RE, '$1:::\n$2');
   }
 
-  // 4. Auto-group 2+ consecutive `【...】` system/mission lines outside <fate_ui> / ::: / <lk_*> into `:::system ... :::`
-  if (out.includes('【')) {
+  // 4. Auto-group 2+ consecutive `【...】` system/mission lines outside <fate_ui> / ::: / <lk_*> / HTML containers into `:::system ... :::`
+  if (!options?.skipLenticularWrap && out.includes('【')) {
     out = wrapConsecutiveLenticularSystemClusters(out);
+  }
+
+  if (protectedAssets.length > 0) {
+    out = out.replace(
+      /\uE00DARKFATEASSET_(\d+)\uE00E/g,
+      (_m, idxStr: string) => protectedAssets[Number(idxStr)] ?? '',
+    );
   }
 
   return out;
@@ -320,10 +386,12 @@ const LENTICULAR_SYSTEM_CUE_RE =
 const LENTICULAR_KV_INSIDE_RE = /^[^:：]{1,38}[:：]\s*\S/;
 
 const LENTICULAR_PROTECTED_XML_TAG_RE =
-  /<(\/?)(style|script|svg|pre|code|table|details|fate_ui|novel_chapter|mvu_state|UpdateVariable|JSONPatch|lk_[a-z0-9_-]+|wave_mind|wave_parallel|parallel|parallel_world|extra|sidestory|side_story|omake|tawa_cot|thinking|thought|cot|reasoning)\b[^>]*>/gi;
+  /<(\/?)(style|script|svg|pre|code|table|details|div|section|article|aside|header|footer|main|blockquote|ul|ol|li|form|fieldset|dialog|nav|figure|fate_ui|novel_chapter|mvu_state|UpdateVariable|JSONPatch|lk_[a-z0-9_-]+|wave_mind|wave_parallel|parallel|parallel_world|extra|sidestory|side_story|omake|tawa_cot|thinking|thought|cot|reasoning)\b[^>]*>/gi;
 
 function isLenticularSystemCandidateLine(rawLine: string): boolean {
   if (!rawLine || !rawLine.includes('【')) return false;
+  // Never touch already-rendered HTML lines (e.g. inside Kính Giới cards)
+  if (/<[a-z/!]/i.test(rawLine)) return false;
   const m = LENTICULAR_LINE_PREFIX_RE.exec(rawLine);
   if (!m) return false;
   const inner = (m[1] || '').trim();
@@ -922,20 +990,32 @@ export function findTripleColonBlockEnd(
   return { endIndex: lines.length, closedExplicitly: false };
 }
 
-export function hasFateUiMarkup(raw: string): boolean {
+export function hasFateUiMarkup(
+  raw: string,
+  options?: { forKinhGioi?: boolean },
+): boolean {
   if (!raw) return false;
-  if (
-    /<\/?(?:fate_ui|novel_chapter)\b/i.test(raw) ||
-    new RegExp(
-      `(?:^|\\n|>)[ \\t]*(?<!:):::(?!:)[ \\t]*(?:${KNOWN_TRIPLE_COLON_TYPES_RE_SRC})\\b`,
-      'i',
-    ).test(raw) ||
-    hasConsecutiveLenticularSystemCluster(raw)
-  ) {
+  const forKinhGioi = Boolean(options?.forKinhGioi);
+  if (/<\/?(?:fate_ui|novel_chapter)\b/i.test(raw)) {
+    return true;
+  }
+  const tripleColonRe = new RegExp(
+    `(?:^|\\n|>)[ \\t]*(?<!:):::(?!:)[ \\t]*(${KNOWN_TRIPLE_COLON_TYPES_RE_SRC})\\b`,
+    'gi',
+  );
+  let tm: RegExpExecArray | null;
+  while ((tm = tripleColonRe.exec(raw)) !== null) {
+    if (!forKinhGioi || !isKinhGioiDeferredStandaloneType(tm[1] || '')) {
+      return true;
+    }
+  }
+  if (hasConsecutiveLenticularSystemCluster(raw)) {
     return true;
   }
   // Backward-compatible detection for older saved turns with titled "Chương X: ..." headings
+  // (DISABLED in Kính Giới mode so chapter headings never swallow <lk_*> tags or Kính Giới HTML into an Ark manuscript card)
   if (
+    !forKinhGioi &&
     /(?:^|\n)[ \t]*(?:#{1,4}[ \t]+)?(?:\*{1,2}|_{1,2})?(?:[【\[]\s*)?Chương[ \t]+\d+[ \t]*[:：\-–—][ \t]*[^\n]+/iu.test(
       raw,
     )
@@ -1017,10 +1097,16 @@ function parseFateUiInnerBlocks(fateLines: string[]): ParsedFateUiBlock[] {
 /**
  * Splits a narrative message into alternating prose segments and structured Fate UI card blocks.
  */
-export function splitStoryIntoFateUiSegments(raw: string): StoryFateUiSegment[] {
-  const cleaned = stripTechnicalAiTags(raw);
+export function splitStoryIntoFateUiSegments(
+  raw: string,
+  options?: { forKinhGioi?: boolean },
+): StoryFateUiSegment[] {
+  const forKinhGioi = Boolean(options?.forKinhGioi);
+  const cleaned = stripTechnicalAiTags(raw, {
+    preserveLkpMarkers: forKinhGioi,
+  });
   if (!cleaned) return [];
-  if (!hasFateUiMarkup(cleaned)) {
+  if (!hasFateUiMarkup(cleaned, { forKinhGioi })) {
     return [{ kind: 'prose', text: cleaned }];
   }
 
@@ -1029,6 +1115,7 @@ export function splitStoryIntoFateUiSegments(raw: string): StoryFateUiSegment[] 
   const segments: StoryFateUiSegment[] = [];
   const hasWebnovelContextHint = WEBNOVEL_CONTEXT_HINT_RE.test(cleaned);
   const allowLegacyChapterAutoDetect =
+    !forKinhGioi &&
     !/<\/?novel_chapter\b/i.test(cleaned) &&
     !/(?:^|\n)[ \t]*:::(?:novel|novel_chapter|manuscript)\b/i.test(cleaned);
 
@@ -1130,6 +1217,7 @@ export function splitStoryIntoFateUiSegments(raw: string): StoryFateUiSegment[] 
     const standaloneMatch = TRIPLE_COLON_OPEN_RE.exec(trimmed);
     if (
       standaloneMatch &&
+      (!forKinhGioi || !isKinhGioiDeferredStandaloneType(standaloneMatch[1])) &&
       (SUPPORTED_STANDALONE_TYPES.has(standaloneMatch[1].toLowerCase()) ||
         /^lk_[a-z0-9_-]+$/i.test(standaloneMatch[1]))
     ) {

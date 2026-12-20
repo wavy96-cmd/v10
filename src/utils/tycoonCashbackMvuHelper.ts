@@ -20,12 +20,15 @@ import type {
 } from '../types/ark';
 import {
   DEFAULT_TYCOON_CASHBACK_PROFILE,
+  TYCOON_CASHBACK_LOREBOOK_NPC_PRIORITY_RULE,
+  TYCOON_CASHBACK_MINOR_NPC_NAMING_RULE,
   detectTycoonCashbackRegion,
   getTycoonCashbackDramaMeta,
   getTycoonCashbackModeMeta,
   normalizeTycoonCashbackProfile,
   resolveTycoonCashbackIdentity,
   resolveTycoonCashbackOpeningBalance,
+  type TycoonCashbackWealthTier,
 } from '../data/tycoonCashbackBuiltInLorebook';
 
 export interface TycoonCashbackBranchRules {
@@ -99,31 +102,82 @@ export function resolveTycoonCashbackSystemType(options?: {
   return DEFAULT_TYCOON_CASHBACK_PROFILE.systemMode;
 }
 
+export interface TycoonCashbackBranchRuleContext {
+  openingBalanceFormatted?: string;
+  wealthTier?: TycoonCashbackWealthTier;
+  identityLabel?: string;
+}
+
 export function getTycoonCashbackBranchRules(
   systemType?: TycoonCashbackModeId | null,
-  openingBalanceFormatted?: string,
+  openingBalanceOrContext?: string | TycoonCashbackBranchRuleContext,
 ): TycoonCashbackBranchRules {
   const mode = systemType || 'self_spending';
-  const balLabel = (openingBalanceFormatted || '').trim();
+  const ctx: TycoonCashbackBranchRuleContext =
+    typeof openingBalanceOrContext === 'string'
+      ? { openingBalanceFormatted: openingBalanceOrContext }
+      : openingBalanceOrContext || {};
+  const balLabel = (ctx.openingBalanceFormatted || '').trim();
+  const wealthTier: TycoonCashbackWealthTier = ctx.wealthTier || 'rock_bottom';
+  const identityLabel = (ctx.identityLabel || '').trim();
+  const isWealthy = wealthTier === 'wealthy';
+  const isMiddle = wealthTier === 'middle_class';
+
   if (mode === 'drama_disbursement') {
+    const fundUsageRule = isWealthy
+      ? 'Quỹ Hệ Thống chuyên giải ngân bạo kích khi Ký chủ nghiền nát đối thủ khoe mẽ tại private club, sàn đấu giá, bàn VIP hoặc áp đảo đẳng cấp trong giới thượng lưu.'
+      : isMiddle
+        ? 'Quỹ Hệ Thống chuyên giải ngân nóng khi Ký chủ đối đầu kẻ hợm hĩnh khoe mẽ, vượt trần đẳng cấp tầng lớp trung lưu hoặc tạo màn vả mặt cực gắt.'
+        : 'Quỹ Hệ Thống chuyên giải ngân nóng khi Ký chủ kích hoạt tình huống hiểu lầm nghèo – giàu, bị coi thường hoặc vả mặt trà xanh / phú nhị đại.';
+
+    const validSpendRule = isWealthy
+      ? 'Tính các khoản chi tiêu áp đảo đẳng cấp trước đối thủ thượng lưu, tranh suất VIP/private club/đấu giá hoặc bành trướng thương hiệu cá nhân khiến giới tinh hoa chấn động.'
+      : isMiddle
+        ? 'Tính các khoản chi tiêu vả mặt kẻ khoe mẽ, nâng tầm đẳng cấp vượt xa chuẩn trung lưu hoặc tạo tương phản bất ngờ trước đồng nghiệp và người quen.'
+        : 'Tính các khoản chi tiêu vả mặt đối thủ, tạo tương phản thân phận hoặc duy trì vỏ bọc giản dị trước gia đình và người quen.';
+
+    const questTitle = isWealthy
+      ? 'Áp Đảo Đẳng Cấp & Giải Ngân Đỉnh Cấp'
+      : isMiddle
+        ? 'Bứt Phá Đẳng Cấp & Giải Ngân Đầu Tiên'
+        : 'Màn Vả Mặt & Giải Ngân Đầu Tiên';
+
+    const questCondition = isWealthy
+      ? 'Chi tiêu từ Quỹ Hệ Thống tại không gian cao cấp (private club, nhà hàng/lounge VIP, showroom hoặc buổi đấu giá) để áp đảo đối thủ khoe mẽ và kích hoạt giải ngân bạo kích.'
+      : isMiddle
+        ? 'Chi tiêu từ Quỹ Hệ Thống trong tình huống bị so bì đẳng cấp hoặc trước mặt kẻ hợm hĩnh để kích hoạt hiệu ứng vả mặt và giải ngân nóng.'
+        : 'Chi tiêu từ Quỹ Hệ Thống trong tình huống bị khinh thường là người nghèo hoặc trước mặt đối thủ / trà xanh để kích hoạt hiệu ứng vả mặt.';
+
+    const initMsg = isWealthy
+      ? `【Đinh! Hệ Thống Quỹ Giải Ngân Cẩu Huyết đã liên kết】 Số dư cá nhân mở màn: ${balLabel || 'nền tảng giàu sẵn'}. Với vị thế sẵn có${identityLabel ? ` (${identityLabel})` : ''}, Ký chủ không cần giải thích bằng lời — chỉ cần xuống tiền áp đảo đẳng cấp tại các sân chơi đỉnh cao, Quỹ Hệ Thống sẽ lập tức giải ngân bạo kích!`
+      : isMiddle
+        ? `【Đinh! Hệ Thống Quỹ Giải Ngân Cẩu Huyết đã liên kết】 Số dư cá nhân mở màn: ${balLabel || 'ổn định'}. Đã nạp quỹ khởi đầu làm đòn bẩy vả mặt mọi kẻ hợm hĩnh và đưa Ký chủ bứt thẳng khỏi tầng lớp trung lưu!`
+        : balLabel
+          ? `【Đinh! Hệ Thống Quỹ Giải Ngân Cẩu Huyết đã liên kết】 Số dư cá nhân mở màn hiện tại: ${balLabel}. Càng bị nhìn bằng nửa con mắt, Quỹ Hệ Thống càng ting ting mạnh tay. Đã nạp quỹ khởi đầu chờ Ký chủ xuất chiêu!`
+          : '【Đinh! Hệ Thống Quỹ Giải Ngân Cẩu Huyết đã liên kết】 Số dư chạm đáy thật thảm thương, nhưng càng bị nhìn bằng nửa con mắt, Quỹ Hệ Thống càng ting ting mạnh tay. Đã nạp quỹ khởi đầu chờ Ký chủ xuất chiêu!';
+
+    const questMsg = isWealthy
+      ? `Nhiệm vụ mới: "${questTitle}" — Xuống tiền áp đảo kẻ gáy sớm tại sân chơi thượng lưu hoặc bàn VIP để mở khóa thưởng giải ngân quy mô lớn vào Tiền Mặt Cá Nhân.`
+      : isMiddle
+        ? `Nhiệm vụ mới: "${questTitle}" — Chi hợp lệ để vả mặt kẻ khoe mẽ và nâng tầm đẳng cấp vượt trội, mở khóa thưởng nóng vào Tiền Mặt Cá Nhân.`
+        : 'Nhiệm vụ mới: "Màn Vả Mặt & Giải Ngân Đầu Tiên" — Chi hợp lệ trong bối cảnh bị coi thường hoặc hiểu lầm nghèo khó để mở khóa thưởng nóng vào Tiền Mặt Cá Nhân.';
+
     return {
       systemType: 'drama_disbursement',
       label: 'Quỹ Giải Ngân Cẩu Huyết',
       shortBadge: 'Giải Ngân Cẩu Huyết',
-      fundUsageRule:
-        'Quỹ Hệ Thống chuyên giải ngân nóng khi Ký chủ kích hoạt tình huống hiểu lầm nghèo – giàu, bị coi thường hoặc vả mặt trà xanh / phú nhị đại.',
-      validSpendRule:
-        'Tính các khoản chi tiêu vả mặt đối thủ, tạo tương phản thân phận hoặc duy trì vỏ bọc giản dị trước gia đình và người quen.',
-      systemTone:
-        'Hệ Thống hóng drama sắc sảo, thích kích thích màn vả mặt cực gắt và ting ting giải ngân đúng thời điểm cao trào.',
+      fundUsageRule,
+      validSpendRule,
+      systemTone: isWealthy
+        ? 'Hệ Thống đồng hành sắc sảo kiểu quân sư giới siêu giàu, chuyên kích hoạt giải ngân bạo kích đúng khoảnh khắc Ký chủ đè bẹp đẳng cấp đối thủ.'
+        : 'Hệ Thống hóng drama sắc sảo, thích kích thích màn vả mặt cực gắt và ting ting giải ngân đúng thời điểm cao trào.',
       starterFundRmb: 200_000,
       starterQuest: {
         id: 'quest_drama_init_1',
-        title: 'Màn Vả Mặt & Giải Ngân Đầu Tiên',
+        title: questTitle,
         targetAmount: 100_000,
         spentAmount: 0,
-        validCondition:
-          'Chi tiêu từ Quỹ Hệ Thống trong tình huống bị khinh thường là người nghèo hoặc trước mặt đối thủ / trà xanh để kích hoạt hiệu ứng vả mặt.',
+        validCondition: questCondition,
         deadline: 'Trong 24 giờ tới',
         reward: 'Giải ngân nóng +¥500,000 Tiền Mặt Cá Nhân + 250 Điểm Hệ Thống',
         cashbackMultiplier: 5,
@@ -134,17 +188,14 @@ export function getTycoonCashbackBranchRules(
           id: 'sys_msg_init_1',
           sender: 'system',
           category: 'dialogue',
-          content: balLabel
-            ? `【Đinh! Hệ Thống Quỹ Giải Ngân Cẩu Huyết đã liên kết】 Số dư cá nhân mở màn hiện tại: ${balLabel}. Càng bị nhìn bằng nửa con mắt, Quỹ Hệ Thống càng ting ting mạnh tay. Đã nạp quỹ khởi đầu chờ Ký chủ xuất chiêu!`
-            : '【Đinh! Hệ Thống Quỹ Giải Ngân Cẩu Huyết đã liên kết】 Số dư chạm đáy thật thảm thương, nhưng càng bị nhìn bằng nửa con mắt, Quỹ Hệ Thống càng ting ting mạnh tay. Đã nạp quỹ khởi đầu chờ Ký chủ xuất chiêu!',
+          content: initMsg,
           timestampLabel: 'Khởi tạo',
         },
         {
           id: 'sys_msg_init_2',
           sender: 'system',
           category: 'quest',
-          content:
-            'Nhiệm vụ mới: "Màn Vả Mặt & Giải Ngân Đầu Tiên" — Chi hợp lệ trong bối cảnh bị coi thường hoặc hiểu lầm nghèo khó để mở khóa thưởng nóng vào Tiền Mặt Cá Nhân.',
+          content: questMsg,
           timestampLabel: 'Nhiệm vụ #1',
         },
       ],
@@ -152,6 +203,14 @@ export function getTycoonCashbackBranchRules(
   }
 
   if (mode === 'daily_black_card') {
+    const initMsg = isWealthy
+      ? `【Đinh! Thẻ Đen Vô Hạn Theo Ngày đã kích hoạt】 Số dư cá nhân hiện hữu: ${balLabel || 'tài lực vững mạnh'}. Đã cấp thêm hạn mức Quỹ Hệ Thống hôm nay: ¥500,000 phục vụ mở rộng trải nghiệm private club, thương hiệu bespoke, bất động sản và siêu xe. 00:00 đêm nay hạn mức chưa dùng sẽ tự reset!`
+      : isMiddle
+        ? `【Đinh! Thẻ Đen Vô Hạn Theo Ngày đã kích hoạt】 Số dư cá nhân mở màn: ${balLabel || 'ổn định'}. Đã cấp hạn mức Quỹ Hệ Thống hôm nay: ¥500,000 giúp Ký chủ nâng cấp toàn diện lối sống. Lưu ý: 00:00 đêm nay toàn bộ hạn mức chưa tiêu sẽ tự reset!`
+        : balLabel
+          ? `【Đinh! Thẻ Đen Vô Hạn Theo Ngày đã kích hoạt】 Số dư cá nhân mở màn: ${balLabel}. Đã cấp hạn mức Quỹ Hệ Thống hôm nay: ¥500,000. Lưu ý: 00:00 đêm nay toàn bộ hạn mức chưa tiêu sẽ tự xóa sạch!`
+          : '【Đinh! Thẻ Đen Vô Hạn Theo Ngày đã kích hoạt】 Đã cấp hạn mức Quỹ Hệ Thống hôm nay: ¥500,000. Lưu ý: 00:00 đêm nay toàn bộ hạn mức chưa tiêu sẽ tự xóa sạch!';
+
     return {
       systemType: 'daily_black_card',
       label: 'Thẻ Đen Vô Hạn Theo Ngày',
@@ -159,7 +218,7 @@ export function getTycoonCashbackBranchRules(
       fundUsageRule:
         'Quỹ Hệ Thống cấp hạn mức Thẻ Đen khổng lồ mỗi ngày (tự reset lúc 00:00, không cộng dồn sang ngày mới).',
       validSpendRule:
-        'Phải tiêu hết 100% hạn mức ngày cho trải nghiệm thực tế, mua sắm, xe cộ hoặc tặng quà hợp lệ trước 24:00; nghiêm cấm chuyển khoản lách luật hay rút tiền mặt giữ lại.',
+        'Phải tiêu hết 100% hạn mức ngày cho trải nghiệm thực tế, mua sắm, xe cộ, private club hoặc tài sản hợp lệ trước 24:00; nghiêm cấm chuyển khoản lách luật hay rút tiền mặt giữ lại.',
       systemTone:
         'Hệ Thống lạnh lùng chuẩn xác kiểu quản gia Thẻ Đen, luôn thúc giục Ký chủ tiêu sạch hạn mức trước giờ G.',
       starterFundRmb: 500_000,
@@ -168,11 +227,12 @@ export function getTycoonCashbackBranchRules(
         title: 'Tiêu Sạch Hạn Mức Thẻ Đen Ngày 1',
         targetAmount: 500_000,
         spentAmount: 0,
-        validCondition:
-          'Tiêu hết toàn bộ hạn mức ¥500,000 từ Quỹ Hệ Thống trong ngày (mua sắm, ăn chơi thượng lưu, xe/đồng hồ...); không tính chuyển khoản giữ hộ hoặc đầu cơ rửa tiền.',
+        validCondition: isWealthy
+          ? 'Tiêu hết toàn bộ hạn mức ¥500,000 từ Quỹ Hệ Thống trong ngày cho private club, đồng hồ/hàng hiệu bespoke, siêu xe hoặc trải nghiệm đỉnh cấp; không tính chuyển khoản giữ hộ.'
+          : 'Tiêu hết toàn bộ hạn mức ¥500,000 từ Quỹ Hệ Thống trong ngày (mua sắm, ăn chơi thượng lưu, xe/đồng hồ...); không tính chuyển khoản giữ hộ hoặc đầu cơ rửa tiền.',
         deadline: 'Trước 00:00 đêm nay',
         reward:
-          'Mở khóa Tài Sản Cứng (Căn hộ cao cấp hoặc Siêu xe) + ¥200,000 Tiền Mặt Cá Nhân + 300 Điểm Hệ Thống',
+          'Mở khóa Tài Sản Cứng (Bất động sản lõi trung tâm hoặc Siêu xe) + ¥200,000 Tiền Mặt Cá Nhân + 300 Điểm Hệ Thống',
         status: 'active',
       },
       starterMessages: [
@@ -180,9 +240,7 @@ export function getTycoonCashbackBranchRules(
           id: 'sys_msg_init_1',
           sender: 'system',
           category: 'dialogue',
-          content: balLabel
-            ? `【Đinh! Thẻ Đen Vô Hạn Theo Ngày đã kích hoạt】 Số dư cá nhân mở màn: ${balLabel}. Đã cấp hạn mức Quỹ Hệ Thống hôm nay: ¥500,000. Lưu ý: 00:00 đêm nay toàn bộ hạn mức chưa tiêu sẽ tự xóa sạch!`
-            : '【Đinh! Thẻ Đen Vô Hạn Theo Ngày đã kích hoạt】 Đã cấp hạn mức Quỹ Hệ Thống hôm nay: ¥500,000. Lưu ý: 00:00 đêm nay toàn bộ hạn mức chưa tiêu sẽ tự xóa sạch!',
+          content: initMsg,
           timestampLabel: 'Khởi tạo',
         },
         {
@@ -198,20 +256,28 @@ export function getTycoonCashbackBranchRules(
   }
 
   if (mode === 'cashback_x2_x10') {
+    const initMsg = isWealthy
+      ? `【Đinh! Hệ Thống Hoàn Tiền Tiêu Xài x2–x10 đã kích hoạt】 Số dư cá nhân mở màn: ${balLabel || 'nền tảng giàu sẵn'}. Quỹ Hệ Thống đã nạp hạn mức khởi động ¥100,000 để Ký chủ khuếch đại sức chi tại các sân chơi đỉnh cấp và nhân bội dòng tiền!`
+      : balLabel
+        ? `【Đinh! Hệ Thống Hoàn Tiền Tiêu Xài x2–x10 đã kích hoạt】 Số dư cá nhân mở màn: ${balLabel}. Quỹ Hệ Thống đã nạp ¥100,000. Tiêu càng sảng khoái, hoàn tiền về Tiền Mặt Cá Nhân càng đậm!`
+        : '【Đinh! Hệ Thống Hoàn Tiền Tiêu Xài x2–x10 đã kích hoạt】 Quỹ Hệ Thống đã nạp ¥100,000. Tiêu càng sảng khoái, hoàn tiền về Tiền Mặt Cá Nhân càng đậm!';
+
     return {
       systemType: 'cashback_x2_x10',
       label: 'Hoàn Tiền Tiêu Xài (x2–x10 lần)',
       shortBadge: 'Hoàn Tiền x2–x10',
       fundUsageRule:
-        'Quỹ Hệ Thống giải ngân cho các nhiệm vụ tiêu xài hưởng thụ, tặng quà mỹ nhân (85+ nhan sắc) hoặc vả mặt.',
+        'Quỹ Hệ Thống giải ngân cho các nhiệm vụ tiêu xài hưởng thụ, tặng quà mỹ nhân (85+ nhan sắc) hoặc mở rộng sân chơi thượng lưu.',
       validSpendRule:
-        'Tính khoản chi hưởng thụ cá nhân, quà tặng mỹ nhân đạt chuẩn nhan sắc 85+ hoặc chi tiền vả mặt đối thủ.',
+        'Tính khoản chi hưởng thụ cá nhân, quà tặng mỹ nhân đạt chuẩn nhan sắc 85+ hoặc chi tiêu tạo tiếng vang đẳng cấp.',
       systemTone:
         'Hệ Thống sảng văn nhiệt tình, tính nhanh hệ số hoàn tiền x2–x10 theo độ chịu chơi.',
       starterFundRmb: 100_000,
       starterQuest: {
         id: 'quest_cashback_init_1',
-        title: 'Khởi Động Hoàn Tiền Đầu Tiên',
+        title: isWealthy
+          ? 'Kích Hoạt Vòng Hoàn Tiền Thượng Lưu Đầu Tiên'
+          : 'Khởi Động Hoàn Tiền Đầu Tiên',
         targetAmount: 50_000,
         spentAmount: 0,
         validCondition:
@@ -226,9 +292,7 @@ export function getTycoonCashbackBranchRules(
           id: 'sys_msg_init_1',
           sender: 'system',
           category: 'dialogue',
-          content: balLabel
-            ? `【Đinh! Hệ Thống Hoàn Tiền Tiêu Xài x2–x10 đã kích hoạt】 Số dư cá nhân mở màn: ${balLabel}. Quỹ Hệ Thống đã nạp ¥100,000. Tiêu càng sảng khoái, hoàn tiền về Tiền Mặt Cá Nhân càng đậm!`
-            : '【Đinh! Hệ Thống Hoàn Tiền Tiêu Xài x2–x10 đã kích hoạt】 Quỹ Hệ Thống đã nạp ¥100,000. Tiêu càng sảng khoái, hoàn tiền về Tiền Mặt Cá Nhân càng đậm!',
+          content: initMsg,
           timestampLabel: 'Khởi tạo',
         },
       ],
@@ -236,6 +300,26 @@ export function getTycoonCashbackBranchRules(
   }
 
   // Canonical default: 'self_spending' (Tiêu Cho Bản Thân)
+  const selfQuestTitle = isWealthy
+    ? 'Mở Khóa Trải Nghiệm Đỉnh Cấp Bản Thân'
+    : isMiddle
+      ? 'Bứt Phá Chuẩn Sống Thượng Lưu Đầu Tiên'
+      : 'Nâng Cấp Trải Nghiệm Bản Thân Đầu Tiên';
+
+  const selfInitMsg = isWealthy
+    ? `【Đinh! Hệ Thống Thần Hào — Nhánh "Tiêu Cho Bản Thân" đã kích hoạt】 Số dư cá nhân hiện hữu của Ký chủ là ${balLabel || 'nền tảng giàu sẵn'}. Quỹ Hệ Thống đã giải ngân hạn mức khởi động đầu tiên để mở rộng sân chơi hưởng thụ đỉnh cấp. Nguyên tắc bất biến: mọi khoản chi từ Quỹ này chỉ hợp lệ khi phục vụ trực tiếp bản thân Ký chủ!`
+    : isMiddle
+      ? `【Đinh! Hệ Thống Thần Hào — Nhánh "Tiêu Cho Bản Thân" đã kích hoạt】 Số dư cá nhân mở màn của Ký chủ đang ở mức ổn định ${balLabel || ''}. Quỹ Hệ Thống đã giải ngân hạn mức đòn bẩy khởi đầu để nâng tầm lối sống vượt hẳn chuẩn trung lưu. Nhắc trước: từng xu trong Quỹ này chỉ tính khi Ký chủ tiêu cho CHÍNH MÌNH!`
+      : balLabel
+        ? `【Đinh! Hệ Thống Thần Hào — Nhánh "Tiêu Cho Bản Thân" đã kích hoạt】 Số dư cá nhân mở màn của Ký chủ là ${balLabel}, vừa hay Quỹ Hệ Thống đã giải ngân sẵn hạn mức khởi đầu. Nhắc trước: từng xu trong Quỹ này chỉ được tính nếu Ký chủ tiêu cho CHÍNH MÌNH!`
+        : '【Đinh! Hệ Thống Thần Hào — Nhánh "Tiêu Cho Bản Thân" đã kích hoạt】 Tài khoản cá nhân của Ký chủ vừa chạm đáy, vừa hay Quỹ Hệ Thống đã giải ngân sẵn hạn mức khởi đầu. Nhắc trước: từng xu trong Quỹ này chỉ được tính nếu Ký chủ tiêu cho CHÍNH MÌNH!';
+
+  const selfQuestMsg = isWealthy
+    ? `Nhiệm vụ đầu tiên: "${selfQuestTitle}" (¥0 / ¥50,000). Lựa chọn một trải nghiệm xứng tầm đẳng cấp (private club, ẩm thực Michelin, đồng hồ/trang phục bespoke hoặc nâng cấp sưu tầm cá nhân) — hoàn thành sẽ hoàn tiền x4 về Tiền Mặt Cá Nhân!`
+    : isMiddle
+      ? `Nhiệm vụ đầu tiên: "${selfQuestTitle}" (¥0 / ¥50,000). Phá vỡ giới hạn chi tiêu quen thuộc bằng một trải nghiệm ẩm thực, thời trang hoặc nâng cấp cá nhân chuẩn thượng lưu — hoàn thành sẽ hoàn tiền x4 về Tiền Mặt Cá Nhân!`
+      : 'Nhiệm vụ đầu tiên: "Nâng Cấp Trải Nghiệm Bản Thân Đầu Tiên" (¥0 / ¥50,000). Rời khỏi không gian chật hẹp hiện tại, ăn một bữa ra trò hoặc sắm sửa cho bản thân — hoàn thành sẽ hoàn tiền x4 về Tiền Mặt Cá Nhân!';
+
   return {
     systemType: 'self_spending',
     label: 'Tiêu Cho Bản Thân (Hoàn Tiền x2–x10)',
@@ -243,13 +327,14 @@ export function getTycoonCashbackBranchRules(
     fundUsageRule:
       'Quỹ Hệ Thống CHỈ dùng để giải ngân làm nhiệm vụ tiêu tiền cho chính bản thân Ký chủ; Tiền Mặt Cá Nhân thu về từ hoàn tiền mới được chi tiêu tự do.',
     validSpendRule:
-      'CHỈ tính khoản chi trực tiếp cho trải nghiệm, ẩm thực, trang phục, đồng hồ, xe cộ, nơi ở hoặc nâng cấp bản thân của chính main — TUYỆT ĐỐI KHÔNG tính mua quà, bao nuôi hay trả tiền hộ người khác.',
-    systemTone:
-      'Hệ Thống cực kỳ nguyên tắc nhưng cũng hay trêu chọc Ký chủ nếu định lén lút lấy Quỹ Hệ Thống chi cho gái hoặc bạn bè; cực kỳ hào phóng hoàn tiền x2–x10 khi main biết tự chiều chuộng bản thân.',
+      'CHỈ tính khoản chi trực tiếp cho trải nghiệm, ẩm thực, trang phục, đồng hồ, xe cộ, nơi ở, private club hoặc nâng cấp bản thân của chính main — TUYỆT ĐỐI KHÔNG tính mua quà, bao nuôi hay trả tiền hộ người khác.',
+    systemTone: isWealthy
+      ? 'Hệ Thống tinh gọn, tôn trọng đẳng cấp nhưng cực kỳ nguyên tắc; luôn khuyến khích Ký chủ mở rộng chuẩn hưởng thụ đỉnh cao cho chính mình để nhân bội hoàn tiền x2–x10.'
+      : 'Hệ Thống cực kỳ nguyên tắc nhưng cũng hay trêu chọc Ký chủ nếu định lén lút lấy Quỹ Hệ Thống chi cho gái hoặc bạn bè; cực kỳ hào phóng hoàn tiền x2–x10 khi main biết tự chiều chuộng bản thân.',
     starterFundRmb: 100_000,
     starterQuest: {
       id: 'quest_self_init_1',
-      title: 'Nâng Cấp Trải Nghiệm Bản Thân Đầu Tiên',
+      title: selfQuestTitle,
       targetAmount: 50_000,
       spentAmount: 0,
       validCondition:
@@ -265,17 +350,14 @@ export function getTycoonCashbackBranchRules(
         id: 'sys_msg_init_1',
         sender: 'system',
         category: 'dialogue',
-        content: balLabel
-          ? `【Đinh! Hệ Thống Thần Hào — Nhánh "Tiêu Cho Bản Thân" đã kích hoạt】 Số dư cá nhân mở màn của Ký chủ là ${balLabel}, vừa hay Quỹ Hệ Thống đã giải ngân sẵn hạn mức khởi đầu. Nhắc trước: từng xu trong Quỹ này chỉ được tính nếu Ký chủ tiêu cho CHÍNH MÌNH!`
-          : '【Đinh! Hệ Thống Thần Hào — Nhánh "Tiêu Cho Bản Thân" đã kích hoạt】 Tài khoản cá nhân của Ký chủ vừa chạm đáy, vừa hay Quỹ Hệ Thống đã giải ngân sẵn hạn mức khởi đầu. Nhắc trước: từng xu trong Quỹ này chỉ được tính nếu Ký chủ tiêu cho CHÍNH MÌNH!',
+        content: selfInitMsg,
         timestampLabel: 'Khởi tạo',
       },
       {
         id: 'sys_msg_init_2',
         sender: 'system',
         category: 'quest',
-        content:
-          'Nhiệm vụ đầu tiên: "Nâng Cấp Trải Nghiệm Bản Thân Đầu Tiên" (¥0 / ¥50,000). Rời khỏi không gian chật hẹp hiện tại, ăn một bữa ra trò hoặc sắm sửa cho bản thân — hoàn thành sẽ hoàn tiền x4 về Tiền Mặt Cá Nhân!',
+        content: selfQuestMsg,
         timestampLabel: 'Nhiệm vụ #1',
       },
     ],
@@ -628,10 +710,12 @@ export function createDefaultTycoonCashbackMeta(
     personalRules: player?.personalRules,
   });
   const openingBal = resolveTycoonCashbackOpeningBalance(normalized);
-  const branch = getTycoonCashbackBranchRules(
-    resolvedSystemType,
-    openingBal.formatted,
-  );
+  const identity = resolveTycoonCashbackIdentity(normalized);
+  const branch = getTycoonCashbackBranchRules(resolvedSystemType, {
+    openingBalanceFormatted: openingBal.formatted,
+    wealthTier: openingBal.wealthTier,
+    identityLabel: identity.label,
+  });
 
   return {
     systemType: resolvedSystemType,
@@ -674,7 +758,22 @@ export function sanitizeMvuTycoonCashbackMeta(
         rawSystemType: raw.systemType ?? raw.systemMode ?? profile?.systemMode,
         profile,
       });
-  const branch = getTycoonCashbackBranchRules(systemType);
+  const profileOpening = profile
+    ? resolveTycoonCashbackOpeningBalance(profile)
+    : null;
+  const profileIdentity = profile
+    ? resolveTycoonCashbackIdentity(profile)
+    : null;
+  const branch = getTycoonCashbackBranchRules(
+    systemType,
+    profileOpening
+      ? {
+          openingBalanceFormatted: profileOpening.formatted,
+          wealthTier: profileOpening.wealthTier,
+          identityLabel: profileIdentity?.label,
+        }
+      : undefined,
+  );
 
   const systemFund = parseCashbackMoneyRmb(
     raw.systemFund ?? raw.quyHeThong ?? raw.fundBalance,
@@ -995,17 +1094,31 @@ export function buildTycoonCashbackProfilePromptBlock(
     worldRules,
     personalRules,
   });
-  const branch = getTycoonCashbackBranchRules(resolvedType, openingBal.formatted);
+  const branch = getTycoonCashbackBranchRules(resolvedType, {
+    openingBalanceFormatted: openingBal.formatted,
+    wealthTier: openingBal.wealthTier,
+    identityLabel: identity.label,
+  });
   const dramaMeta = getTycoonCashbackDramaMeta(p.dramaMode);
   const modeMeta = getTycoonCashbackModeMeta(resolvedType);
+  const usdApprox = Math.round(openingBal.usdEquivalent).toLocaleString('en-US');
+  const cnyApprox = Math.round(openingBal.cnyEquivalent).toLocaleString('vi-VN');
 
   return [
     '[HỒ SƠ KHỞI ĐẦU THẦN HÀO CẨU HUYẾT — BẮT BUỘC TUÂN THỦ 100%]',
     `- Thành phố & Khu vực xuất phát: ${region.city} (${region.countryLabel} · năm 2026).`,
     `- Đơn vị tiền tệ & Hệ sinh thái địa phương: ${region.currency.label} (số dư mở màn: ${openingBal.formatted}) · MXH: ${region.socialApps} · Ngân hàng/Thanh toán: ${region.bankingApps}.`,
-    `- Số dư tiền mặt cá nhân mở màn (bắt buộc đồng bộ ở lượt đầu): ${openingBal.formatted} (giá trị MVU personalCash khởi đầu = ${openingBal.amount}).`,
-    `- Thân phận / Xuất thân khởi đầu: ${identity.label} — ${identity.backstorySummary}`,
-    `- Quy tắc đặt tên NPC địa phương: ${region.npcNamingRule}`,
+    `- Số dư tiền mặt cá nhân mở màn (bắt buộc đồng bộ ở lượt đầu): ${openingBal.formatted} (giá trị MVU personalCash khởi đầu = ${openingBal.amount}; quy đổi tương đương ~$${usdApprox} USD / ~${cnyApprox} tệ).`,
+    `- PHÂN TẦNG QUY MÔ TÀI SẢN MỞ MÀN (BẮT BUỘC): ${openingBal.wealthTierMeta.label}.`,
+    `- Thân phận / Nghề nghiệp khởi đầu (đồng bộ sâu vào văn phong & môi trường): ${identity.label} — ${identity.backstorySummary}`,
+    `- Không gian làm việc & sinh hoạt thực tế: ${identity.dailyEnvironment}.`,
+    `- TÂM LÝ & KHÍ CHẤT NHÂN VẬT CHÍNH (BẮT BUỘC): ${identity.mindsetProfile}`,
+    `- VAI TRÒ CỦA HỆ THỐNG Ở TẦNG TÀI SẢN NÀY: ${identity.systemRoleSummary}`,
+    `- CÁCH NGƯỜI XUNG QUANH / NPC ĐỐI XỬ VỚI MAIN: ${identity.socialTreatment}`,
+    `- LỆNH CẤM CHỐNG LỆCH TÔNG (HARD CONSTRAINT): ${openingBal.wealthTierMeta.forbiddenTropes}`,
+    `- ƯU TIÊN LOREBOOK NGƯỜI CHƠI SỐ 1 (MỌI KHU VỰC): ${TYCOON_CASHBACK_LOREBOOK_NPC_PRIORITY_RULE}`,
+    `- QUY TẮC ĐẶT TÊN NPC QUẦN CHÚNG PHỤ: ${TYCOON_CASHBACK_MINOR_NPC_NAMING_RULE}`,
+    `- Quy tắc NPC theo khu vực (${region.countryLabel}): ${region.npcNamingRule}`,
     `- Nhánh Hệ Thống đã chọn: ${branch.label} (${resolvedType}).`,
     `- Quy tắc nhánh Hệ Thống: ${modeMeta.systemRuleDetail}`,
     `- Tách bạch tài chính bắt buộc: Quỹ Hệ Thống (CHỈ dùng giải ngân cho nhiệm vụ hợp lệ theo nhánh) ≠ Tiền Mặt Cá Nhân (tiền thưởng/hoàn tiền tiêu tự do) ≠ Tổng Tài Sản (bất động sản, siêu xe, hàng hiệu, cổ phần).`,

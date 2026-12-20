@@ -302,14 +302,24 @@ function ensureSmartThemeRootVars(): void {
 :where(.lkp-render-root) {
   max-width: 100%;
   overflow-wrap: anywhere;
+  pointer-events: auto;
+  color: #e2e8f0;
 }
-:where(.lkp-render-root .lkp-w) {
+:where(.lkp-render-root .lkp-w),
+:where(.lkp-render-root .lkp-stamp),
+:where(.lkp-render-root .lkp-status),
+:where(.lkp-render-root .lkp-parallel),
+:where(.lkp-render-root .lkp-extra),
+:where(.lkp-render-root .lkp-ch-wrap),
+:where(.lkp-render-root .lkp-card),
+:where(.lkp-render-root .lkp-mind) {
   max-width: 100%;
   box-sizing: border-box;
 }
 :where(.lkp-render-root button),
 :where(.lkp-render-root [role="button"]) {
   cursor: pointer;
+  pointer-events: auto;
   touch-action: manipulation;
 }
 :where(.lkp-render-root input:not([type="checkbox"]):not([type="radio"])),
@@ -643,9 +653,9 @@ const LKP_INLINE_TOKEN_OPEN = '\uE001LKPINL';
 const LKP_INLINE_TOKEN_CLOSE = '\uE002';
 const LKP_INLINE_TOKEN_RE = /\uE001LKPINL(\d+)\uE002/g;
 const MASK_NON_STORY_TAGS_RE =
-  /<(style|lk_cot|tawa_cot|thinking|thought|cot|reasoning|lk_choices|lk_review)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
+  /<(style|script|lk_cot|tawa_cot|thinking|thought|cot|reasoning|lk_choices|lk_review)\b[^>]*>[\s\S]*?<\/\1\s*>|<span\b[^>]*\bclass\s*=\s*(?:["'][^"']*\blkp-prose-on\b[^"']*["']|lkp-prose-on(?:\s|>|\/))[^>]*>\s*<\/span\s*>/gi;
 
-function extractFateUiPlaceholdersForLkp(
+export function extractFateUiPlaceholdersForLkp(
   rawText: string,
   startIndex = 0,
 ): {
@@ -656,7 +666,8 @@ function extractFateUiPlaceholdersForLkp(
     return { textWithTokens: rawText, fateBlocks: [] };
   }
 
-  // Temporarily mask <style>, CoT, and control tags so :::news / :::wechat examples inside CoT aren't extracted as UI cards
+  // Temporarily mask <style>, CoT, control tags, and <span class="lkp-prose-on"></span>
+  // so Kính Giới CSS markers and examples inside CoT are never stripped or extracted as Ark UI cards
   const maskedBlocks: string[] = [];
   const maskedRaw = rawText.replace(MASK_NON_STORY_TAGS_RE, (full) => {
     const idx = maskedBlocks.length;
@@ -667,11 +678,13 @@ function extractFateUiPlaceholdersForLkp(
   // Normalize :::type and <fate_ui> line boundaries so inline WeChat / Bank / News / Dashboard blocks are always caught
   const maskedText = normalizeFateUiLineBoundaries(maskedRaw);
 
-  if (!hasFateUiMarkup(maskedText)) {
+  if (!hasFateUiMarkup(maskedText, { forKinhGioi: true })) {
     return { textWithTokens: rawText, fateBlocks: [] };
   }
 
-  const segments = splitStoryIntoFateUiSegments(maskedText);
+  const segments = splitStoryIntoFateUiSegments(maskedText, {
+    forKinhGioi: true,
+  });
   const fateBlocks: LkpFateBlockList[] = [];
   const parts: string[] = [];
 
@@ -762,14 +775,41 @@ function hasInteractiveCardMarkup(
       '',
     )
     .replace(/<(?:lk_[a-z0-9_-]+|title_card|header_effect|scene_title|chapter_title|banner)\b[^>]*\/\s*>/gi, '');
-  if (
+  const hasHardIframeFeatures =
     /<script\b/i.test(scrubbed) ||
     /<iframe\b[^>]*\bsrcdoc\s*=/i.test(scrubbed) ||
+    /<!DOCTYPE\b|<html\b/i.test(scrubbed);
+  if (hasHardIframeFeatures) {
+    return true;
+  }
+
+  // Strictly keep Kính Giới V2.1 (`lkp-*` / `.mes_text` style) markup on the native `.lkp-render-root` renderer
+  // so it is never hijacked into the generic Character Card iframe with Ark's dark baseCss
+  const hasKinhGioiStyleOnly =
+    /<style\b[^>]*>[\s\S]*?(?:\blkp-|\.mes_text\b)[\s\S]*?<\/style\s*>/i.test(
+      scrubbed,
+    ) && !/\bdata-fv\s*=/i.test(scrubbed);
+  if (
+    !isSillyTavernCard &&
+    !transformedByCardRegex &&
+    (hasLkpHtmlMarkup(scrubbed) || hasKinhGioiStyleOnly) &&
+    !/\bdata-fv\s*=/i.test(scrubbed)
+  ) {
+    const hasNonLkpButton =
+      /<button\b(?![^>]*\b(?:data-lkp-(?:send|cmode)|lkp-)\b)[^>]*>/i.test(
+        scrubbed,
+      );
+    if (!hasNonLkpButton) {
+      return false;
+    }
+    return true;
+  }
+
+  if (
     /\bonclick\s*=|\bonchange\s*=|\bonsubmit\s*=/i.test(scrubbed) ||
     /<(?:input|select|textarea|form)\b/i.test(scrubbed) ||
     /\bdata-(?:command|slash|send|step)\s*=/i.test(scrubbed) ||
-    /\brole\s*=\s*["']?button["']?/i.test(scrubbed) ||
-    /<!DOCTYPE\b|<html\b/i.test(scrubbed)
+    /\brole\s*=\s*["']?button["']?/i.test(scrubbed)
   ) {
     return true;
   }
@@ -797,10 +837,6 @@ function hasInteractiveCardMarkup(
   ) {
     return true;
   }
-  const hasKinhGioiStyleOnly =
-    /<style\b[^>]*>[\s\S]*?(?:\blkp-|\.mes_text\b)[\s\S]*?<\/style\s*>/i.test(
-      scrubbed,
-    ) && !/\bdata-fv\s*=/i.test(scrubbed);
   if (hasLkpHtmlMarkup(scrubbed) || hasKinhGioiStyleOnly) {
     const hasNonLkpButton = /<button\b(?![^>]*\bdata-lkp-(?:send|cmode)\b)[^>]*>/i.test(scrubbed);
     if (!hasNonLkpButton) {
@@ -5497,29 +5533,29 @@ function scopeCssSelectorToRenderRoot(selectorText: string): string {
       ) {
         return sel;
       }
-      // Map SillyTavern `.mes_text` container selectors (e.g. `#chat .mes .mes_text:has(.lkp-prose-on) p`)
-      // so preset prose-beautify `<style>` blocks apply directly inside `.lkp-render-root`
+      // Map SillyTavern `.mes_text` container selectors (e.g. `#chat .mes .mes_text:has(.lkp-prose-on) p`,
+      // `body #chat > .mes > .mes_block > .mes_text`) so preset `<style>` blocks ALWAYS win over utility classes on mobile
       const stMesTextRe =
-        /^(?:#chat\s+)?(?:\.mes(?:\[[^\]]*\])?(?::[a-z0-9_-]+(?:\([^)]*\))?)*\s+)?(?:\.mes_block\s+)?\.mes_text(?=[\s.:#\[>+~]|$)/i;
+        /^(?:(?:html|body)\s*(?:>\s*)?)?(?:#chat\s*(?:>\s*)?)?(?:\.mes(?:\[[^\]]*\])?(?::[a-z0-9_-]+(?:\([^)]*\))?)*\s*(?:>\s*)?)?(?:\.mes_block\s*(?:>\s*)?)?\.mes_text(?=[\s.:#\[>+~]|$)/i;
       if (stMesTextRe.test(sel)) {
         const targetsEndHud =
-          /\.(?:lkp-status|lkp-ccard|lkp-ch-wrap|lkp-parallel|lkp-hud)\b/i.test(
+          /\.(?:lkp-status|lkp-ccard|lkp-ch-wrap|lkp-parallel|lkp-extra|lkp-theater|lkp-memo|lkp-hud)\b/i.test(
             sel,
           );
         return sel.replace(
           stMesTextRe,
           targetsEndHud
-            ? ':where(.lkp-render-root)'
-            : ':where(.lkp-render-root) .ark-kg-prose-frame',
+            ? '.lkp-render-root'
+            : '.lkp-render-root .ark-kg-prose-frame',
         );
       }
       if (/^(?::root|html|body)(?=[\s.:#\[>+~]|$)/i.test(sel)) {
         return sel.replace(
           /^(?::root|html|body)(?=[\s.:#\[>+~]|$)/i,
-          ':where(.lkp-render-root)',
+          '.lkp-render-root',
         );
       }
-      return `:where(.lkp-render-root) ${sel}`;
+      return `.lkp-render-root ${sel}`;
     })
     .join(', ');
 }
@@ -6204,7 +6240,7 @@ function wrapKinhGioiProseRegion(
   }
 }
 
-function compileLkpDisplayHtml(
+export function compileLkpDisplayHtml(
   rawHtml: string,
   highlightQuery: string,
   useCache: boolean,
@@ -6214,10 +6250,17 @@ function compileLkpDisplayHtml(
   activeBookSkin: KinhGioiSkinId = 'kinh_uyen',
   useArkDefaultUI = true,
 ): LkpCompiledDisplayResult {
+  const isKinhGioiOutput =
+    hasLkpHtmlMarkup(rawHtml) ||
+    /<style\b[^>]*>[\s\S]*?(?:\blkp-|\.mes_text\b)[\s\S]*?<\/style\s*>/i.test(
+      rawHtml,
+    );
+  ensureSmartThemeRootVars();
+  const effectiveUseArkDefaultUI = isKinhGioiOutput ? false : useArkDefaultUI;
   const query = highlightQuery.trim();
   const canUseCache = useCache && preExtractedFateBlocks.length === 0;
   const cacheKey = canUseCache
-    ? `${isSillyTavernCard ? 1 : 0}\u0001${useArkDefaultUI ? 1 : 0}\u0001${activeBookSkin}\u0001${query}\u0001${charMatcher.signature}\u0001${rawHtml}`
+    ? `${isSillyTavernCard ? 1 : 0}\u0001${effectiveUseArkDefaultUI ? 1 : 0}\u0001${activeBookSkin}\u0001${query}\u0001${charMatcher.signature}\u0001${rawHtml}`
     : '';
   if (canUseCache) {
     const cached = lkpHtmlCache.get(cacheKey);
@@ -6239,6 +6282,7 @@ function compileLkpDisplayHtml(
   );
 
   // Normalize glued `<fate_ui>:::` and `}:::` / `.:::` / `]:::` / `:::</fate_ui>` BEFORE any regex/DOMParser runs
+  // (protecting `<style>` and already-rendered Kính Giới HTML containers)
   preCleaned = preprocessFateUiAndTripleColons(preCleaned);
 
   // Convert any un-expanded raw <lk_stamp> / <lk_mind> / <lk_status> / <lk_parallel> / <lk_theater> / <lk_memo> / <lk_choices> / <lk_*> tags
@@ -6251,7 +6295,8 @@ function compileLkpDisplayHtml(
     preSearchRegex,
   );
 
-  // Always extract any remaining <fate_ui> / :::wechat / :::system / :::bank / etc. blocks when !showRawTags
+  // Always extract any remaining genuine <fate_ui> / :::wechat / :::system / :::bank blocks when !showRawTags
+  // (with forKinhGioi protection so <span class="lkp-prose-on">, Chương X:, and Kính Giới widgets are never stripped)
   const fateBlocks: LkpFateBlockList[] = [...preExtractedFateBlocks];
   {
     const extra = extractFateUiPlaceholdersForLkp(
@@ -6522,7 +6567,7 @@ function compileLkpDisplayHtml(
           el,
           query,
           charMatcher,
-          useArkDefaultUI,
+          effectiveUseArkDefaultUI,
         );
       }
     }
@@ -6552,7 +6597,7 @@ function compileLkpDisplayHtml(
     root,
     query,
     charMatcher,
-    useArkDefaultUI,
+    effectiveUseArkDefaultUI,
   );
   wrapKinhGioiProseRegion(doc, root, activeBookSkin);
 
@@ -9980,12 +10025,32 @@ export const ChatMessage = memo(function ChatMessage({
   );
   const [olderTurnFullRender, setOlderTurnFullRender] = useState(false);
 
+  const stRegexVersion = useSyncExternalStore(
+    subscribeSillyTavernRegexRules,
+    getSillyTavernRegexVersion,
+    getSillyTavernRegexVersion,
+  );
+  const tavernVarsVersion = useSyncExternalStore(
+    subscribeTavernHelperVars,
+    getTavernHelperVarsVersion,
+    getTavernHelperVarsVersion,
+  );
+  const [cardVarRefreshTick, setCardVarRefreshTick] = useState(0);
+
+  const isKinhGioiPresetActive = useMemo(
+    () => hasActiveLkpDisplayRegexRules(),
+    [stRegexVersion],
+  );
+
+  // When Kính Giới V2.1 preset is active and "Thẻ thô" is off, ALWAYS run full rich rendering
+  // (never downgrade to Ark lightweight plain-prose mode on mobile/older pages)
   const isFullRichRender =
     isRecentFullTurn ||
     olderTurnFullRender ||
     isEditingAi ||
     isStreamingCurrentPage ||
-    showRawTags;
+    showRawTags ||
+    isKinhGioiPresetActive;
 
   useEffect(() => {
     setOlderTurnFullRender(false);
@@ -10023,18 +10088,6 @@ export const ChatMessage = memo(function ChatMessage({
   useEffect(() => {
     ensureSmartThemeRootVars();
   }, []);
-
-  const stRegexVersion = useSyncExternalStore(
-    subscribeSillyTavernRegexRules,
-    getSillyTavernRegexVersion,
-    getSillyTavernRegexVersion,
-  );
-  const tavernVarsVersion = useSyncExternalStore(
-    subscribeTavernHelperVars,
-    getTavernHelperVarsVersion,
-    getTavernHelperVarsVersion,
-  );
-  const [cardVarRefreshTick, setCardVarRefreshTick] = useState(0);
 
   const hasVarDependentCardContent = useMemo(() => {
     const raw = `${parsedAi.mainText || ''}\n${turn.assistant || ''}`;
@@ -10203,10 +10256,9 @@ export const ChatMessage = memo(function ChatMessage({
     cardRegexRules,
   ]);
 
-  // Detect Kính Giới V2.1 (lkp-*) HTML/CSS produced by SillyTavern Regex
-  // Extract legacy [Thế giới song song] & ALL Ark Lite FateUI cards (WeChat, Bank, News, Dashboard, etc.)
-  // BEFORE running ST Regex so quotes inside cards are never altered, while compiling prose through
-  // Ark Lite's full block renderer (World HUDs, System Notices, Tables, Mind Cards, Clickable Characters)
+  // Detect Kính Giới V2.1 (lkp-*) HTML/CSS produced by SillyTavern Regex.
+  // When Kính Giới Preset is active (and "Thẻ thô" is off), ALWAYS prioritize Kính Giới's Regex/CSS
+  // renderer over Ark's legacy side-panel/default-UI widgets, while safely shielding genuine <fate_ui> cards.
   const lkpRendered = useMemo<
     (LkpCompiledDisplayResult & { legacyParallelWorldText: string }) | null
   >(() => {
@@ -10214,11 +10266,12 @@ export const ChatMessage = memo(function ChatMessage({
     let candidate = '';
     let preExtractedFateBlocks: LkpFateBlockList[] = [];
     let legacyParallelWorldText = '';
-    if (turn.assistant && hasActiveLkpDisplayRegexRules()) {
+    const disableLegacyArkSidePanels = isKinhGioiPresetActive || !useArkDefaultUI;
+    if (turn.assistant && isKinhGioiPresetActive) {
       const fullClean = stripArkInternalTagsForLkp(turn.assistant);
       const legacyExtracted = extractCollapsibleSidePanels(
         fullClean,
-        !useArkDefaultUI,
+        disableLegacyArkSidePanels,
       );
       const extracted = extractFateUiPlaceholdersForLkp(
         legacyExtracted.proseText,
@@ -10232,6 +10285,17 @@ export const ChatMessage = memo(function ChatMessage({
         candidate = fromFull;
         preExtractedFateBlocks = extracted.fateBlocks;
         legacyParallelWorldText = legacyExtracted.parallelWorldText;
+      } else if (extracted.fateBlocks.length > 0) {
+        // Retry directly on raw clean text in case a Kính Giới regex rule spans across a <fate_ui> boundary
+        const directFromFull = applySillyTavernRegexRules(fullClean, 'display');
+        if (
+          hasLkpHtmlMarkup(directFromFull) ||
+          hasRichCardHtmlMarkup(directFromFull)
+        ) {
+          candidate = directFromFull;
+          preExtractedFateBlocks = [];
+          legacyParallelWorldText = '';
+        }
       }
     }
     if (
@@ -10241,7 +10305,7 @@ export const ChatMessage = memo(function ChatMessage({
     ) {
       const legacyFromParsed = extractCollapsibleSidePanels(
         parsedAi.mainText || '',
-        !useArkDefaultUI,
+        disableLegacyArkSidePanels,
       );
       const extractedFromParsed = extractFateUiPlaceholdersForLkp(
         legacyFromParsed.proseText,
@@ -10261,7 +10325,7 @@ export const ChatMessage = memo(function ChatMessage({
       if (!candidate) {
         const legacyFromFiltered = extractCollapsibleSidePanels(
           regexFilteredMainText,
-          !useArkDefaultUI,
+          disableLegacyArkSidePanels,
         );
         candidate = legacyFromFiltered.proseText;
         legacyParallelWorldText = legacyFromFiltered.parallelWorldText;
@@ -10276,11 +10340,11 @@ export const ChatMessage = memo(function ChatMessage({
       charMatcher,
       isSillyTavernCard,
       activeBookSkin,
-      useArkDefaultUI,
+      isKinhGioiPresetActive ? false : useArkDefaultUI,
     );
     return {
       ...compiled,
-      legacyParallelWorldText,
+      legacyParallelWorldText: isKinhGioiPresetActive ? '' : legacyParallelWorldText,
     };
   }, [
     showRawTags,
@@ -10289,6 +10353,7 @@ export const ChatMessage = memo(function ChatMessage({
     parsedAi.mainText,
     turn.assistant,
     stRegexVersion,
+    isKinhGioiPresetActive,
     trimmedQuery,
     charMatcher,
     isStreamingCurrentPage,
@@ -10374,15 +10439,22 @@ export const ChatMessage = memo(function ChatMessage({
       lkpRendered
         ? {
             proseText: '',
-            parallelWorldText: useArkDefaultUI
-              ? lkpRendered.legacyParallelWorldText
-              : '',
+            parallelWorldText:
+              !isKinhGioiPresetActive && useArkDefaultUI
+                ? lkpRendered.legacyParallelWorldText
+                : '',
           }
         : extractCollapsibleSidePanels(
             regexFilteredMainText,
             showRawTags || !useArkDefaultUI,
           ),
-    [lkpRendered, regexFilteredMainText, showRawTags, useArkDefaultUI],
+    [
+      lkpRendered,
+      isKinhGioiPresetActive,
+      regexFilteredMainText,
+      showRawTags,
+      useArkDefaultUI,
+    ],
   );
 
   const handleDelegatedProseClick = useCallback(
@@ -10781,11 +10853,13 @@ export const ChatMessage = memo(function ChatMessage({
       isFullRichRender &&
       !showRawTags &&
       !isEditingAi &&
+      !lkpRendered &&
       hasFateUiMarkup(sidePanels.proseText),
     [
       isFullRichRender,
       showRawTags,
       isEditingAi,
+      lkpRendered,
       sidePanels.proseText,
     ],
   );
@@ -11482,7 +11556,7 @@ export const ChatMessage = memo(function ChatMessage({
                       })}
                     <div
                       ref={lkpRootRef}
-                      className="lkp-render-root min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[15.5px] sm:text-[16px] leading-[1.8] text-slate-200/95 selection:bg-sky-400/25"
+                      className="lkp-render-root min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[15.5px] sm:text-[16px] leading-[1.8] selection:bg-sky-400/25"
                       onClick={handleDelegatedProseClick}
                       onSubmit={(e) => e.preventDefault()}
                       dangerouslySetInnerHTML={{ __html: lkpRendered.html }}

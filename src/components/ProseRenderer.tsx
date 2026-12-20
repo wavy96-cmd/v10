@@ -1,4 +1,12 @@
-import React, { memo, useMemo, useState } from 'react';
+import React, {
+  memo,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { createPortal } from 'react-dom';
 import { BookOpen, ChevronDown, ChevronUp, Globe, Sparkles } from 'lucide-react';
 import {
   extractSpeakerPrefixFromLine,
@@ -11,7 +19,20 @@ import {
   stripHiddenMvuTags,
   stripHiddenSceneAuditTags,
 } from '../utils/saveParser';
+import {
+  applySillyTavernRegexRules,
+  getEffectiveKinhGioiBookSkin,
+  getSillyTavernRegexVersion,
+  hasActiveLkpDisplayRegexRules,
+  hasLkpHtmlMarkup,
+  subscribeSillyTavernRegexRules,
+  type KinhGioiSkinId,
+} from '../utils/sillyTavernPreset';
 import { CharacterNameBadge } from './CharacterNameBadge';
+import {
+  compileLkpDisplayHtml,
+  extractFateUiPlaceholdersForLkp,
+} from './ChatMessage';
 import { FateUiBlock } from './FateUiBlock';
 import {
   FateUiRenderer,
@@ -2045,17 +2066,120 @@ export const ProseRenderer = memo(function ProseRenderer({
   middleSlot,
   endingSlot,
 }: ProseRendererProps) {
+  const stRegexVersion = useSyncExternalStore(
+    subscribeSillyTavernRegexRules,
+    getSillyTavernRegexVersion,
+    getSillyTavernRegexVersion,
+  );
+  const isKinhGioiPresetActive = useMemo(
+    () => hasActiveLkpDisplayRegexRules(),
+    [stRegexVersion],
+  );
+  const activeBookSkin = useMemo<KinhGioiSkinId>(
+    () => getEffectiveKinhGioiBookSkin(),
+    [stRegexVersion],
+  );
+
+  // When Kính Giới V2.1 preset is active and "Thẻ thô" is off, ALWAYS prioritize Kính Giới Regex/CSS output
+  // instead of falling back to Ark's legacy React cards
+  const kinhGioiCompiled = useMemo(() => {
+    if (showRawTags || !isKinhGioiPresetActive || !text) return null;
+    const extracted = extractFateUiPlaceholdersForLkp(text, 0);
+    const applied = applySillyTavernRegexRules(
+      extracted.textWithTokens,
+      'display',
+    );
+    const hasKinhGioiStyle =
+      /<style\b[^>]*>[\s\S]*?(?:\blkp-|\.mes_text\b)[\s\S]*?<\/style\s*>/i.test(
+        applied,
+      );
+    let candidate = '';
+    let preFateBlocks = extracted.fateBlocks;
+    if (hasLkpHtmlMarkup(applied) || hasKinhGioiStyle) {
+      candidate = applied;
+    } else if (extracted.fateBlocks.length > 0) {
+      const directApplied = applySillyTavernRegexRules(text, 'display');
+      if (
+        hasLkpHtmlMarkup(directApplied) ||
+        /<style\b[^>]*>[\s\S]*?(?:\blkp-|\.mes_text\b)[\s\S]*?<\/style\s*>/i.test(
+          directApplied,
+        )
+      ) {
+        candidate = directApplied;
+        preFateBlocks = [];
+      }
+    }
+    if (!candidate) return null;
+    return compileLkpDisplayHtml(
+      candidate,
+      highlightQuery || '',
+      !isStreaming,
+      preFateBlocks,
+      undefined,
+      false,
+      activeBookSkin,
+      false,
+    );
+  }, [
+    showRawTags,
+    isKinhGioiPresetActive,
+    text,
+    highlightQuery,
+    isStreaming,
+    activeBookSkin,
+    stRegexVersion,
+  ]);
+
+  const lkpRootRef = useRef<HTMLDivElement | null>(null);
+  const [lkpFatePortals, setLkpFatePortals] = useState<{
+    html: string;
+    slots: Array<{ index: number; el: HTMLElement }>;
+  }>({ html: '', slots: [] });
+
+  useLayoutEffect(() => {
+    if (
+      !kinhGioiCompiled ||
+      kinhGioiCompiled.fateBlocks.length === 0 ||
+      !lkpRootRef.current
+    ) {
+      setLkpFatePortals((prev) =>
+        prev.slots.length === 0 && prev.html === ''
+          ? prev
+          : { html: '', slots: [] },
+      );
+      return;
+    }
+    const slotEls = Array.from(
+      lkpRootRef.current.querySelectorAll<HTMLElement>('[data-ark-fate-slot]'),
+    );
+    const slots: Array<{ index: number; el: HTMLElement }> = [];
+    for (const el of slotEls) {
+      const idx = Number(el.getAttribute('data-ark-fate-slot'));
+      if (
+        Number.isInteger(idx) &&
+        idx >= 0 &&
+        idx < kinhGioiCompiled.fateBlocks.length
+      ) {
+        slots.push({ index: idx, el });
+      }
+    }
+    setLkpFatePortals({ html: kinhGioiCompiled.html, slots });
+  }, [kinhGioiCompiled]);
+
   const blocks = useMemo<ProseBlock[]>(
     () =>
-      parseProseBlocks(
-        text,
-        isStreaming,
-        prevFootballOvr,
-        knownFootballOvr,
-        showRawTags,
-        useArkDefaultUI,
-      ),
+      kinhGioiCompiled
+        ? []
+        : parseProseBlocks(
+            text,
+            isStreaming,
+            prevFootballOvr,
+            knownFootballOvr,
+            showRawTags,
+            useArkDefaultUI,
+          ),
     [
+      kinhGioiCompiled,
       text,
       isStreaming,
       prevFootballOvr,
@@ -2094,6 +2218,31 @@ export const ProseRenderer = memo(function ProseRenderer({
     return bestIdx;
   }, [blocks]);
 
+  if (kinhGioiCompiled) {
+    return (
+      <div className="min-w-0 max-w-full space-y-3.5">
+        {openingSlot}
+        {lkpFatePortals.html === kinhGioiCompiled.html &&
+          lkpFatePortals.slots.map(({ index, el }) => {
+            const fateBlks = kinhGioiCompiled.fateBlocks[index];
+            if (!fateBlks || !el || !el.isConnected) return null;
+            return createPortal(
+              <FateUiRenderer blocks={fateBlks} />,
+              el,
+              `prose_lkp_fate_${index}`,
+            );
+          })}
+        <div
+          ref={lkpRootRef}
+          className="lkp-render-root min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[15.5px] sm:text-[16px] leading-[1.8] selection:bg-sky-400/25"
+          dangerouslySetInnerHTML={{ __html: kinhGioiCompiled.html }}
+        />
+        {middleSlot}
+        {endingSlot}
+      </div>
+    );
+  }
+
   if (!blocks.length) {
     return (
       <div className="min-w-0 max-w-full space-y-3.5">
@@ -2119,9 +2268,18 @@ export const ProseRenderer = memo(function ProseRenderer({
 
   return (
     <div
-      className={`min-w-0 max-w-full space-y-3.5 text-[15.5px] leading-[1.8] tracking-[0.006em] transition-opacity duration-700 ease-out ${
+      className={`${
+        !showRawTags && activeBookSkin !== 'kinh_uyen'
+          ? 'ark-kg-prose-frame mes_text '
+          : ''
+      }min-w-0 max-w-full space-y-3.5 text-[15.5px] leading-[1.8] tracking-[0.006em] transition-opacity duration-700 ease-out ${
         isStreaming ? 'opacity-[0.88]' : 'opacity-100'
       }`}
+      data-kg-skin={
+        !showRawTags && activeBookSkin !== 'kinh_uyen'
+          ? activeBookSkin
+          : undefined
+      }
     >
       {openingSlot}
       {blocks.map((block, idx) => (
