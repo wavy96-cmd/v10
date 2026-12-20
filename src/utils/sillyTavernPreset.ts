@@ -3040,6 +3040,57 @@ interface StoredTavernHelperScriptsRecord {
   scripts: TavernHelperScriptItem[];
 }
 
+export interface TavernHelperOrderedPromptRoleMessage {
+  role?: 'system' | 'user' | 'assistant' | string;
+  content?: string;
+}
+
+export interface TavernHelperInjectPrompt {
+  id?: string;
+  role?: 'system' | 'user' | 'assistant' | string;
+  content?: string;
+  position?: string;
+  depth?: number;
+  should_scan?: boolean;
+}
+
+export interface TavernHelperGenerateRawOptions {
+  user_input?: string;
+  prompt?: string;
+  system_prompt?: string;
+  ordered_prompts?: Array<string | TavernHelperOrderedPromptRoleMessage>;
+  injects?: TavernHelperInjectPrompt[];
+  should_stream?: boolean;
+  max_chat_history?: 'all' | number;
+  max_tokens?: number;
+  maxTokens?: number;
+  generation_id?: string;
+  custom_api?: {
+    apiurl?: string;
+    key?: string;
+    model?: string;
+    source?: string;
+    max_tokens?: number;
+    temperature?: number;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+export interface ArkTavernGenerateRawRequest {
+  promptText: string;
+  systemPrompt?: string;
+  maxTokens?: number;
+  shouldStream?: boolean;
+  rawOptions?: string | TavernHelperGenerateRawOptions;
+}
+
+export interface ArkTavernGenerateRawResult {
+  ok: boolean;
+  text: string;
+  error?: string;
+}
+
 export interface ArkTavernContextSnapshot {
   turns: Array<{
     user?: string;
@@ -3062,6 +3113,9 @@ export interface ArkTavernContextSnapshot {
     | 'activeSillyTavernPresetId'
   > | null;
   onNotify?: (msg: string, type?: 'info' | 'err') => void;
+  onGenerateRaw?: (
+    req: ArkTavernGenerateRawRequest,
+  ) => Promise<ArkTavernGenerateRawResult | string>;
 }
 
 let cachedTavernHelperScripts: TavernHelperScriptItem[] | null = null;
@@ -3932,6 +3986,12 @@ interface ArkWindowExtensions extends Window {
   getLoadedPresetName?: () => string;
   getPresetNames?: () => string[];
   triggerSlash?: (cmd: string) => Promise<string>;
+  generateRaw?: (
+    options?: string | TavernHelperGenerateRawOptions,
+  ) => Promise<string>;
+  generate?: (
+    options?: string | TavernHelperGenerateRawOptions,
+  ) => Promise<string>;
   st_echo?: (level: string, text: string) => void;
   toastr?: {
     info: (msg: string, title?: string) => void;
@@ -6500,6 +6560,277 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
     }
   };
 
+  const generateRaw = async (
+    options?: string | TavernHelperGenerateRawOptions,
+  ): Promise<string> => {
+    try {
+      const snap = liveArkContextProvider?.();
+      const substitute = (text: string): string => {
+        try {
+          return String(getContext().substituteParams(text) ?? text);
+        } catch {
+          return text;
+        }
+      };
+
+      const systemParts: string[] = [];
+      const promptParts: string[] = [];
+      let shouldStream = false;
+      let maxTokens = 4096;
+
+      if (typeof options === 'string') {
+        const clean = substitute(options).trim();
+        if (clean) promptParts.push(clean);
+      } else if (options && typeof options === 'object') {
+        shouldStream = Boolean(options.should_stream);
+        const rawMaxTok =
+          options.max_tokens ??
+          options.maxTokens ??
+          options.custom_api?.max_tokens;
+        if (typeof rawMaxTok === 'number' && Number.isFinite(rawMaxTok) && rawMaxTok > 0) {
+          maxTokens = Math.max(256, Math.min(16384, Math.round(rawMaxTok)));
+        }
+
+        if (typeof options.system_prompt === 'string' && options.system_prompt.trim()) {
+          systemParts.push(substitute(options.system_prompt.trim()));
+        }
+
+        const directUserInput =
+          typeof options.user_input === 'string' && options.user_input.trim()
+            ? substitute(options.user_input.trim())
+            : typeof options.prompt === 'string' && options.prompt.trim()
+              ? substitute(options.prompt.trim())
+              : '';
+        let userInputConsumed = false;
+
+        if (Array.isArray(options.ordered_prompts)) {
+          const histLimitRaw = options.max_chat_history;
+          const maxHistMessages =
+            histLimitRaw === 'all'
+              ? 40
+              : typeof histLimitRaw === 'number' && Number.isFinite(histLimitRaw)
+                ? Math.max(0, Math.min(40, Math.round(histLimitRaw)))
+                : 16;
+
+          for (const item of options.ordered_prompts) {
+            if (typeof item === 'string') {
+              const token = item.trim();
+              if (!token) continue;
+              const lower = token.toLowerCase();
+              if (lower === 'chat_history') {
+                if (maxHistMessages > 0) {
+                  const entries = buildChatEntries().out.slice(-maxHistMessages);
+                  const histLines: string[] = [];
+                  let totalChars = 0;
+                  for (const entry of entries) {
+                    const mes = String(entry.mes || '').trim();
+                    if (!mes) continue;
+                    const speaker = entry.is_user
+                      ? String(entry.name || snap?.playerName || 'User')
+                      : String(entry.name || snap?.charName || 'Assistant');
+                    const line = `[${speaker}]: ${mes}`;
+                    if (totalChars + line.length > 18000 && histLines.length > 0) {
+                      break;
+                    }
+                    histLines.push(line);
+                    totalChars += line.length;
+                  }
+                  if (histLines.length > 0) {
+                    promptParts.push(
+                      `[Lịch sử hội thoại gần nhất]\n${histLines.join('\n\n')}`,
+                    );
+                  }
+                }
+              } else if (lower === 'user_input') {
+                if (directUserInput) {
+                  promptParts.push(directUserInput);
+                  userInputConsumed = true;
+                }
+              } else if (
+                lower === 'persona_description' ||
+                lower === 'char_description'
+              ) {
+                const desc = (snap?.personaDescription || '').trim();
+                if (desc) {
+                  systemParts.push(substitute(desc));
+                }
+              } else if (
+                lower === 'world_info_before' ||
+                lower === 'world_info_after' ||
+                lower === 'char_personality' ||
+                lower === 'scenario' ||
+                lower === 'dialogue_examples'
+              ) {
+                // Built-in TavernHelper slot placeholders; skip cleanly when empty
+              } else {
+                promptParts.push(substitute(token));
+              }
+            } else if (item && typeof item === 'object') {
+              const role = String(item.role || 'user').trim().toLowerCase();
+              const content =
+                typeof item.content === 'string'
+                  ? substitute(item.content).trim()
+                  : '';
+              if (!content) continue;
+              if (role === 'system') {
+                systemParts.push(content);
+              } else if (role === 'assistant') {
+                promptParts.push(`[Assistant]:\n${content}`);
+              } else {
+                promptParts.push(content);
+              }
+            }
+          }
+        }
+
+        if (Array.isArray(options.injects)) {
+          for (const inj of options.injects) {
+            if (!inj || typeof inj !== 'object') continue;
+            const content =
+              typeof inj.content === 'string'
+                ? substitute(inj.content).trim()
+                : '';
+            if (!content) continue;
+            const role = String(inj.role || 'system').trim().toLowerCase();
+            if (role === 'system') {
+              systemParts.push(content);
+            } else {
+              promptParts.push(content);
+            }
+          }
+        }
+
+        if (directUserInput && !userInputConsumed) {
+          promptParts.push(directUserInput);
+        }
+      }
+
+      const systemPrompt = systemParts.join('\n\n').trim();
+      const promptText = (
+        promptParts.join('\n\n').trim() || systemPrompt
+      ).trim();
+
+      if (!promptText) {
+        const msg =
+          'Lỗi TavernHelper.generateRaw: Thiếu nội dung prompt đầu vào.';
+        showMainWindowToast('warning', msg, 'TavernHelper');
+        return msg;
+      }
+
+      if (!snap || typeof snap.onGenerateRaw !== 'function') {
+        const msg =
+          'Lỗi TavernHelper.generateRaw: Chưa kết nối được với API của Ark Lite. Vui lòng kiểm tra cấu hình API trong mục Cấu hình.';
+        showMainWindowToast('error', msg, 'TavernHelper');
+        return msg;
+      }
+
+      const genId =
+        options &&
+        typeof options === 'object' &&
+        typeof options.generation_id === 'string' &&
+        options.generation_id.trim()
+          ? options.generation_id.trim()
+          : `gr_${Date.now()}`;
+
+      if (shouldStream) {
+        try {
+          void eventEmit(STANDARD_TAVERN_EVENTS.GENERATION_STARTED, genId);
+        } catch {
+          // Ignore listener failures
+        }
+      }
+
+      const timeoutMs = 125_000;
+      const result = await new Promise<ArkTavernGenerateRawResult | string>(
+        (resolve) => {
+          let settled = false;
+          const timer = window.setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            resolve({
+              ok: false,
+              text: '',
+              error:
+                'Quá thời gian chờ phản hồi từ API Ark Lite (timeout). Vui lòng thử lại.',
+            });
+          }, timeoutMs);
+
+          Promise.resolve(
+            snap.onGenerateRaw!({
+              promptText,
+              systemPrompt:
+                promptParts.length > 0 && systemPrompt
+                  ? systemPrompt
+                  : undefined,
+              maxTokens,
+              shouldStream,
+              rawOptions: options,
+            }),
+          )
+            .then((res) => {
+              if (settled) return;
+              settled = true;
+              window.clearTimeout(timer);
+              resolve(res);
+            })
+            .catch((err) => {
+              if (settled) return;
+              settled = true;
+              window.clearTimeout(timer);
+              resolve({
+                ok: false,
+                text: '',
+                error:
+                  err instanceof Error && err.message
+                    ? err.message
+                    : String(err || 'Lỗi gọi API không xác định.'),
+              });
+            });
+        },
+      );
+
+      let finalText = '';
+      if (typeof result === 'string') {
+        finalText = result.trim();
+      } else if (result && result.ok && typeof result.text === 'string' && result.text.trim()) {
+        finalText = result.text.trim();
+      } else {
+        const errDetail =
+          (result && typeof result === 'object' && result.error) ||
+          'Không nhận được nội dung phản hồi từ API đang cấu hình trong Ark Lite.';
+        const errMsg = errDetail.startsWith('Lỗi')
+          ? errDetail
+          : `Lỗi TavernHelper.generateRaw: ${errDetail}`;
+        showMainWindowToast('error', errMsg, 'TavernHelper');
+        return errMsg;
+      }
+
+      if (shouldStream && finalText) {
+        try {
+          void eventEmit(
+            STANDARD_TAVERN_EVENTS.STREAM_TOKEN_RECEIVED,
+            finalText,
+            genId,
+          );
+          void eventEmit(STANDARD_TAVERN_EVENTS.GENERATION_ENDED, finalText, genId);
+        } catch {
+          // Ignore listener failures
+        }
+      }
+
+      return finalText;
+    } catch (err) {
+      const errDetail =
+        err instanceof Error && err.message
+          ? err.message
+          : String(err || 'Lỗi thực thi không xác định.');
+      const errMsg = `Lỗi TavernHelper.generateRaw: ${errDetail}`;
+      console.warn('[TavernHelper.generateRaw]', err);
+      showMainWindowToast('error', errMsg, 'TavernHelper');
+      return errMsg;
+    }
+  };
+
   if (!winRecord.getTavernHelperVersion) {
     winRecord.getTavernHelperVersion = getTavernHelperVersion;
   }
@@ -6511,6 +6842,10 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
   }
   if (!winRecord.waitGlobalInitialized) {
     winRecord.waitGlobalInitialized = () => Promise.resolve();
+  }
+  winRecord.generateRaw = generateRaw;
+  if (!winRecord.generate) {
+    winRecord.generate = generateRaw;
   }
 
   win.TavernHelper = {
@@ -6550,6 +6885,8 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
     getLastMessageId,
     triggerSlash,
     triggerSlashWithResult: triggerSlash,
+    generate: generateRaw,
+    generateRaw,
     st_echo: stEcho,
     eventOn,
     eventOnce,
@@ -6628,6 +6965,8 @@ export function ensureSillyTavernMainWindowPolyfills(): void {
       triggerSlash,
       slash: triggerSlash,
       exec: triggerSlash,
+      generate: generateRaw,
+      generateRaw,
       on: eventOn,
       once: eventOnce,
       off: eventRemoveListener,
@@ -7508,12 +7847,401 @@ function isKnownFloatingWidgetElement(el: HTMLElement): boolean {
   });
 }
 
+const FLOATING_SCRIPT_PANEL_HINT_RE =
+  /(?:modal|panel|overlay|popup|drawer|dialog|setting|config|preset|ntr|dashboard|window|sheet|menu|control)/i;
+
+const FLOATING_SCRIPT_HIDDEN_CLASS_RE =
+  /(?:^|[\s_-])(?:hidden|closed|hide|inactive|invisible)(?:$|[\s_-])/i;
+
+const FLOATING_SCRIPT_SCROLL_STYLE_ID = 'ark-floating-script-scroll-guard';
+
+function ensureFloatingScriptScrollGuardStyle(): void {
+  if (typeof document === 'undefined' || !document.head) return;
+  let style = document.getElementById(
+    FLOATING_SCRIPT_SCROLL_STYLE_ID,
+  ) as HTMLStyleElement | null;
+  if (!style) {
+    style = document.createElement('style');
+    style.id = FLOATING_SCRIPT_SCROLL_STYLE_ID;
+    document.head.appendChild(style);
+  }
+  style.textContent = `
+[data-ark-script-passthrough="1"]:not(#root) {
+  pointer-events: none !important;
+}
+[data-ark-script-control="1"]:not(#root):not([hidden]):not([aria-hidden="true"]) {
+  pointer-events: auto !important;
+}
+[data-ark-script-panel="1"]:not(#root):not([hidden]):not([aria-hidden="true"]) {
+  max-height: 85vh !important;
+  max-height: 85dvh !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  overscroll-behavior: contain !important;
+  -webkit-overflow-scrolling: touch !important;
+  pointer-events: auto !important;
+}
+[data-ark-script-scroll="1"]:not(#root):not([hidden]):not([aria-hidden="true"]) {
+  min-height: 0 !important;
+  max-height: 85vh !important;
+  max-height: 85dvh !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain !important;
+  -webkit-overflow-scrolling: touch !important;
+  pointer-events: auto !important;
+}
+`;
+}
+
+function parseCssColorAlpha(colorStr: string): number {
+  const raw = (colorStr || '').trim().toLowerCase();
+  if (!raw || raw === 'transparent' || raw === 'none') return 0;
+  const rgbaMatch = raw.match(
+    /^rgba?\(\s*[\d.]+[\s,]+[\d.]+[\s,]+[\d.]+(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/,
+  );
+  if (rgbaMatch) {
+    if (rgbaMatch[1] === undefined) return 1;
+    const rawAlpha = rgbaMatch[1];
+    const parsed = rawAlpha.endsWith('%')
+      ? parseFloat(rawAlpha) / 100
+      : parseFloat(rawAlpha);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 1;
+}
+
+function hasVisibleSurfaceBackground(cs: CSSStyleDeclaration): boolean {
+  if (cs.backgroundImage && cs.backgroundImage !== 'none') return true;
+  if (parseCssColorAlpha(cs.backgroundColor) > 0.05) return true;
+  return false;
+}
+
+function hasVisiblePanelChrome(cs: CSSStyleDeclaration): boolean {
+  if (hasVisibleSurfaceBackground(cs)) return true;
+  if (cs.boxShadow && cs.boxShadow !== 'none') return true;
+  const borderWidth =
+    (parseFloat(cs.borderTopWidth || '0') || 0) +
+    (parseFloat(cs.borderBottomWidth || '0') || 0) +
+    (parseFloat(cs.borderLeftWidth || '0') || 0) +
+    (parseFloat(cs.borderRightWidth || '0') || 0);
+  if (borderWidth > 0 && parseCssColorAlpha(cs.borderTopColor || '') > 0.05) {
+    return true;
+  }
+  return false;
+}
+
+function isFullscreenTransparentWrapper(
+  el: HTMLElement,
+  cs: CSSStyleDeclaration,
+  rect: DOMRect,
+): boolean {
+  const vw = Math.max(window.innerWidth || 320, 240);
+  const vh = Math.max(window.innerHeight || 480, 240);
+  const isFullscreen = rect.width >= vw * 0.95 && rect.height >= vh * 0.95;
+  if (!isFullscreen) return false;
+  if (el.tagName === 'DIALOG') return false;
+  return !hasVisibleSurfaceBackground(cs);
+}
+
+function isElementVisiblyShownInViewport(
+  el: HTMLElement,
+  cs: CSSStyleDeclaration,
+  rect: DOMRect,
+): boolean {
+  if (!el.isConnected) return false;
+  if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') {
+    return false;
+  }
+  if (
+    cs.display === 'none' ||
+    cs.visibility === 'hidden' ||
+    cs.visibility === 'collapse'
+  ) {
+    return false;
+  }
+  const opacity = parseFloat(cs.opacity || '1');
+  if (Number.isFinite(opacity) && opacity <= 0.05) return false;
+  if (el.style.pointerEvents === 'none') return false;
+  const cls = typeof el.className === 'string' ? el.className : '';
+  if (cls && FLOATING_SCRIPT_HIDDEN_CLASS_RE.test(cls)) return false;
+
+  const vw = Math.max(window.innerWidth || 320, 240);
+  const vh = Math.max(window.innerHeight || 480, 240);
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  if (
+    rect.right <= 2 ||
+    rect.left >= vw - 2 ||
+    rect.bottom <= 2 ||
+    rect.top >= vh - 2
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function clearScriptScrollMarks(el: HTMLElement, includeDescendants = false): void {
+  if (el.dataset.arkScriptPanel) delete el.dataset.arkScriptPanel;
+  if (el.dataset.arkScriptScroll) delete el.dataset.arkScriptScroll;
+  if (el.dataset.arkScriptControl) delete el.dataset.arkScriptControl;
+  if (el.dataset.arkScriptPassthrough) delete el.dataset.arkScriptPassthrough;
+  if (includeDescendants) {
+    el.querySelectorAll<HTMLElement>(
+      '[data-ark-script-panel="1"], [data-ark-script-scroll="1"], [data-ark-script-control="1"], [data-ark-script-passthrough="1"]',
+    ).forEach((desc) => {
+      delete desc.dataset.arkScriptPanel;
+      delete desc.dataset.arkScriptScroll;
+      delete desc.dataset.arkScriptControl;
+      delete desc.dataset.arkScriptPassthrough;
+    });
+  }
+}
+
+function isScrollableOrPanelScriptElement(el: HTMLElement): boolean {
+  if (!(el instanceof HTMLElement) || !el.isConnected) return false;
+  if (
+    el === document.body ||
+    el === document.documentElement ||
+    el.id === 'root' ||
+    el.closest('#root')
+  ) {
+    return false;
+  }
+  if (el.id === 'ark-st-toastr-root') return false;
+  const tag = el.tagName;
+  if (
+    tag === 'SCRIPT' ||
+    tag === 'STYLE' ||
+    tag === 'LINK' ||
+    tag === 'META' ||
+    tag === 'NOSCRIPT'
+  ) {
+    return false;
+  }
+  const cs = window.getComputedStyle(el);
+  const rect = el.getBoundingClientRect();
+  if (!isElementVisiblyShownInViewport(el, cs, rect)) return false;
+  if (isFullscreenTransparentWrapper(el, cs, rect)) return false;
+  if (rect.width < 200 || rect.height < 160) return false;
+  if (!hasVisiblePanelChrome(cs)) return false;
+
+  // Respect script-managed pointer-events: none when not already marked by us
+  if (el.dataset.arkScriptPanel !== '1' && cs.pointerEvents === 'none') {
+    return false;
+  }
+
+  const vw = Math.max(window.innerWidth || 320, 240);
+  const vh = Math.max(window.innerHeight || 480, 240);
+  const isFullscreenOpaque = rect.width >= vw * 0.95 && rect.height >= vh * 0.95;
+  if (isFullscreenOpaque && tag !== 'DIALOG') {
+    // Fullscreen dimmed backdrop hosting an inner modal is NOT itself the panel
+    const hasInnerDialogChild = Array.from(el.children).some((c) => {
+      if (!(c instanceof HTMLElement)) return false;
+      const ccs = window.getComputedStyle(c);
+      const cr = c.getBoundingClientRect();
+      return (
+        isElementVisiblyShownInViewport(c, ccs, cr) &&
+        cr.width >= 200 &&
+        cr.height >= 160 &&
+        cr.width < vw * 0.95 &&
+        hasVisiblePanelChrome(ccs)
+      );
+    });
+    if (hasInnerDialogChild) return false;
+  }
+
+  const idAndClass = `${el.id || ''} ${typeof el.className === 'string' ? el.className : ''}`;
+  if (el.dataset.arkScriptPanel === '1') return true;
+  if (rect.width > 320 || rect.height > 240) return true;
+  if (el.scrollHeight > el.clientHeight + 8 && rect.height >= 160) return true;
+  if (FLOATING_SCRIPT_PANEL_HINT_RE.test(idAndClass) && rect.height >= 160) {
+    return true;
+  }
+  return false;
+}
+
+function markInnerScrollBodyIfFlexColumn(panel: HTMLElement): void {
+  try {
+    const cs = window.getComputedStyle(panel);
+    if (cs.display !== 'flex' || !cs.flexDirection.startsWith('column')) return;
+    const children = Array.from(panel.children).filter(
+      (c): c is HTMLElement => c instanceof HTMLElement,
+    );
+    if (children.length < 2) return;
+    let bestChild: HTMLElement | null = null;
+    let bestScore = 0;
+    for (const child of children) {
+      const ccs = window.getComputedStyle(child);
+      if (ccs.display === 'none' || ccs.visibility === 'hidden') continue;
+      const cls = `${child.id || ''} ${typeof child.className === 'string' ? child.className : ''}`;
+      const isBodyHint = /(?:body|content|scroll|main|list|form|tab|panel)/i.test(
+        cls,
+      );
+      const score =
+        (child.scrollHeight > child.clientHeight + 4 ? 1000 : 0) +
+        (isBodyHint ? 500 : 0) +
+        child.scrollHeight;
+      if (score > bestScore && child.scrollHeight >= 100) {
+        bestScore = score;
+        bestChild = child;
+      }
+    }
+    if (bestChild) {
+      bestChild.dataset.arkScriptScroll = '1';
+    }
+  } catch {
+    // Ignore computed style failures
+  }
+}
+
+function ensureFloatingScriptPanelScrollable(el: HTMLElement): void {
+  if (!(el instanceof HTMLElement) || !el.isConnected) return;
+  if (
+    el === document.body ||
+    el === document.documentElement ||
+    el.id === 'root' ||
+    el.closest('#root')
+  ) {
+    return;
+  }
+  if (el.id === 'ark-st-toastr-root') return;
+  const tag = el.tagName;
+  if (
+    tag === 'SCRIPT' ||
+    tag === 'STYLE' ||
+    tag === 'LINK' ||
+    tag === 'META' ||
+    tag === 'NOSCRIPT'
+  ) {
+    return;
+  }
+
+  const cs = window.getComputedStyle(el);
+  const rect = el.getBoundingClientRect();
+
+  // If element is hidden / closed / offscreen, immediately remove any scroll/pointer guards
+  if (!isElementVisiblyShownInViewport(el, cs, rect)) {
+    clearScriptScrollMarks(el, true);
+    return;
+  }
+
+  const isOverlayRoot =
+    cs.position === 'fixed' ||
+    tag === 'DIALOG' ||
+    (cs.position === 'absolute' && el.parentElement === document.body);
+  if (!isOverlayRoot) return;
+
+  const vw = Math.max(window.innerWidth || 320, 240);
+  const vh = Math.max(window.innerHeight || 480, 240);
+
+  // Case 1: Fullscreen transparent overlay/wrapper -> NEVER block Ark Lite UI; keep pointer-events: none
+  if (isFullscreenTransparentWrapper(el, cs, rect)) {
+    clearScriptScrollMarks(el, false);
+    el.dataset.arkScriptPassthrough = '1';
+    for (const child of Array.from(el.children)) {
+      if (!(child instanceof HTMLElement)) continue;
+      const ccs = window.getComputedStyle(child);
+      const cr = child.getBoundingClientRect();
+      if (!isElementVisiblyShownInViewport(child, ccs, cr)) {
+        clearScriptScrollMarks(child, true);
+        continue;
+      }
+      if (isFullscreenTransparentWrapper(child, ccs, cr)) {
+        clearScriptScrollMarks(child, false);
+        child.dataset.arkScriptPassthrough = '1';
+        continue;
+      }
+      if (isScrollableOrPanelScriptElement(child)) {
+        delete child.dataset.arkScriptPassthrough;
+        child.dataset.arkScriptPanel = '1';
+        markInnerScrollBodyIfFlexColumn(child);
+      } else if (
+        cr.width >= 16 &&
+        cr.height >= 16 &&
+        cr.width <= 320 &&
+        cr.height <= 240 &&
+        ccs.pointerEvents !== 'none'
+      ) {
+        child.dataset.arkScriptControl = '1';
+      }
+    }
+    return;
+  }
+
+  // Case 2: Fullscreen dimmed modal backdrop -> do NOT tag backdrop; only tag its visible inner modal panel
+  const isFullscreenDimmedBackdrop =
+    rect.width >= vw * 0.95 &&
+    rect.height >= vh * 0.95 &&
+    tag !== 'DIALOG' &&
+    hasVisibleSurfaceBackground(cs);
+  if (isFullscreenDimmedBackdrop) {
+    clearScriptScrollMarks(el, false);
+    const visibleInnerPanels = Array.from(el.children).filter(
+      (c): c is HTMLElement => {
+        if (!(c instanceof HTMLElement)) return false;
+        const ccs = window.getComputedStyle(c);
+        const cr = c.getBoundingClientRect();
+        return (
+          isElementVisiblyShownInViewport(c, ccs, cr) &&
+          !isFullscreenTransparentWrapper(c, ccs, cr) &&
+          cr.width >= 200 &&
+          cr.height >= 160 &&
+          hasVisiblePanelChrome(ccs)
+        );
+      },
+    );
+    if (visibleInnerPanels.length > 0) {
+      for (const childPanel of visibleInnerPanels) {
+        childPanel.dataset.arkScriptPanel = '1';
+        markInnerScrollBodyIfFlexColumn(childPanel);
+      }
+      return;
+    }
+  }
+
+  // Case 3: Standalone visible floating control panel / modal
+  if (isScrollableOrPanelScriptElement(el)) {
+    delete el.dataset.arkScriptPassthrough;
+    delete el.dataset.arkScriptControl;
+    el.dataset.arkScriptPanel = '1';
+    if (el.dataset.arkDraggable === '1') {
+      el.style.touchAction = '';
+      el.style.userSelect = '';
+    }
+    markInnerScrollBodyIfFlexColumn(el);
+  } else {
+    delete el.dataset.arkScriptPanel;
+    delete el.dataset.arkScriptScroll;
+    delete el.dataset.arkScriptPassthrough;
+    if (
+      !el.parentElement?.closest('[data-ark-script-passthrough="1"]') &&
+      el.dataset.arkScriptControl
+    ) {
+      delete el.dataset.arkScriptControl;
+    }
+  }
+}
+
 function shouldMakeFloatingWidgetDraggable(el: HTMLElement): boolean {
   if (!(el instanceof HTMLElement)) return false;
   if (!el.isConnected) return false;
   // Never touch Ark Lite's own React tree or internal UI containers
-  if (el.id === 'root' || el.closest('#root')) return false;
+  if (
+    el === document.body ||
+    el === document.documentElement ||
+    el.id === 'root' ||
+    el.closest('#root')
+  ) {
+    return false;
+  }
   if (el.id === 'ark-st-toastr-root' || el.dataset.arkNoDrag === '1') {
+    return false;
+  }
+  if (
+    el.dataset.arkScriptPanel === '1' ||
+    el.dataset.arkScriptPassthrough === '1' ||
+    el.dataset.arkScriptScroll === '1' ||
+    el.closest('[data-ark-script-panel="1"], [data-ark-script-scroll="1"]')
+  ) {
     return false;
   }
   const tag = el.tagName;
@@ -7532,35 +8260,43 @@ function shouldMakeFloatingWidgetDraggable(el: HTMLElement): boolean {
   if (parentDrag && parentDrag !== el) return false;
 
   const cs = window.getComputedStyle(el);
-  if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+  const rect = el.getBoundingClientRect();
+  if (!isElementVisiblyShownInViewport(el, cs, rect)) return false;
+  if (cs.pointerEvents === 'none') return false;
   if (cs.position !== 'fixed' && !isKnownFloatingWidgetElement(el)) {
     return false;
   }
-
-  const rect = el.getBoundingClientRect();
   if (rect.width < 12 || rect.height < 12) return false;
 
-  // Exclude full-screen overlays / backdrop modals; keep icons, pills, pets & docks draggable
+  // Exclude full-screen overlays / backdrop modals & scrollable panels; keep icons, pills, pets & docks draggable
   if (
-    rect.width > window.innerWidth * 0.78 &&
-    rect.height > window.innerHeight * 0.72
+    (rect.width > window.innerWidth * 0.78 &&
+      rect.height > window.innerHeight * 0.72) ||
+    isScrollableOrPanelScriptElement(el)
   ) {
     return false;
   }
 
   if (isKnownFloatingWidgetElement(el)) return true;
 
-  // For generic injected fixed script widgets: compact buttons/pills/docks or floating panels
-  const isCompactFloatingWidget = rect.width <= 320 && rect.height <= 240;
+  // For generic injected fixed script widgets: compact buttons/pills/docks only
+  const isCompactFloatingWidget = rect.width <= 280 && rect.height <= 180;
   return isCompactFloatingWidget;
 }
 
 function applySavedPositionToWidget(el: HTMLElement, key: string): void {
   if (el.dataset.arkDragging === '1') return;
+  if (
+    el.dataset.arkScriptPanel === '1' ||
+    el.dataset.arkScriptPassthrough === '1'
+  ) {
+    return;
+  }
   const saved = readSavedWidgetPositions()[key];
   if (!saved) return;
   const rect = el.getBoundingClientRect();
   if (rect.width < 8 || rect.height < 8) return;
+  if (rect.width > 320 || rect.height > 240) return;
 
   const vw = Math.max(window.innerWidth || 320, 240);
   const vh = Math.max(window.innerHeight || 480, 240);
@@ -7628,16 +8364,22 @@ function attachDraggableHandlers(el: HTMLElement): void {
     const target = e.target as HTMLElement | null;
     if (
       target &&
-      target.closest('input, textarea, select, option, [contenteditable="true"]')
+      target.closest(
+        'input, textarea, select, option, [contenteditable="true"], [data-ark-script-panel="1"], [data-ark-script-scroll="1"]',
+      )
     ) {
       return;
     }
 
     const rect = el.getBoundingClientRect();
     if (
-      rect.width > window.innerWidth * 0.78 &&
-      rect.height > window.innerHeight * 0.72
+      el.dataset.arkScriptPanel === '1' ||
+      el.dataset.arkScriptPassthrough === '1' ||
+      rect.width > 320 ||
+      rect.height > 240 ||
+      (el.scrollHeight > el.clientHeight + 8 && rect.height >= 160)
     ) {
+      el.style.touchAction = '';
       return;
     }
 
@@ -7732,18 +8474,36 @@ function attachDraggableHandlers(el: HTMLElement): void {
 
 export function installFloatingScriptWidgetsDraggableObserver(): void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  ensureFloatingScriptScrollGuardStyle();
   const win = window as ArkWindowExtensions;
   if (win.__arkFloatingWidgetsObserverInstalled) return;
   win.__arkFloatingWidgetsObserverInstalled = true;
 
   const scanNode = (node: Node) => {
     if (!(node instanceof HTMLElement)) return;
-    if (node.id === 'root' || node.closest('#root')) return;
+    if (
+      node === document.body ||
+      node === document.documentElement ||
+      node.id === 'root' ||
+      node.closest('#root')
+    ) {
+      return;
+    }
+
+    ensureFloatingScriptPanelScrollable(node);
 
     if (node.dataset.arkDraggable === '1') {
-      const key = node.dataset.arkWidgetKey;
-      if (key && node.dataset.arkDragging !== '1') {
-        applySavedPositionToWidget(node, key);
+      if (
+        node.dataset.arkScriptPanel === '1' ||
+        node.dataset.arkScriptPassthrough === '1' ||
+        isScrollableOrPanelScriptElement(node)
+      ) {
+        node.style.touchAction = '';
+      } else {
+        const key = node.dataset.arkWidgetKey;
+        if (key && node.dataset.arkDragging !== '1') {
+          applySavedPositionToWidget(node, key);
+        }
       }
     } else if (shouldMakeFloatingWidgetDraggable(node)) {
       attachDraggableHandlers(node);
@@ -7769,9 +8529,15 @@ export function installFloatingScriptWidgetsDraggableObserver(): void {
 
   const observer = new MutationObserver((mutations) => {
     for (const m of mutations) {
+      if (m.target instanceof HTMLElement) {
+        if (m.target.id === 'root' || m.target.closest('#root')) continue;
+      }
       if (m.type === 'childList') {
         m.addedNodes.forEach((added) => scanNode(added));
       } else if (m.type === 'attributes' && m.target instanceof HTMLElement) {
+        if (m.target === document.body || m.target === document.documentElement) {
+          continue;
+        }
         if (m.target.dataset.arkDragging === '1') continue;
         scanNode(m.target);
       }
@@ -7783,11 +8549,12 @@ export function installFloatingScriptWidgetsDraggableObserver(): void {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['style', 'class', 'id'],
+      attributeFilter: ['style', 'class', 'id', 'hidden', 'aria-hidden', 'open'],
     });
   }
 
   window.addEventListener('resize', () => {
+    scanBodyOutsideRoot();
     document
       .querySelectorAll<HTMLElement>('[data-ark-draggable="1"]')
       .forEach((el) => {

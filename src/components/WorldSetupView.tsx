@@ -228,24 +228,34 @@ import {
   TYCOON_YEAR_PRESETS,
 } from '../data/tycoonBuiltInLorebook';
 import {
+  buildTycoonCashbackAtmosphere,
+  buildTycoonCashbackDefaultAge,
   buildTycoonCashbackGoldenFingerRule,
   buildTycoonCashbackMcBackstory,
+  buildTycoonCashbackMcDescription,
+  buildTycoonCashbackMcRole,
   buildTycoonCashbackOpeningScenario,
   buildTycoonCashbackWorldRules,
   buildTycoonCashbackWorldSetting,
   DEFAULT_TYCOON_CASHBACK_PROFILE,
+  detectTycoonCashbackRegion,
   getTycoonCashbackBuiltInLorebookEntries,
   getTycoonCashbackDramaMeta,
   getTycoonCashbackModeMeta,
   isDefaultTycoonCashbackOpeningText,
+  isPresetTycoonCashbackCity,
   mergeWithTycoonCashbackBuiltInLorebook,
   normalizeTycoonCashbackProfile,
   resolveTycoonCashbackDramaLevel,
+  resolveTycoonCashbackIdentity,
   stripTycoonCashbackBuiltInLorebook,
   TYCOON_CASHBACK_BUILTIN_ENTRY_PREFIX,
   TYCOON_CASHBACK_BUILTIN_LOREBOOK_META,
   TYCOON_CASHBACK_CITY_OPTIONS,
+  TYCOON_CASHBACK_CURRENCY_OPTIONS,
   TYCOON_CASHBACK_DRAMA_OPTIONS,
+  TYCOON_CASHBACK_GLOBAL_CITY_CHIPS,
+  TYCOON_CASHBACK_IDENTITY_OPTIONS,
   TYCOON_CASHBACK_MODE_OPTIONS,
 } from '../data/tycoonCashbackBuiltInLorebook';
 import {
@@ -633,6 +643,27 @@ export function WorldSetupView({
     useState<TycoonCashbackProfile>(() =>
       normalizeTycoonCashbackProfile(state.world?.tycoonCashbackProfile),
     );
+  const [tycoonCustomCityMode, setTycoonCustomCityMode] = useState<boolean>(
+    () => {
+      const initProfile = normalizeTycoonCashbackProfile(
+        state.world?.tycoonCashbackProfile,
+      );
+      return Boolean(
+        initProfile.isCustomCity || !isPresetTycoonCashbackCity(initProfile.city),
+      );
+    },
+  );
+  const [tycoonCustomCityInput, setTycoonCustomCityInput] = useState<string>(
+    () => {
+      const initProfile = normalizeTycoonCashbackProfile(
+        state.world?.tycoonCashbackProfile,
+      );
+      return initProfile.isCustomCity ||
+        !isPresetTycoonCashbackCity(initProfile.city)
+        ? initProfile.city
+        : '';
+    },
+  );
 
   // Dedicated Chăn Nuôi Toàn Nhân Loại · Sa Bàn Sáng Thế Profile
   const [sandboxGodProfile, setSandboxGodProfile] = useState<SandboxGodProfile>(
@@ -915,7 +946,42 @@ export function WorldSetupView({
       setEraLabel(`Thứ Ba · Năm 2026 · ${next.city}`);
       setSetting(buildTycoonCashbackWorldSetting(next));
       setRules(buildTycoonCashbackWorldRules(next));
-      if (isDefaultTycoonCashbackOpeningText(openingScenario)) {
+
+      const prevAutoAtm = buildTycoonCashbackAtmosphere(prev).trim();
+      if (
+        !atmosphere.trim() ||
+        atmosphere.trim() === prevAutoAtm ||
+        atmosphere.includes('tương phản hài hước giữa')
+      ) {
+        setAtmosphere(buildTycoonCashbackAtmosphere(next));
+      }
+
+      const prevAutoRole = buildTycoonCashbackMcRole(prev).trim();
+      if (
+        !mcRole.trim() ||
+        mcRole.trim() === prevAutoRole ||
+        mcRole.includes('Chủ nhân Hệ Thống Thần Hào Thuần Tiền')
+      ) {
+        setMcRole(buildTycoonCashbackMcRole(next));
+      }
+
+      const prevAutoDesc = buildTycoonCashbackMcDescription(prev).trim();
+      if (
+        !mcDescription.trim() ||
+        mcDescription.trim() === prevAutoDesc ||
+        mcDescription.trim() ===
+          buildTycoonCashbackMcBackstory(prev).trim() ||
+        mcDescription.includes('Nam sinh viên năm 2 đại học trọng điểm')
+      ) {
+        setMcDescription(buildTycoonCashbackMcDescription(next));
+      }
+
+      const prevAutoAge = buildTycoonCashbackDefaultAge(prev);
+      if (!mcAge.trim() || mcAge.trim() === prevAutoAge) {
+        setMcAge(buildTycoonCashbackDefaultAge(next));
+      }
+
+      if (isDefaultTycoonCashbackOpeningText(openingScenario, prev)) {
         setOpeningScenario(buildTycoonCashbackOpeningScenario(next));
       }
       if (!mcPersonalRulesTouchedRef.current) {
@@ -1102,11 +1168,23 @@ export function WorldSetupView({
     const tpl = preset.starterTemplate;
     setMcName(tpl.mc.name);
     setMcPronoun(tpl.mc.pronoun);
-    setMcRole(tpl.mc.role);
-    setMcDescription(tpl.mc.description);
+    setMcRole(
+      nextGenre === 'tycoon_cashback'
+        ? buildTycoonCashbackMcRole(tycoonCashbackProfile)
+        : tpl.mc.role,
+    );
+    setMcDescription(
+      nextGenre === 'tycoon_cashback'
+        ? buildTycoonCashbackMcDescription(tycoonCashbackProfile)
+        : tpl.mc.description,
+    );
     setMcAbsentAtStart(tpl.mc.absentAtStart);
     setMcGender(nextGenre === 'tycoon_cashback' ? 'Nam' : '');
-    setMcAge(nextGenre === 'tycoon_cashback' ? '20' : '');
+    setMcAge(
+      nextGenre === 'tycoon_cashback'
+        ? buildTycoonCashbackDefaultAge(tycoonCashbackProfile)
+        : '',
+    );
     setMcPersonalRules(
       nextGenre === 'tycoon_cashback'
         ? buildTycoonCashbackGoldenFingerRule(tycoonCashbackProfile)
@@ -1134,7 +1212,7 @@ export function WorldSetupView({
       setWorldName(tpl.worldName);
       setSetting(buildTycoonCashbackWorldSetting(tycoonCashbackProfile));
       setRules(buildTycoonCashbackWorldRules(tycoonCashbackProfile));
-      setAtmosphere(tpl.atmosphere);
+      setAtmosphere(buildTycoonCashbackAtmosphere(tycoonCashbackProfile));
       setNpcs([]);
     } else if (genreChanged) {
       setWorldName('');
@@ -1201,7 +1279,11 @@ export function WorldSetupView({
         ? buildTycoonCashbackWorldRules(tycoonCashbackProfile)
         : tpl.rules,
     );
-    setAtmosphere(tpl.atmosphere);
+    setAtmosphere(
+      genre === 'tycoon_cashback'
+        ? buildTycoonCashbackAtmosphere(tycoonCashbackProfile)
+        : tpl.atmosphere,
+    );
     setDramaLevel(
       genre === 'tycoon_cashback'
         ? resolveTycoonCashbackDramaLevel(tycoonCashbackProfile.dramaMode)
@@ -1220,12 +1302,20 @@ export function WorldSetupView({
     setClockTouched(true);
     setMcName(tpl.mc.name);
     setMcPronoun(tpl.mc.pronoun);
-    setMcRole(tpl.mc.role);
-    setMcDescription(tpl.mc.description);
+    setMcRole(
+      genre === 'tycoon_cashback'
+        ? buildTycoonCashbackMcRole(tycoonCashbackProfile)
+        : tpl.mc.role,
+    );
+    setMcDescription(
+      genre === 'tycoon_cashback'
+        ? buildTycoonCashbackMcDescription(tycoonCashbackProfile)
+        : tpl.mc.description,
+    );
     setMcAbsentAtStart(tpl.mc.absentAtStart);
     if (genre === 'tycoon_cashback') {
       setMcGender('Nam');
-      setMcAge('20');
+      setMcAge(buildTycoonCashbackDefaultAge(tycoonCashbackProfile));
       setMcPersonalRules(
         buildTycoonCashbackGoldenFingerRule(tycoonCashbackProfile),
       );
@@ -1869,7 +1959,14 @@ export function WorldSetupView({
 
     const normalizedTycoonCashbackProfile: TycoonCashbackProfile | undefined =
       genre === 'tycoon_cashback'
-        ? normalizeTycoonCashbackProfile(tycoonCashbackProfile)
+        ? normalizeTycoonCashbackProfile({
+            ...tycoonCashbackProfile,
+            city: tycoonCustomCityMode
+              ? tycoonCustomCityInput.trim() || DEFAULT_TYCOON_CASHBACK_PROFILE.city
+              : tycoonCashbackProfile.city,
+            isCustomCity:
+              tycoonCustomCityMode && Boolean(tycoonCustomCityInput.trim()),
+          })
         : undefined;
 
     const normalizedSandboxGodProfile: SandboxGodProfile | undefined =
@@ -1970,7 +2067,7 @@ export function WorldSetupView({
               `${normalizedTycoonProfile.identityTitle || 'Founder'} · ${normalizedTycoonProfile.companyName || ''}`
             : genre === 'tycoon_cashback' && normalizedTycoonCashbackProfile
               ? mcRole.trim() ||
-                `Nam sinh viên năm 2 đại học trọng điểm (${normalizedTycoonCashbackProfile.city}) · Chủ nhân Hệ Thống Thần Hào Thuần Tiền`
+                buildTycoonCashbackMcRole(normalizedTycoonCashbackProfile)
             : genre === 'sandbox_god' && normalizedSandboxGodProfile
               ? mcRole.trim() ||
                 `Chủ Nhân Trùng Sào · ${getSandboxGodStagePreset(normalizedSandboxGodProfile.stageId).label}`
@@ -2030,7 +2127,18 @@ export function WorldSetupView({
           : genre === 'tycoon' && normalizedTycoonProfile
             ? `Chế độ: ${normalizedTycoonProfile.mode === 'system' ? 'Hệ Thống Dắt Mối' : 'Thực Chiến'} · Xuất thân: ${normalizedTycoonProfile.originLabel} · Chiến trường: ${normalizedTycoonProfile.city} (${normalizedTycoonProfile.startYear}) · Tổ chức: ${normalizedTycoonProfile.companyName}`
             : genre === 'tycoon_cashback' && normalizedTycoonCashbackProfile
-              ? `Thành phố: ${normalizedTycoonCashbackProfile.city} (2026) · Hệ thống thuần tiền 100%: ${getTycoonCashbackModeMeta(normalizedTycoonCashbackProfile.systemMode).label} · Mức độ cẩu huyết: ${getTycoonCashbackDramaMeta(normalizedTycoonCashbackProfile.dramaMode).label}`
+              ? (() => {
+                  const region = detectTycoonCashbackRegion(
+                    normalizedTycoonCashbackProfile.city,
+                    normalizedTycoonCashbackProfile.currencyCustomOverride
+                      ? normalizedTycoonCashbackProfile.currencyCode
+                      : undefined,
+                  );
+                  const identity = resolveTycoonCashbackIdentity(
+                    normalizedTycoonCashbackProfile,
+                  );
+                  return `Thành phố: ${region.city} (${region.countryLabel} · 2026) · Tiền tệ: ${region.currency.label} · Thân phận khởi đầu: ${identity.label} · Hệ thống thuần tiền 100%: ${getTycoonCashbackModeMeta(normalizedTycoonCashbackProfile.systemMode).label} · Mức độ cẩu huyết: ${getTycoonCashbackDramaMeta(normalizedTycoonCashbackProfile.dramaMode).label}`;
+                })()
             : genre === 'sandbox_god' && normalizedSandboxGodProfile
               ? `Giai đoạn: ${getSandboxGodStagePreset(normalizedSandboxGodProfile.stageId).label} · Đại Sa Bàn: ${normalizedSandboxGodProfile.sandboxName} (Gia tốc ${normalizedSandboxGodProfile.timeSpeed}) · Vốn thực tế: ¥${normalizedSandboxGodProfile.startingCashRmb.toLocaleString('en-US')} tệ · Tài sản: ${normalizedSandboxGodProfile.realAssetsNote}`
               : genre === 'beast_tamer' && normalizedBeastTamerProfile
@@ -2205,7 +2313,11 @@ export function WorldSetupView({
         slowCultivation,
         genre,
       ),
-      atmosphere: atmosphere.trim(),
+      atmosphere:
+        atmosphere.trim() ||
+        (genre === 'tycoon_cashback' && normalizedTycoonCashbackProfile
+          ? buildTycoonCashbackAtmosphere(normalizedTycoonCashbackProfile)
+          : ''),
       dramaLevel,
       startClock: {
         year: effectiveClockYear,
@@ -3167,12 +3279,21 @@ export function WorldSetupView({
           )}
 
           {/* Built-in Thần Hào · Hệ Thống Hoàn Tiền Cẩu Huyết Setup Panel */}
-          {genre === 'tycoon_cashback' && (
-            <div className="mt-3 space-y-3 rounded-2xl border border-amber-400/35 bg-[#121622]/95 p-3.5 text-xs">
+          {genre === 'tycoon_cashback' && (() => {
+            const activeRegion = detectTycoonCashbackRegion(
+              tycoonCashbackProfile.city,
+              tycoonCashbackProfile.currencyCustomOverride
+                ? tycoonCashbackProfile.currencyCode
+                : undefined,
+            );
+            const activeIdentityId =
+              tycoonCashbackProfile.identityId || 'student';
+            return (
+            <div className="mt-3 space-y-3.5 rounded-2xl border border-amber-400/35 bg-[#121622]/95 p-3.5 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="text-xs font-bold text-amber-200">
-                    Cấu Hình Nhanh · Thần Hào Hoàn Tiền Cẩu Huyết (Trung Quốc 2026)
+                    Cấu Hình Nhanh · Thần Hào Hoàn Tiền Cẩu Huyết (Toàn Thế Giới 2026)
                   </div>
                   <div className="mt-0.5 text-[11px] text-slate-400">
                     {
@@ -3200,24 +3321,35 @@ export function WorldSetupView({
                 </button>
               </div>
 
-              {/* 1. Thành phố khởi đầu (chip chọn nhanh) */}
+              {/* 1. Thành phố khởi đầu (5 mặc định + Toàn thế giới) */}
               <div>
-                <div className="mb-1.5 text-[11px] font-semibold text-slate-300">
-                  1. Thành phố khởi đầu
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-[11px] font-semibold text-slate-300">
+                    1. Thành phố khởi đầu
+                  </span>
+                  <span className="text-[10px] text-amber-200/80">
+                    Đang chọn: {activeRegion.city} ({activeRegion.countryLabel} · {activeRegion.currency.code})
+                  </span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {TYCOON_CASHBACK_CITY_OPTIONS.map((cityOpt) => {
-                    const active = tycoonCashbackProfile.city === cityOpt.name;
+                    const active =
+                      !tycoonCustomCityMode &&
+                      tycoonCashbackProfile.city === cityOpt.name;
                     return (
                       <button
                         key={cityOpt.name}
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          setTycoonCustomCityMode(false);
                           applyTycoonCashbackProfileChange((prev) => ({
                             ...prev,
                             city: cityOpt.name,
-                          }))
-                        }
+                            isCustomCity: false,
+                            currencyCode: 'CNY',
+                            currencyCustomOverride: false,
+                          }));
+                        }}
                         className={`min-h-[32px] rounded-lg px-2.5 text-[11px] font-semibold ring-1 ring-inset transition-all ${
                           active
                             ? 'bg-amber-500/22 text-amber-100 ring-amber-400/60'
@@ -3228,7 +3360,174 @@ export function WorldSetupView({
                       </button>
                     );
                   })}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTycoonCustomCityMode(true);
+                      const trimmed = tycoonCustomCityInput.trim();
+                      const nextCity =
+                        trimmed || DEFAULT_TYCOON_CASHBACK_PROFILE.city;
+                      const detected = detectTycoonCashbackRegion(nextCity);
+                      applyTycoonCashbackProfileChange((prev) => ({
+                        ...prev,
+                        city: nextCity,
+                        isCustomCity: Boolean(trimmed),
+                        currencyCode: prev.currencyCustomOverride
+                          ? prev.currencyCode
+                          : detected.currency.code,
+                      }));
+                    }}
+                    className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold ring-1 ring-inset transition-all ${
+                      tycoonCustomCityMode
+                        ? 'bg-sky-500/22 text-sky-100 ring-sky-400/60'
+                        : 'bg-white/[0.04] text-sky-200/90 ring-sky-400/25 hover:bg-sky-500/12 hover:text-sky-100'
+                    }`}
+                  >
+                    <Compass className="h-3.5 w-3.5" />
+                    <span>Tùy chọn thành phố khác (Toàn thế giới)</span>
+                  </button>
                 </div>
+
+                {tycoonCustomCityMode && (
+                  <div className="mt-2.5 space-y-2.5 rounded-xl border border-sky-400/25 bg-[#0b101c]/90 p-2.5">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-sky-200/90">
+                        Nhập bất kỳ thành phố / quốc gia nào trên thế giới
+                      </label>
+                      <input
+                        type="text"
+                        value={tycoonCustomCityInput}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setTycoonCustomCityInput(val);
+                          const trimmed = val.trim();
+                          const nextCity =
+                            trimmed || DEFAULT_TYCOON_CASHBACK_PROFILE.city;
+                          const detected = detectTycoonCashbackRegion(nextCity);
+                          applyTycoonCashbackProfileChange((prev) => ({
+                            ...prev,
+                            city: nextCity,
+                            isCustomCity: Boolean(trimmed),
+                            currencyCode: prev.currencyCustomOverride
+                              ? prev.currencyCode
+                              : detected.currency.code,
+                          }));
+                        }}
+                        placeholder="VD: TP.HCM, Hà Nội, Tokyo, Seoul, New York, London, Paris, Singapore, Dubai, Los Angeles..."
+                        className="min-h-[36px] w-full rounded-lg border border-white/[0.12] bg-[#070b14] px-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/70 focus:outline-none"
+                      />
+                      <div className="mt-1 text-[10px] text-slate-400">
+                        Nếu để trống khi bấm &ldquo;Bắt đầu truyện&rdquo;, hệ thống sẽ tự động dùng mặc định <span className="font-semibold text-amber-200">Thượng Hải</span>.
+                      </div>
+                    </div>
+
+                    {/* International quick-pick chips */}
+                    <div>
+                      <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                        Gợi ý nhanh quốc tế
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {TYCOON_CASHBACK_GLOBAL_CITY_CHIPS.map((chip) => {
+                          const selected =
+                            tycoonCustomCityInput.trim().toLowerCase() ===
+                            chip.city.toLowerCase();
+                          return (
+                            <button
+                              key={chip.city}
+                              type="button"
+                              onClick={() => {
+                                setTycoonCustomCityInput(chip.city);
+                                applyTycoonCashbackProfileChange((prev) => ({
+                                  ...prev,
+                                  city: chip.city,
+                                  isCustomCity: true,
+                                  currencyCode: chip.currencyCode,
+                                  currencyCustomOverride: false,
+                                }));
+                              }}
+                              className={`min-h-[28px] rounded-md px-2 text-[11px] font-medium ring-1 ring-inset transition-all ${
+                                selected
+                                  ? 'bg-sky-500/25 text-sky-100 ring-sky-400/60'
+                                  : 'bg-white/[0.04] text-slate-300 ring-white/[0.08] hover:bg-white/[0.09] hover:text-white'
+                              }`}
+                            >
+                              {chip.city}
+                              <span className="ml-1 text-[10px] opacity-65">
+                                ({chip.currencyCode})
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Currency selector */}
+                    <div>
+                      <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
+                        <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                          Đơn vị tiền tệ địa phương ({tycoonCashbackProfile.currencyCustomOverride ? 'Tự chọn' : 'Tự nhận diện'})
+                        </span>
+                        {tycoonCashbackProfile.currencyCustomOverride && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const autoCode = detectTycoonCashbackRegion(
+                                tycoonCustomCityInput.trim() ||
+                                  DEFAULT_TYCOON_CASHBACK_PROFILE.city,
+                              ).currency.code;
+                              applyTycoonCashbackProfileChange((prev) => ({
+                                ...prev,
+                                currencyCode: autoCode,
+                                currencyCustomOverride: false,
+                              }));
+                            }}
+                            className="text-[10px] font-semibold text-sky-300 underline-offset-2 hover:underline"
+                          >
+                            Khôi phục tự nhận diện
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {TYCOON_CASHBACK_CURRENCY_OPTIONS.map((cur) => {
+                          const curActive = activeRegion.currency.code === cur.code;
+                          return (
+                            <button
+                              key={cur.code}
+                              type="button"
+                              onClick={() =>
+                                applyTycoonCashbackProfileChange((prev) => ({
+                                  ...prev,
+                                  currencyCode: cur.code,
+                                  currencyCustomOverride: true,
+                                }))
+                              }
+                              className={`min-h-[26px] rounded-md px-2 text-[10.5px] font-semibold ring-1 ring-inset transition-all ${
+                                curActive
+                                  ? 'bg-amber-500/22 text-amber-100 ring-amber-400/60'
+                                  : 'bg-white/[0.03] text-slate-300 ring-white/[0.08] hover:bg-white/[0.08]'
+                              }`}
+                            >
+                              {cur.code} ({cur.symbol})
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Auto-detected regional ecosystem preview */}
+                    <div className="rounded-lg border border-white/[0.06] bg-black/25 px-2.5 py-2 text-[11px] leading-relaxed text-slate-300">
+                      <div>
+                        <span className="font-semibold text-amber-200">
+                          Hệ sinh thái khu vực ({activeRegion.countryLabel}):
+                        </span>{' '}
+                        Tiền tệ <span className="font-semibold text-white">{activeRegion.currency.label}</span> (mở màn còn <span className="text-rose-300">{activeRegion.currency.lowBalanceText}</span>)
+                      </div>
+                      <div className="mt-0.5 text-[10.5px] text-slate-400">
+                        MXH: {activeRegion.socialApps} · Ngân hàng/Ví: {activeRegion.bankingApps}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* 2. Chế độ Hệ Thống Thuần Tiền */}
@@ -3311,8 +3610,72 @@ export function WorldSetupView({
                   })}
                 </div>
               </div>
+
+              {/* 4. Thân phận / Xuất thân khởi đầu */}
+              <div>
+                <div className="mb-1.5 text-[11px] font-semibold text-slate-300">
+                  4. Thân phận / Xuất thân khởi đầu
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {TYCOON_CASHBACK_IDENTITY_OPTIONS.map((idOpt) => {
+                    const active = activeIdentityId === idOpt.id;
+                    return (
+                      <button
+                        key={idOpt.id}
+                        type="button"
+                        onClick={() =>
+                          applyTycoonCashbackProfileChange((prev) => ({
+                            ...prev,
+                            identityId: idOpt.id,
+                          }))
+                        }
+                        className={`flex flex-col items-start rounded-xl p-2.5 text-left ring-1 ring-inset transition-all ${
+                          active
+                            ? 'bg-violet-500/20 text-violet-100 ring-violet-400/60'
+                            : 'bg-white/[0.03] text-slate-300 ring-white/[0.08] hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between gap-1.5">
+                          <span className="font-bold leading-snug">
+                            {idOpt.label}
+                          </span>
+                          <span className="shrink-0 rounded bg-black/30 px-1.5 py-0.5 text-[10px] font-semibold text-violet-200">
+                            {idOpt.badge}
+                          </span>
+                        </div>
+                        <span className="mt-1 text-[11px] leading-relaxed opacity-85">
+                          {idOpt.desc}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeIdentityId === 'custom' && (
+                  <div className="mt-2 rounded-xl border border-violet-400/30 bg-[#0b101c]/90 p-2.5">
+                    <label className="mb-1 block text-[11px] font-medium text-violet-200">
+                      Nhập thân phận / nghề nghiệp khởi đầu bạn muốn
+                    </label>
+                    <input
+                      type="text"
+                      value={tycoonCashbackProfile.customIdentity || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        applyTycoonCashbackProfileChange((prev) => ({
+                          ...prev,
+                          identityId: 'custom',
+                          customIdentity: val,
+                        }));
+                      }}
+                      placeholder="VD: Shipper công nghệ, thực tập sinh ngân hàng, nhạc sĩ indie, tuyển thủ esports, thiếu gia phá sản..."
+                      className="min-h-[36px] w-full rounded-lg border border-white/[0.12] bg-[#070b14] px-3 text-xs text-slate-100 placeholder:text-slate-500 focus:border-violet-400/70 focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
             </div>
-          )}
+            );
+          })()}
 
           {/* Built-in Chăn Nuôi Toàn Nhân Loại · Sa Bàn Sáng Thế Setup Form */}
           {genre === 'sandbox_god' && (

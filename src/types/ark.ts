@@ -5454,12 +5454,32 @@ export interface MvuEidolonVrmmoMeta {
 
 export type WorldRulePresetId = 'slow_cultivation';
 
-export type TycoonCashbackCity =
+export type TycoonCashbackPresetCity =
   | 'Thượng Hải'
   | 'Hàng Châu'
   | 'Thâm Quyến'
   | 'Bắc Kinh'
   | 'Thành Đô';
+
+export type TycoonCashbackCity = string;
+
+export type TycoonCashbackCurrencyCode =
+  | 'CNY'
+  | 'VND'
+  | 'USD'
+  | 'JPY'
+  | 'KRW'
+  | 'EUR'
+  | 'GBP'
+  | 'SGD'
+  | 'AED';
+
+export type TycoonCashbackIdentityId =
+  | 'student'
+  | 'office_worker'
+  | 'freelancer_unemployed'
+  | 'intl_student_expat'
+  | 'custom';
 
 export type TycoonCashbackModeId =
   | 'self_spending'
@@ -5558,6 +5578,11 @@ export type TycoonCashbackDramaMode = 'balanced_fun' | 'heavy_dogblood';
 
 export interface TycoonCashbackProfile {
   city: TycoonCashbackCity;
+  isCustomCity?: boolean;
+  currencyCode?: TycoonCashbackCurrencyCode;
+  currencyCustomOverride?: boolean;
+  identityId?: TycoonCashbackIdentityId;
+  customIdentity?: string;
   systemMode: TycoonCashbackModeId;
   dramaMode: TycoonCashbackDramaMode;
 }

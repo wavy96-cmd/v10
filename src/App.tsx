@@ -322,6 +322,7 @@ import {
   AVATAR_SEEDREAM_TIMEOUT_MS,
   buildCharacterPortraitPrompt,
   bumpMemorySessionEpoch,
+  callAiJsonOrTextDetailed,
   computeAvatarSignature,
   CUSTOM_IMAGE_REQUEST_TIMEOUT_MS,
   detectCharactersInTurnForPortraits,
@@ -1847,6 +1848,53 @@ export default function App() {
         personaDescription: cur.world?.setting || '',
         tawaPreset: cur.tawaPreset,
         onNotify: showBanner,
+        onGenerateRaw: async (req) => {
+          const latestState = stateRef.current;
+          const proxyUrl = (latestState.config?.proxyUrl || '').trim();
+          if (!proxyUrl) {
+            return {
+              ok: false,
+              text: '',
+              error:
+                'Chưa cấu hình Proxy URL / API trong mục Cấu hình của Ark Lite. Vui lòng thiết lập API chính trước khi chạy script này.',
+            };
+          }
+          try {
+            const res = await callAiJsonOrTextDetailed(
+              latestState,
+              req.promptText,
+              {
+                systemPrompt: req.systemPrompt || undefined,
+                maxTokens: req.maxTokens ?? 4096,
+                timeoutMs: 120_000,
+                logPrefix: '[TavernHelper.generateRaw]',
+              },
+            );
+            if (!res.ok || !res.text || !res.text.trim()) {
+              return {
+                ok: false,
+                text: '',
+                error:
+                  res.errorMessage ||
+                  'API đang cấu hình trong Ark Lite không trả về nội dung văn bản.',
+              };
+            }
+            return {
+              ok: true,
+              text: res.text.trim(),
+            };
+          } catch (err) {
+            const errMsg =
+              err instanceof Error && err.message
+                ? err.message
+                : String(err || 'Lỗi kết nối API không xác định.');
+            return {
+              ok: false,
+              text: '',
+              error: errMsg,
+            };
+          }
+        },
       };
     });
     ensureSillyTavernMainWindowPolyfills();

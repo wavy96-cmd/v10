@@ -65,8 +65,15 @@ import { StoryBeatImageCard } from './StoryBeatImageCard';
 import { repairCardInteractiveHtml } from '../utils/sillyTavernCard';
 import {
   FateUiRenderer,
+  findTripleColonBlockEnd,
   hasFateUiMarkup,
-  normalizeTripleColonBoundaries,
+  isExtraStoryBlockType,
+  isParallelBlockType,
+  isTitleEffectBlockType,
+  parseSpecialTitleEffectLine,
+  parseTwoLineTitleEffect,
+  preprocessFateUiAndTripleColons,
+  sanitizeTripleColonCardLine,
   splitStoryIntoFateUiSegments,
   stripTechnicalAiTags,
   type StoryFateUiSegment,
@@ -83,13 +90,15 @@ const MAX_SIDE_PANEL_CACHE = 48;
 const sidePanelExtractCache = new Map<string, ExtractedSidePanels>();
 
 const INNER_THOUGHT_HEADER_RE =
-  /^\s*(?:#{1,6}\s*)?(?:[*_~`>\s]*)(?:[\p{Extended_Pictographic}\uFE0F\s]*)?(?:\*{1,2})?\[\s*Tiếng\s*lòng(?:\s*[^\]]{0,32})?\s*\](?:\*{1,2})?\s*[:：\-–—]?\s*(.*)$/iu;
+  /^\s*(?:#{1,6}\s*)?(?:[*_~`>\s]*)(?:[\p{Extended_Pictographic}\uFE0F\s]*)?(?:\*{1,2})?[\[【]\s*Tiếng\s*lòng(?:\s*[^\]】]{0,32})?\s*[\]】](?:\*{1,2})?\s*[:：\-–—]?\s*(.*)$/iu;
 const PARALLEL_WORLD_HEADER_RE =
-  /^\s*(?:#{1,6}\s*)?(?:[*_~`>\s]*)(?:[\p{Extended_Pictographic}\uFE0F\s]*)?(?:(?:\*{1,2})?\[\s*(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn)(?:\s*[^\]]{0,36})?\s*\](?:\*{1,2})?|(?:\*{1,2}|#{1,4}\s*)\s*(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn)(?:\*{1,2})?)\s*[:：\-–—]?\s*(.*)$/iu;
+  /^\s*(?:#{1,6}\s*)?(?:[*_~`>\s]*)(?:[\p{Extended_Pictographic}\uFE0F\s]*)?(?:(?:\*{1,2})?[\[【]\s*(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn|Tuyến\s*ngầm(?:\s*song\s*song)?|Tuyến\s*song\s*song|Ẩn\s*tuyến|Tuyến\s*ẩn|Ám\s*tuyến|Song\s*song|Parallel(?:\s*(?:World|Line|Plot|Scene))?|Undertone)(?:\s*[^\]】]{0,40})?\s*[\]】](?:\*{1,2})?|(?:\*{1,2}|#{1,4}\s*)\s*(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn|Tuyến\s*ngầm(?:\s*song\s*song)?|Tuyến\s*song\s*song|Ẩn\s*tuyến|Tuyến\s*ẩn|Ám\s*tuyến|Parallel(?:\s*(?:World|Line))?|Undertone)(?:\*{1,2})?)\s*[:：\-–—·]?\s*(.*)$/iu;
+const EXTRA_STORY_HEADER_RE =
+  /^\s*(?:#{1,6}\s*)?(?:[*_~`>\s]*)(?:[\p{Extended_Pictographic}\uFE0F\s]*)?(?:(?:\*{1,2})?[\[【]\s*(?:Ngoại\s*truyện|Phiên\s*ngoại|Side\s*Story|Extra(?:\s*Story)?|Omake)(?:\s*[:：\-–—·]\s*([^\]】]{1,60})|\s+([^\]】]{1,40}))?\s*[\]】](?:\*{1,2})?|(?:\*{1,2}|#{1,4}\s*)\s*(?:Ngoại\s*truyện|Phiên\s*ngoại|Side\s*Story|Extra(?:\s*Story)?|Omake)(?:\s*[:：\-–—·]\s*([^\n*]{1,70}))?(?:\*{1,2})?)\s*[:：\-–—·]?\s*(.*)$/iu;
 const HUD_OR_BLOCK_BOUNDARY_RE =
-  /^\s*(?:[-*_]{3,}\s*$|═{3,}|─{3,}|━{3,}|(?:🎮|⚽|📊|🏢|📋|🧭|🗓️|⛰️|✍️?|🌐|🌌|🔮|🧬|💼)\s*\[|\[\s*(?:EIDOLON|KAIRO|EA\s*SPORTS|THÁI\s*SƠ|KHỞI\s*ĐIỂM|REAL\s*WORLD|HOÀNG\s*THIÊN|MINH\s*KÍNH|TRÙNG\s*SÀO|TYCOON|KHÁC\s*BIỆT|BẢNG\s*TRẠNG\s*THÁI|HUD|Gợi\s*ý|Lựa\s*chọn)\b|<\/?(?:mvu_state|UpdateVariable|JSONPatch|lk_choices|wave_mind|wave_parallel|parallel_world|inner_thought|lk_mind|lk_review|visual_memory|story_image_prompts)\b)/iu;
+  /^\s*(?:[-*_]{3,}\s*$|═{3,}|─{3,}|━{3,}|:::[ \t]*[a-zA-Z0-9_-]+|(?:🎮|⚽|📊|🏢|📋|🧭|🗓️|⛰️|✍️?|🌐|🌌|🔮|🧬|💼)\s*\[|\[\s*(?:EIDOLON|KAIRO|EA\s*SPORTS|THÁI\s*SƠ|KHỞI\s*ĐIỂM|REAL\s*WORLD|HOÀNG\s*THIÊN|MINH\s*KÍNH|TRÙNG\s*SÀO|TYCOON|KHÁC\s*BIỆT|BẢNG\s*TRẠNG\s*THÁI|HUD|Gợi\s*ý|Lựa\s*chọn)\b|<\/?(?:mvu_state|UpdateVariable|JSONPatch|lk_choices|wave_mind|wave_parallel|parallel|parallel_world|undertone|subtext|hidden_line|hidden_plot|an_tuyen|tuyen_ngam|tuyen_an|song_song|extra|sidestory|side_story|omake|ngoai_truyen|phien_ngoai|title|title_card|header_effect|scene_title|chapter_title|banner|inner_thought|lk_[a-z0-9_-]+|visual_memory|story_image_prompts)\b)/iu;
 const STRICT_NON_DIVIDER_BOUNDARY_RE =
-  /^\s*(?:(?:🎮|⚽|📊|🏢|📋|🧭|🗓️|⛰️|✍️?|🌐|🌌|🔮|🧬|💼)\s*\[|\[\s*(?:EIDOLON|KAIRO|EA\s*SPORTS|THÁI\s*SƠ|KHỞI\s*ĐIỂM|REAL\s*WORLD|HOÀNG\s*THIÊN|MINH\s*KÍNH|TRÙNG\s*SÀO|TYCOON|KHÁC\s*BIỆT|BẢNG\s*TRẠNG\s*THÁI|HUD|Gợi\s*ý|Lựa\s*chọn)\b|<\/?(?:mvu_state|UpdateVariable|JSONPatch|lk_choices|wave_mind|wave_parallel|parallel_world|inner_thought|lk_mind|lk_review|visual_memory|story_image_prompts)\b)/iu;
+  /^\s*(?::::[ \t]*[a-zA-Z0-9_-]+|(?:🎮|⚽|📊|🏢|📋|🧭|🗓️|⛰️|✍️?|🌐|🌌|🔮|🧬|💼)\s*\[|\[\s*(?:EIDOLON|KAIRO|EA\s*SPORTS|THÁI\s*SƠ|KHỞI\s*ĐIỂM|REAL\s*WORLD|HOÀNG\s*THIÊN|MINH\s*KÍNH|TRÙNG\s*SÀO|TYCOON|KHÁC\s*BIỆT|BẢNG\s*TRẠNG\s*THÁI|HUD|Gợi\s*ý|Lựa\s*chọn)\b|<\/?(?:mvu_state|UpdateVariable|JSONPatch|lk_choices|wave_mind|wave_parallel|parallel|parallel_world|undertone|subtext|hidden_line|hidden_plot|an_tuyen|tuyen_ngam|tuyen_an|song_song|extra|sidestory|side_story|omake|ngoai_truyen|phien_ngoai|title|title_card|header_effect|scene_title|chapter_title|banner|inner_thought|lk_[a-z0-9_-]+|visual_memory|story_image_prompts)\b)/iu;
 const DIVIDER_ONLY_LINE_RE = /^\s*(?:[-*_]{3,}|═{3,}|─{3,}|━{3,})\s*$/;
 
 function cleanExtractedParallelBody(rawBody: string): string {
@@ -132,10 +141,10 @@ function extractCollapsibleSidePanels(
     return cached;
   }
 
-  // Only extract [Thế giới song song] / <wave_parallel> into the bottom panel.
-  // Keep Tiếng lòng (<wave_mind>, <inner_thought>, [Tiếng lòng]) INLINE right inside proseText!
+  // Only extract [Thế giới song song] / [Tuyến ngầm song song] / <parallel> / <wave_parallel> into the bottom panel.
+  // Keep Tiếng lòng (<wave_mind>, <inner_thought>, [Tiếng lòng]) and Ngoại truyện INLINE right inside proseText!
   if (
-    !/(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn|<wave_parallel|<parallel_world)/i.test(
+    !/(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn|Tuyến\s*ngầm|Tuyến\s*song\s*song|Ẩn\s*tuyến|Tuyến\s*ẩn|Ám\s*tuyến|Song\s*song|Undertone|Parallel|<(?:wave_parallel|parallel(?:[_-]world)?|undertone|subtext|hidden[_-](?:line|plot)|an[_-]tuyen|tuyen[_-](?:ngam|an)|song[_-]song)\b)/i.test(
       rawMainText,
     )
   ) {
@@ -155,10 +164,10 @@ function extractCollapsibleSidePanels(
   const protectedHtml = protectRawHtmlAndScriptBlocks(rawMainText);
   let working = protectedHtml.textWithTokens;
 
-  // 1. Extract explicit XML tags (<wave_parallel>, <parallel_world>) including unclosed streaming tails
+  // 1. Extract explicit XML tags (<wave_parallel>, <parallel_world>, <parallel>, <undertone>, ...) including unclosed tails
   working = working.replace(
-    /<(?:wave_parallel|parallel_world)\b[^>]*>([\s\S]*?)(?:<\/(?:wave_parallel|parallel_world)\s*>|(?=\n\s*(?:(?:🎮|⚽|📊|🏢|📋|🧭|🗓️|⛰️|✍️?|🌐|🌌|🔮|🧬|💼)\s*\[|<\/?(?:mvu_state|UpdateVariable|lk_choices|wave_mind)\b))|$)/gi,
-    (_m, body: string) => {
+    /<(wave_parallel|parallel(?:[_-]world)?|undertone|subtext|hidden[_-](?:line|plot)|an[_-]tuyen|tuyen[_-](?:ngam|an)|song[_-]song)\b[^>]*>([\s\S]*?)(?:<\/\1\s*>|(?=\n\s*(?::::[ \t]*[a-zA-Z0-9_-]+|(?:🎮|⚽|📊|🏢|📋|🧭|🗓️|⛰️|✍️?|🌐|🌌|🔮|🧬|💼)\s*\[|(?:#{1,6}\s*)?(?:\*{1,2})?[\[【]?\s*(?:Ngoại\s*truyện|Phiên\s*ngoại|Side\s*Story|Extra|Omake)\b|<\/?(?:mvu_state|UpdateVariable|lk_choices|wave_mind|extra|sidestory|side_story|omake|ngoai_truyen|phien_ngoai|title|title_card|header_effect|lk_[a-z0-9_-]+|fate_ui)\b))|$)/gi,
+    (_m, _tag: string, body: string) => {
       const cleaned = cleanExtractedParallelBody(
         restoreRawHtmlAndScriptBlocks(String(body || ''), protectedHtml.blocks),
       );
@@ -167,7 +176,7 @@ function extractCollapsibleSidePanels(
     },
   );
 
-  // 2. Extract bracketed / markdown-headed sections ([Thế giới song song] / [Sổ tuyến ẩn])
+  // 2. Extract bracketed / markdown-headed sections ([Thế giới song song] / [Tuyến ngầm song song] / [Sổ tuyến ẩn])
   const lines = working.split(/\r?\n/);
   const keptLines: string[] = [];
   let inParallelPanel = false;
@@ -199,7 +208,11 @@ function extractCollapsibleSidePanels(
     }
 
     if (inParallelPanel) {
-      if (STRICT_NON_DIVIDER_BOUNDARY_RE.test(line)) {
+      if (
+        STRICT_NON_DIVIDER_BOUNDARY_RE.test(line) ||
+        EXTRA_STORY_HEADER_RE.test(line) ||
+        /^[ \t]*:::[ \t]*[a-zA-Z0-9_-]+/.test(line)
+      ) {
         flushParallelPanel();
         keptLines.push(line);
         continue;
@@ -208,7 +221,12 @@ function extractCollapsibleSidePanels(
         let probe = i + 1;
         while (probe < lines.length && !lines[probe].trim()) probe += 1;
         const nextLine = probe < lines.length ? lines[probe] : '';
-        if (!nextLine || STRICT_NON_DIVIDER_BOUNDARY_RE.test(nextLine)) {
+        if (
+          !nextLine ||
+          STRICT_NON_DIVIDER_BOUNDARY_RE.test(nextLine) ||
+          EXTRA_STORY_HEADER_RE.test(nextLine) ||
+          /^[ \t]*:::[ \t]*[a-zA-Z0-9_-]+/.test(nextLine)
+        ) {
           flushParallelPanel();
         }
         continue;
@@ -581,7 +599,7 @@ const LKP_BLOCK_BOUNDARY_TAGS: ReadonlySet<string> = new Set([
 const LKP_PROSE_SHELL_CLASS_RE =
   /\b(?:lkp-w|lkp-paper|lkp-folio|lkp-prose|lkp-story|lkp-body|lkp-content|lkp-main|lkp-text|lkp-chapter|lkp-scene|lkp-narrative|lkp-stage|lkp-wrap|lkp-inner|lkp-page|lkp-frame)\b/i;
 const LKP_WIDGET_CLASS_RE =
-  /\b(?:lkp-status|lkp-ccard|lkp-ch-wrap|lkp-mind|lkp-cot-box|lkp-hud|lkp-card|lkp-bar|lkp-grid|lkp-hdr|lkp-hd|lkp-ft|lkp-nav|lkp-parallel|lkp-panel|lkp-badge|lkp-tag|lkp-chip|lkp-row|lkp-col|lkp-stat|lkp-meter|lkp-btn|lkp-choice)\b/i;
+  /\b(?:lkp-stamp|lkp-title-card|lkp-status|lkp-ccard|lkp-ch-wrap|lkp-mind|lkp-cot-box|lkp-hud|lkp-card|lkp-note|lkp-box|lkp-banner|lkp-scene|lkp-bar|lkp-grid|lkp-hdr|lkp-hd|lkp-ft|lkp-nav|lkp-parallel|lkp-extra|lkp-panel|lkp-badge|lkp-tag|lkp-chip|lkp-row|lkp-col|lkp-stat|lkp-meter|lkp-btn|lkp-choice)\b/i;
 const LKP_WIDGET_TAGS: ReadonlySet<string> = new Set([
   'details',
   'summary',
@@ -740,9 +758,10 @@ function hasInteractiveCardMarkup(
   const scrubbed = unwrapped
     .replace(/```[\s\S]*?```/g, '')
     .replace(
-      /<(mvu_state|UpdateVariable|JSONPatch|CP32_EVENT|lk_choices|lk_cot|lk_review|wave_mind|wave_parallel|inner_thought|fate_ui|lk_ruby)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+      /<(mvu_state|UpdateVariable|JSONPatch|CP32_EVENT|lk_choices|lk_cot|lk_review|wave_mind|wave_parallel|parallel|parallel_world|undertone|subtext|extra|sidestory|side_story|omake|ngoai_truyen|phien_ngoai|title_card|header_effect|scene_title|chapter_title|banner|inner_thought|fate_ui|lk_[a-z0-9_-]+)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
       '',
-    );
+    )
+    .replace(/<(?:lk_[a-z0-9_-]+|title_card|header_effect|scene_title|chapter_title|banner)\b[^>]*\/\s*>/gi, '');
   if (
     /<script\b/i.test(scrubbed) ||
     /<iframe\b[^>]*\bsrcdoc\s*=/i.test(scrubbed) ||
@@ -802,7 +821,6 @@ const RAW_HTML_CONTAINER_TAG_SET: ReadonlySet<string> = new Set([
   'html',
   'head',
   'body',
-  'title',
   'div',
   'section',
   'article',
@@ -1805,7 +1823,7 @@ function prepareInteractiveCardHtmlForIframe(
     );
   }
 
-  working = working
+  working = convertRawLkTagsToFramedHtml(working)
     // Convert any remaining <Tổng kết>...</Tổng kết> (not already transformed by card regex) into a clean summary card
     .replace(TURN_SUMMARY_TAG_RE, (_full, inner: string) =>
       renderTurnSummaryBlockHtml(inner, 'iframe'),
@@ -3390,7 +3408,38 @@ function buildInteractiveCardSrcDoc(
       }
       return Promise.resolve('');
     },
-    generateRaw: function(opts) { return window.TavernHelper.generate(opts); },
+    generateRaw: function(opts) {
+      try {
+        if (_realParentWin && _realParentWin.TavernHelper && typeof _realParentWin.TavernHelper.generateRaw === 'function') {
+          return Promise.resolve(_realParentWin.TavernHelper.generateRaw(opts)).then(function(res) {
+            return typeof res === 'string' ? res : String(res == null ? '' : res);
+          }).catch(function(err) {
+            var msg = (err && err.message) ? err.message : String(err || 'Lỗi không xác định.');
+            return msg.indexOf('Lỗi') === 0 ? msg : ('Lỗi TavernHelper.generateRaw: ' + msg);
+          });
+        }
+      } catch (e) {}
+      return new Promise(function(resolve) {
+        var reqId = 'gr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+        var settled = false;
+        var timer = window.setTimeout(function() {
+          if (settled) return;
+          settled = true;
+          window.removeEventListener('message', onReply);
+          resolve('Lỗi TavernHelper.generateRaw: Quá thời gian chờ phản hồi từ API Ark Lite.');
+        }, 125000);
+        function onReply(ev) {
+          if (!ev || !ev.data || ev.data.type !== 'ark-card-generate-raw-result' || ev.data.requestId !== reqId) return;
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          window.removeEventListener('message', onReply);
+          resolve(typeof ev.data.text === 'string' ? ev.data.text : String(ev.data.text == null ? '' : ev.data.text));
+        }
+        window.addEventListener('message', onReply);
+        postToParent({ type: 'ark-card-generate-raw', requestId: reqId, options: opts });
+      });
+    },
     substitudeMacros: substituteStMacros,
     substituteMacros: substituteStMacros,
     substituteParams: substituteStMacros,
@@ -3400,6 +3449,9 @@ function buildInteractiveCardSrcDoc(
     eventRemoveListener: window.eventRemoveListener,
     eventClearEvent: window.eventClearEvent,
     getButtonEvent: window.getButtonEvent
+  };
+  window.generateRaw = function(opts) {
+    return window.TavernHelper.generateRaw(opts);
   };
 
   // Lightweight Mvu shim for cards checking window.Mvu or global registerMvuSchema
@@ -3681,6 +3733,7 @@ function buildInteractiveCardSrcDoc(
         return list.length > 0 ? list[list.length - 1] : null;
       },
       generate: function(opts) { return window.TavernHelper.generate(opts); },
+      generateRaw: function(opts) { return window.TavernHelper.generateRaw(opts); },
       trigger: function() { return window.TavernHelper.generate(); },
       on: window.eventOn,
       once: window.eventOnce,
@@ -4810,7 +4863,13 @@ function buildInteractiveCardSrcDoc(
           cs.position === 'fixed' ||
           el.tagName === 'DIALOG' ||
           rect.top < 0 ||
-          (cs.position === 'absolute' && rect.height >= 260 && /modal|overlay|popup|phone|shop|store|profile|drawer|dialog/i.test((el.className || '') + ' ' + (el.id || '')));
+          (cs.position === 'absolute' && rect.height >= 260 && /modal|overlay|popup|phone|shop|store|profile|drawer|dialog|panel|preset|ntr/i.test((el.className || '') + ' ' + (el.id || '')));
+
+        if (isPopupLike && rect.height >= 180 && rect.width >= 180) {
+          if (el.getAttribute('data-ark-script-panel') !== '1') {
+            el.setAttribute('data-ark-script-panel', '1');
+          }
+        }
 
         if (
           !activePopupSig &&
@@ -4932,6 +4991,9 @@ html, body {
   font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   line-height: 1.65;
   overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y pinch-zoom;
   -webkit-overflow-scrolling: touch;
   -webkit-tap-highlight-color: transparent;
 }
@@ -4946,11 +5008,18 @@ input, textarea {
   pointer-events: auto !important;
   touch-action: manipulation;
 }
-dialog[open] {
-  max-width: calc(100vw - 24px);
-  max-height: calc(100dvh - 32px);
-  overflow: auto;
-  -webkit-overflow-scrolling: touch;
+dialog[open],
+[role="dialog"],
+[aria-modal="true"],
+[data-ark-script-panel="1"] {
+  max-width: calc(100vw - 16px);
+  max-height: 85vh !important;
+  max-height: 85dvh !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain !important;
+  -webkit-overflow-scrolling: touch !important;
+  pointer-events: auto !important;
+  touch-action: pan-y pinch-zoom !important;
 }
 @media (pointer: coarse) {
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
@@ -5198,6 +5267,52 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
         return;
       }
 
+      if (e.data.instanceId === instanceId && e.data.type === 'ark-card-generate-raw') {
+        const requestId = String(e.data.requestId || '');
+        const replyTarget = iframeRef.current?.contentWindow;
+        const winTh = (
+          window as unknown as {
+            TavernHelper?: {
+              generateRaw?: (opts?: unknown) => Promise<string>;
+            };
+          }
+        ).TavernHelper;
+        const run =
+          winTh && typeof winTh.generateRaw === 'function'
+            ? winTh.generateRaw(e.data.options)
+            : Promise.resolve(
+                'Lỗi TavernHelper.generateRaw: Hàm TavernHelper.generateRaw chưa được khởi tạo.',
+              );
+        void Promise.resolve(run)
+          .then((text) => {
+            replyTarget?.postMessage(
+              {
+                type: 'ark-card-generate-raw-result',
+                requestId,
+                text: typeof text === 'string' ? text : String(text ?? ''),
+              },
+              '*',
+            );
+          })
+          .catch((err) => {
+            const msg =
+              err instanceof Error && err.message
+                ? err.message
+                : String(err || 'Lỗi không xác định.');
+            replyTarget?.postMessage(
+              {
+                type: 'ark-card-generate-raw-result',
+                requestId,
+                text: msg.startsWith('Lỗi')
+                  ? msg
+                  : `Lỗi TavernHelper.generateRaw: ${msg}`,
+              },
+              '*',
+            );
+          });
+        return;
+      }
+
       if (
         (e.data.instanceId === instanceId && e.data.type === 'ark-card-send') ||
         e.data.type === 'send' ||
@@ -5227,7 +5342,7 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
 
   if (!isSillyTavernCard) {
     return (
-      <div className="relative z-20 my-2 w-full overflow-hidden rounded-xl border border-slate-700/45 bg-slate-950/30 pointer-events-auto">
+      <div className="relative z-20 my-2 w-full max-h-[85dvh] overflow-y-auto overflow-x-hidden overscroll-contain rounded-xl border border-slate-700/45 bg-slate-950/30 pointer-events-auto [touch-action:pan-y] [-webkit-overflow-scrolling:touch]">
         <iframe
           ref={iframeRef}
           title="Trình khởi tạo tương tác Character Card"
@@ -5249,21 +5364,21 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
       }}
       className={
         isModalOpen
-          ? 'fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/82 p-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:p-5 pointer-events-auto'
+          ? 'fixed inset-0 z-[95] flex items-center justify-center overflow-y-auto overscroll-contain bg-slate-950/82 p-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:p-5 pointer-events-auto [touch-action:pan-y] [-webkit-overflow-scrolling:touch]'
           : 'relative z-20 my-2 w-full min-w-0 max-w-full overflow-visible pointer-events-auto'
       }
     >
       <div
         className={
           isModalOpen
-            ? 'flex h-[92dvh] max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-sky-400/35 bg-[#0b1220] shadow-[0_24px_70px_rgba(2,6,23,0.92)]'
-            : 'relative w-full min-w-0 max-w-full overflow-visible rounded-xl border border-slate-700/45 bg-slate-950/30'
+            ? 'flex h-[85dvh] max-h-[85dvh] w-full max-w-4xl flex-col rounded-2xl border border-sky-400/35 bg-[#0b1220] shadow-[0_24px_70px_rgba(2,6,23,0.92)] pointer-events-auto'
+            : 'relative w-full min-w-0 max-w-full overflow-visible rounded-xl border border-slate-700/45 bg-slate-950/30 pointer-events-auto'
         }
       >
         <div
           className={
             isModalOpen
-              ? 'flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#101a2e] px-3.5 py-2'
+              ? 'flex shrink-0 items-center justify-between gap-2 rounded-t-2xl border-b border-white/[0.08] bg-[#101a2e] px-3.5 py-2'
               : 'flex items-center justify-end px-2 pt-1.5 pb-0.5'
           }
         >
@@ -5310,23 +5425,31 @@ const InteractiveCardIframe = memo(function InteractiveCardIframe({
             )}
           </button>
         </div>
-        <iframe
-          ref={iframeRef}
-          title="Trình khởi tạo tương tác Character Card"
-          sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
-          srcDoc={srcDoc}
-          style={{
-            height: isModalOpen ? '100%' : `${frameHeight}px`,
-            width: '100%',
-            minWidth: '100%',
-            maxWidth: '100%',
-          }}
+        <div
           className={
             isModalOpen
-              ? 'relative z-20 block min-h-0 flex-1 border-0 bg-transparent pointer-events-auto'
-              : 'relative z-20 block rounded-b-xl border-0 bg-transparent pointer-events-auto transition-[height] duration-150 ease-out'
+              ? 'min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain rounded-b-2xl pointer-events-auto [touch-action:pan-y] [-webkit-overflow-scrolling:touch]'
+              : 'w-full overflow-x-hidden overflow-y-auto overscroll-contain rounded-b-xl pointer-events-auto [touch-action:pan-y] [-webkit-overflow-scrolling:touch]'
           }
-        />
+        >
+          <iframe
+            ref={iframeRef}
+            title="Trình khởi tạo tương tác Character Card"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
+            srcDoc={srcDoc}
+            style={{
+              height: isModalOpen ? '100%' : `${frameHeight}px`,
+              width: '100%',
+              minWidth: '100%',
+              maxWidth: '100%',
+            }}
+            className={
+              isModalOpen
+                ? 'relative z-20 block min-h-full w-full border-0 bg-transparent pointer-events-auto'
+                : 'relative z-20 block w-full rounded-b-xl border-0 bg-transparent pointer-events-auto transition-[height] duration-150 ease-out'
+            }
+          />
+        </div>
       </div>
     </div>
   );
@@ -5680,8 +5803,11 @@ function isLkpOuterProseShellDiv(el: Element): boolean {
           SYSTEM_NOTICE_LINE_RE.test(val.trim()) ||
           BOX_DRAWING_LINE_RE.test(val.trim()) ||
           INNER_THOUGHT_HEADER_RE.test(val) ||
+          PARALLEL_WORLD_HEADER_RE.test(val) ||
+          EXTRA_STORY_HEADER_RE.test(val) ||
+          Boolean(parseSpecialTitleEffectLine(val)) ||
           val.includes(':::') ||
-          /<(?:wave_mind|inner_thought|fate_ui)\b/i.test(val)
+          /<(?:wave_mind|inner_thought|fate_ui|parallel|undertone|extra|sidestory|side_story|title|title_card|header_effect|lk_[a-z0-9_-]+)\b/i.test(val)
         ) {
           hasRichArkBlockSyntax = true;
         }
@@ -5844,13 +5970,13 @@ function wrapLkpDirectProseIntoParagraphs(
 }
 
 const KINH_GIOI_END_HUD_CLASS_RE =
-  /\b(?:lkp-status|lkp-ccard|lkp-ch-wrap|lkp-parallel|lkp-hud)\b/i;
+  /\b(?:lkp-status|lkp-ccard|lkp-ch-wrap|lkp-parallel|lkp-extra|lkp-hud)\b/i;
 
 const KINH_GIOI_END_HUD_SELECTOR =
-  '.lkp-status, .lkp-ccard, .lkp-ch-wrap, .lkp-parallel, .lkp-hud, [data-lk-status], [data-lkp-status]';
+  '.lkp-status, .lkp-ccard, .lkp-ch-wrap, .lkp-parallel, .lkp-extra, .lkp-hud, [data-lk-status], [data-lkp-status]';
 
 const KINH_GIOI_END_HUD_TITLE_RE =
-  /cục\s*diện\s*kính\s*giới|cục\s*diện\s*hiện\s*tại|bảng\s*cục\s*diện|thế\s*giới\s*song\s*song/i;
+  /cục\s*diện\s*kính\s*giới|cục\s*diện\s*hiện\s*tại|bảng\s*cục\s*diện|thế\s*giới\s*song\s*song|tuyến\s*ngầm\s*song\s*song|ngoại\s*truyện/i;
 
 function isKinhGioiEndHudElement(el: Element): boolean {
   const tag = el.tagName.toLowerCase();
@@ -5869,8 +5995,8 @@ function isKinhGioiEndHudElement(el: Element): boolean {
     return true;
   }
 
-  // Never misclassify the opening stamp (<lk_stamp>) or CoT box or inline mind block as end HUD
-  if (/\b(?:lkp-stamp|lkp-cot-box|lkp-mind)\b/i.test(cls)) {
+  // Never misclassify the opening stamp (<lk_stamp>), title effect card, CoT box or inline mind block as end HUD
+  if (/\b(?:lkp-stamp|lkp-title-card|lkp-cot-box|lkp-mind)\b/i.test(cls)) {
     return false;
   }
 
@@ -6107,14 +6233,27 @@ function compileLkpDisplayHtml(
   let preCleaned = sanitizeLeakedDisplayMarkers(
     stripArkInternalTagsForLkp(rawHtml)
       .replace(/<!--\s*lk_[\s\S]*?-->/gi, '')
-      .replace(/<(lk_cot|lk_review|lk_choices)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
-      .replace(/<(lk_cot|lk_review|lk_choices)\b[^>]*>[\s\S]*$/gi, ''),
+      .replace(/<(lk_cot|lk_review)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+      .replace(/<(lk_cot|lk_review)\b[^>]*>[\s\S]*$/gi, ''),
     true,
   );
 
-  // Fallback extraction if any WeChat / Bank / News / Dashboard / FateUI blocks remain in preCleaned
+  // Normalize glued `<fate_ui>:::` and `}:::` / `.:::` / `]:::` / `:::</fate_ui>` BEFORE any regex/DOMParser runs
+  preCleaned = preprocessFateUiAndTripleColons(preCleaned);
+
+  // Convert any un-expanded raw <lk_stamp> / <lk_mind> / <lk_status> / <lk_parallel> / <lk_theater> / <lk_memo> / <lk_choices> / <lk_*> tags
+  // into framed LKP HTML BEFORE DOMParser runs so unknown custom tags are never unwrapped or escaped as raw text
+  const preSearchRegex =
+    query.length >= 2 ? new RegExp(`(${escapeRegExp(query)})`, 'giu') : null;
+  preCleaned = convertRawLkTagsToFramedHtml(
+    preCleaned,
+    charMatcher,
+    preSearchRegex,
+  );
+
+  // Always extract any remaining <fate_ui> / :::wechat / :::system / :::bank / etc. blocks when !showRawTags
   const fateBlocks: LkpFateBlockList[] = [...preExtractedFateBlocks];
-  if (useArkDefaultUI) {
+  {
     const extra = extractFateUiPlaceholdersForLkp(
       preCleaned,
       fateBlocks.length,
@@ -7225,12 +7364,821 @@ function formatInlineHtml(
   return html;
 }
 
+const LK_CONTROL_OR_INLINE_TAGS: ReadonlySet<string> = new Set([
+  'lk_cot',
+  'lk_review',
+  'lk_ruby',
+  'lk_beat',
+  'lk_wc',
+]);
+
+const LK_COLLAPSIBLE_STATUS_TAGS: ReadonlySet<string> = new Set([
+  'lk_status',
+  'lk_hud',
+  'lk_stat',
+  'lk_panel',
+  'lk_ccard',
+  'lk_sheet',
+]);
+
+const LK_COLLAPSIBLE_PARALLEL_TAGS: ReadonlySet<string> = new Set([
+  'lk_parallel',
+  'lk_undertone',
+  'lk_world',
+  'lk_hidden',
+  'parallel',
+  'parallel_world',
+  'parallel-world',
+  'wave_parallel',
+  'undertone',
+  'subtext',
+  'hidden_line',
+  'hidden_plot',
+  'an_tuyen',
+  'tuyen_ngam',
+  'tuyen_an',
+  'song_song',
+]);
+
+const LK_COLLAPSIBLE_EXTRA_TAGS: ReadonlySet<string> = new Set([
+  'lk_extra',
+  'lk_sidestory',
+  'lk_side',
+  'lk_omake',
+  'lk_theater',
+  'extra',
+  'sidestory',
+  'side_story',
+  'side-story',
+  'omake',
+  'ngoai_truyen',
+  'ngoai-truyen',
+  'phien_ngoai',
+  'phien-ngoai',
+]);
+
+const LK_TAG_LABELS: Record<string, { icon: string; label: string; border: string; bg: string; title: string }> = {
+  lk_stamp: {
+    icon: '📍',
+    label: 'Bối cảnh',
+    border: 'border-amber-400/30',
+    bg: 'bg-gradient-to-r from-[#181510]/90 via-[#151824]/90 to-[#111726]/90',
+    title: 'text-amber-200',
+  },
+  lk_status: {
+    icon: '📊',
+    label: 'Cục diện & Trạng thái',
+    border: 'border-emerald-400/25',
+    bg: 'bg-[#0d1626]/90',
+    title: 'text-emerald-200',
+  },
+  lk_hud: {
+    icon: '📊',
+    label: 'Bảng trạng thái',
+    border: 'border-emerald-400/25',
+    bg: 'bg-[#0d1626]/90',
+    title: 'text-emerald-200',
+  },
+  lk_stat: {
+    icon: '📊',
+    label: 'Chỉ số & Trạng thái',
+    border: 'border-emerald-400/25',
+    bg: 'bg-[#0d1626]/90',
+    title: 'text-emerald-200',
+  },
+  lk_panel: {
+    icon: '🗂️',
+    label: 'Bảng thông tin',
+    border: 'border-emerald-400/25',
+    bg: 'bg-[#0d1626]/90',
+    title: 'text-emerald-200',
+  },
+  lk_ccard: {
+    icon: '🪪',
+    label: 'Hồ sơ nhân vật',
+    border: 'border-sky-400/25',
+    bg: 'bg-[#0f172a]/90',
+    title: 'text-sky-200',
+  },
+  lk_sheet: {
+    icon: '📋',
+    label: 'Bảng dữ liệu',
+    border: 'border-emerald-400/25',
+    bg: 'bg-[#0d1626]/90',
+    title: 'text-emerald-200',
+  },
+  lk_parallel: {
+    icon: '🌐',
+    label: 'Thế giới song song',
+    border: 'border-violet-400/25',
+    bg: 'bg-[#141229]/90',
+    title: 'text-violet-200',
+  },
+  lk_world: {
+    icon: '🌐',
+    label: 'Tuyến thế giới',
+    border: 'border-violet-400/25',
+    bg: 'bg-[#141229]/90',
+    title: 'text-violet-200',
+  },
+  lk_note: {
+    icon: '📝',
+    label: 'Ghi chú',
+    border: 'border-amber-400/25',
+    bg: 'bg-[#171620]/90',
+    title: 'text-amber-200',
+  },
+  lk_memo: {
+    icon: '📝',
+    label: 'Ghi chép',
+    border: 'border-amber-400/25',
+    bg: 'bg-[#171620]/90',
+    title: 'text-amber-200',
+  },
+  lk_theater: {
+    icon: '🎭',
+    label: 'Tiểu kịch trường · Ngoại truyện',
+    border: 'border-indigo-400/30',
+    bg: 'bg-gradient-to-br from-[#16132a]/92 via-[#131729]/92 to-[#101424]/92',
+    title: 'text-amber-200',
+  },
+  lk_choices: {
+    icon: '🧭',
+    label: 'Lựa chọn hành động',
+    border: 'border-sky-400/25',
+    bg: 'bg-[#0e1728]/92',
+    title: 'text-sky-200',
+  },
+  lk_scene: {
+    icon: '🎬',
+    label: 'Chuyển cảnh',
+    border: 'border-amber-400/30',
+    bg: 'bg-[#161522]/90',
+    title: 'text-amber-200',
+  },
+  lk_banner: {
+    icon: '🚩',
+    label: 'Tiêu đề cảnh',
+    border: 'border-amber-400/30',
+    bg: 'bg-[#161522]/90',
+    title: 'text-amber-200',
+  },
+  lk_chapter: {
+    icon: '📖',
+    label: 'Chương hồi',
+    border: 'border-amber-400/30',
+    bg: 'bg-[#17151f]/90',
+    title: 'text-amber-200',
+  },
+  lk_title: {
+    icon: '✦',
+    label: 'Mục lục',
+    border: 'border-amber-400/30',
+    bg: 'bg-[#17151f]/90',
+    title: 'text-amber-200',
+  },
+  lk_letter: {
+    icon: '✉️',
+    label: 'Thư tín',
+    border: 'border-amber-300/25',
+    bg: 'bg-[#18161e]/90',
+    title: 'text-amber-100',
+  },
+  lk_diary: {
+    icon: '📓',
+    label: 'Nhật ký',
+    border: 'border-amber-300/25',
+    bg: 'bg-[#18161e]/90',
+    title: 'text-amber-100',
+  },
+  lk_msg: {
+    icon: '💬',
+    label: 'Tin nhắn',
+    border: 'border-sky-400/25',
+    bg: 'bg-[#0f182a]/90',
+    title: 'text-sky-200',
+  },
+  lk_chat: {
+    icon: '💬',
+    label: 'Hội thoại',
+    border: 'border-sky-400/25',
+    bg: 'bg-[#0f182a]/90',
+    title: 'text-sky-200',
+  },
+  lk_phone: {
+    icon: '📱',
+    label: 'Điện thoại',
+    border: 'border-sky-400/25',
+    bg: 'bg-[#0f182a]/90',
+    title: 'text-sky-200',
+  },
+  lk_alert: {
+    icon: '⚡',
+    label: 'Thông báo',
+    border: 'border-amber-400/35',
+    bg: 'bg-[#1b1712]/90',
+    title: 'text-amber-200',
+  },
+  lk_notice: {
+    icon: '🔔',
+    label: 'Thông báo',
+    border: 'border-sky-400/30',
+    bg: 'bg-[#0d1c33]/90',
+    title: 'text-sky-200',
+  },
+  lk_system: {
+    icon: '⚙️',
+    label: 'Hệ thống',
+    border: 'border-cyan-400/30',
+    bg: 'bg-[#0c1b2a]/90',
+    title: 'text-cyan-200',
+  },
+  lk_news: {
+    icon: '📰',
+    label: 'Tin tức',
+    border: 'border-rose-400/25',
+    bg: 'bg-[#19131e]/90',
+    title: 'text-rose-200',
+  },
+  lk_quote: {
+    icon: '❝',
+    label: 'Trích dẫn',
+    border: 'border-indigo-400/25',
+    bg: 'bg-[#13162a]/90',
+    title: 'text-indigo-200',
+  },
+  lk_card: {
+    icon: '🗂️',
+    label: 'Thẻ thông tin',
+    border: 'border-sky-400/25',
+    bg: 'bg-[#10182b]/90',
+    title: 'text-sky-200',
+  },
+  lk_box: {
+    icon: '▣',
+    label: 'Khung nội dung',
+    border: 'border-slate-400/25',
+    bg: 'bg-[#111827]/90',
+    title: 'text-slate-200',
+  },
+  lk_info: {
+    icon: 'ℹ️',
+    label: 'Thông tin',
+    border: 'border-sky-400/25',
+    bg: 'bg-[#0f1a2e]/90',
+    title: 'text-sky-200',
+  },
+  lk_timeline: {
+    icon: '⏳',
+    label: 'Dòng thời gian',
+    border: 'border-amber-400/25',
+    bg: 'bg-[#171620]/90',
+    title: 'text-amber-200',
+  },
+};
+
+function parseLkXmlAttrs(rawAttrs: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  if (!rawAttrs || !rawAttrs.trim()) return attrs;
+  const attrRe =
+    /([a-zA-Z_][a-zA-Z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/g;
+  let m: RegExpExecArray | null;
+  while ((m = attrRe.exec(rawAttrs)) !== null) {
+    const key = m[1].toLowerCase();
+    const val = (m[2] ?? m[3] ?? m[4] ?? '').trim();
+    if (val) attrs[key] = val;
+  }
+  return attrs;
+}
+
+function humanizeLkTagLabel(tagName: string): string {
+  const suffix = tagName.replace(/^lk_/i, '').replace(/[_-]+/g, ' ').trim();
+  if (!suffix) return 'Thẻ Kính Giới';
+  return suffix.charAt(0).toUpperCase() + suffix.slice(1);
+}
+
+function formatLkInnerTextLine(
+  line: string,
+  charMatcher?: CharacterMatcher,
+  searchRegex?: RegExp | null,
+): string {
+  if (charMatcher) {
+    return formatInlineHtml(line, charMatcher, searchRegex ?? null);
+  }
+  return formatLkpInlineMarkdown(line, searchRegex ?? null);
+}
+
+function renderTitleEffectCardHtml(
+  meta: string,
+  title: string,
+  subtitle: string,
+  charMatcher?: CharacterMatcher,
+  searchRegex?: RegExp | null,
+): string {
+  const cleanMeta = meta.trim();
+  const cleanTitle = title.trim();
+  const cleanSub = subtitle.trim();
+  if (!cleanMeta && !cleanTitle && !cleanSub) return '';
+  const metaHtml = cleanMeta
+    ? `<div class="mb-1.5 flex items-center justify-center gap-2 text-[11.5px] font-medium tracking-wide text-amber-200/85"><span class="h-px w-6 bg-gradient-to-r from-transparent to-amber-400/50"></span><span class="italic">${formatLkInnerTextLine(cleanMeta, charMatcher, searchRegex)}</span><span class="h-px w-6 bg-gradient-to-l from-transparent to-amber-400/50"></span></div>`
+    : '';
+  const titleHtml = cleanTitle
+    ? `<div class="text-[17px] font-bold tracking-tight text-amber-50 sm:text-[18.5px] break-words">${formatLkInnerTextLine(cleanTitle, charMatcher, searchRegex)}</div>`
+    : '';
+  const subHtml = cleanSub
+    ? `<div class="mt-1 text-xs text-slate-300/85 break-words">${formatLkInnerTextLine(cleanSub, charMatcher, searchRegex)}</div>`
+    : '';
+  return `<div class="lkp-title-card ark-ui-island my-4 overflow-hidden rounded-2xl border border-amber-400/30 bg-gradient-to-br from-[#1b1612]/95 via-[#151828]/95 to-[#101524]/95 px-4 py-3.5 text-center shadow-md">${metaHtml}${titleHtml}${subHtml}</div>`;
+}
+
+function renderLkTagBlockHtml(
+  rawTagName: string,
+  rawAttrs: string,
+  rawInner: string,
+  charMatcher?: CharacterMatcher,
+  searchRegex?: RegExp | null,
+): string {
+  const tagName = rawTagName.toLowerCase();
+  const attrs = parseLkXmlAttrs(rawAttrs);
+  const cleanedInner = rawInner.replace(/\r\n/g, '\n').trim();
+
+  // 1. <lk_stamp> — Framed Scene / Time / Location / Weather Stamp Card
+  if (tagName === 'lk_stamp') {
+    const stampChips: Array<{ icon: string; label?: string; value: string }> = [];
+    const attrMetaOrder: Array<{ keys: string[]; icon: string; label?: string }> = [
+      { keys: ['chapter', 'ch', 'act', 'arc'], icon: '📖' },
+      { keys: ['title', 'scene', 'name'], icon: '✦' },
+      { keys: ['date', 'day', 'era', 'year'], icon: '📅' },
+      { keys: ['time', 'hour', 'clock'], icon: '🕒' },
+      { keys: ['loc', 'location', 'place', 'area', 'addr', 'where'], icon: '📍' },
+      { keys: ['weather', 'climate', 'sky', 'temp'], icon: '🌤️' },
+      { keys: ['mood', 'tone', 'bgm'], icon: '🎵' },
+    ];
+    const consumedAttrKeys = new Set<string>();
+    for (const group of attrMetaOrder) {
+      for (const k of group.keys) {
+        if (attrs[k]) {
+          stampChips.push({ icon: group.icon, value: attrs[k] });
+          consumedAttrKeys.add(k);
+          break;
+        }
+      }
+    }
+    for (const [k, v] of Object.entries(attrs)) {
+      if (consumedAttrKeys.has(k) || k === 'class' || k === 'id' || k === 'style') continue;
+      stampChips.push({ icon: '•', label: k, value: v });
+    }
+
+    const extraBodyLines: string[] = [];
+    if (cleanedInner) {
+      const lines = cleanedInner
+        .split('\n')
+        .map((ln) => ln.trim())
+        .filter(Boolean);
+      if (lines.length === 1 && !lines[0].includes('\n')) {
+        const single = lines[0];
+        const parts = single
+          .split(/\s*(?:\||｜|┃|·|•|—|–|\/{2,})\s*/)
+          .map((p) => p.trim())
+          .filter(Boolean);
+        if (parts.length >= 2 && parts.length <= 6) {
+          const defaultIcons = ['🕒', '📍', '🌤️', '✦', '📅', '•'];
+          parts.forEach((part, idx) => {
+            const kvMatch = /^([^:：]{1,22})[:：]\s*(.+)$/.exec(part);
+            if (kvMatch) {
+              const keyLow = kvMatch[1].trim().toLowerCase();
+              const icon =
+                /thời gian|giờ|ngày|time|date|năm/.test(keyLow)
+                  ? '🕒'
+                  : /địa điểm|vị trí|nơi|loc|place|cảnh/.test(keyLow)
+                    ? '📍'
+                    : /thời tiết|trời|khí hậu|weather/.test(keyLow)
+                      ? '🌤️'
+                      : '✦';
+              stampChips.push({
+                icon,
+                label: kvMatch[1].trim(),
+                value: kvMatch[2].trim(),
+              });
+            } else {
+              stampChips.push({
+                icon: defaultIcons[idx] || '•',
+                value: part,
+              });
+            }
+          });
+        } else {
+          stampChips.push({ icon: '📍', value: single });
+        }
+      } else {
+        for (const ln of lines) {
+          const kvMatch = /^([^:：]{1,24})[:：]\s*(.+)$/.exec(ln);
+          if (kvMatch && ln.length <= 90) {
+            const keyLow = kvMatch[1].trim().toLowerCase();
+            const icon =
+              /thời gian|giờ|ngày|time|date|năm/.test(keyLow)
+                ? '🕒'
+                : /địa điểm|vị trí|nơi|loc|place|cảnh/.test(keyLow)
+                  ? '📍'
+                  : /thời tiết|trời|khí hậu|weather/.test(keyLow)
+                    ? '🌤️'
+                    : '✦';
+            stampChips.push({
+              icon,
+              label: kvMatch[1].trim(),
+              value: kvMatch[2].trim(),
+            });
+          } else {
+            extraBodyLines.push(ln);
+          }
+        }
+      }
+    }
+
+    if (stampChips.length === 0 && extraBodyLines.length === 0) return '';
+
+    const chipsHtml = stampChips
+      .map((chip, idx) => {
+        const sep =
+          idx > 0
+            ? '<span class="mx-1.5 text-amber-400/35 select-none" aria-hidden="true">·</span>'
+            : '';
+        const labelHtml = chip.label
+          ? `<span class="text-amber-300/80 font-medium">${escapeHtml(chip.label)}:</span> `
+          : '';
+        return `${sep}<span class="inline-flex items-center gap-1 text-[12.5px] leading-snug text-amber-100/95"><span class="text-[12px] opacity-85" aria-hidden="true">${chip.icon}</span><span>${labelHtml}${formatLkInnerTextLine(chip.value, charMatcher, searchRegex)}</span></span>`;
+      })
+      .join('');
+
+    const bodyHtml = extraBodyLines.length
+      ? `<div class="mt-2 border-t border-amber-400/15 pt-2 space-y-1 text-[13px] leading-relaxed text-slate-200/90">${extraBodyLines
+          .map(
+            (ln) =>
+              `<p class="mb-0">${formatLkInnerTextLine(ln, charMatcher, searchRegex)}</p>`,
+          )
+          .join('')}</div>`
+      : '';
+
+    return `<div class="lkp-stamp ark-ui-island my-3.5 rounded-xl border border-amber-400/30 bg-gradient-to-r from-[#191611]/92 via-[#151824]/92 to-[#111726]/92 px-3.5 py-2.5 shadow-sm"><div class="flex flex-wrap items-center gap-y-1">${chipsHtml}</div>${bodyHtml}</div>`;
+  }
+
+  // 1b. Title Effect / Scene Banner (<title>, <title_card>, <header_effect>, <scene_title>, <chapter_title>, <banner>, <lk_title>, <lk_banner>)
+  if (isTitleEffectBlockType(tagName)) {
+    const innerLines = cleanedInner
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l && !DIVIDER_ONLY_LINE_RE.test(l));
+    const special =
+      innerLines.length === 1
+        ? parseSpecialTitleEffectLine(innerLines[0])
+        : innerLines.length >= 2
+          ? parseTwoLineTitleEffect(innerLines[0], innerLines[1])
+          : null;
+    const meta = (
+      attrs.meta ||
+      attrs.stamp ||
+      attrs.scene ||
+      attrs.time ||
+      attrs.loc ||
+      special?.meta ||
+      (innerLines.length >= 2 ? innerLines[0] : '')
+    ).trim();
+    const title = (
+      attrs.title ||
+      attrs.name ||
+      special?.title ||
+      (innerLines.length >= 2 ? innerLines[1] : innerLines[0] || '')
+    )
+      .replace(/^#{1,4}\s+/, '')
+      .replace(/^\*{1,2}(.+)\*{1,2}$/, '$1')
+      .trim();
+    const subtitle = (
+      attrs.subtitle ||
+      attrs.sub ||
+      (innerLines.length >= 3 ? innerLines.slice(2).join(' · ') : '')
+    ).trim();
+    return renderTitleEffectCardHtml(meta, title, subtitle, charMatcher, searchRegex);
+  }
+
+  // 2. <lk_mind> — Collapsible Tiếng lòng card
+  if (tagName === 'lk_mind') {
+    const lines = cleanedInner
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) return '';
+    const charName = (
+      attrs.character ||
+      attrs.char ||
+      attrs.name ||
+      attrs.speaker ||
+      attrs.title ||
+      ''
+    ).trim();
+    const hasSearchMatch = Boolean(
+      searchRegex &&
+        lines.some((ml) => {
+          searchRegex.lastIndex = 0;
+          return searchRegex.test(ml);
+        }),
+    );
+    const titleHtml = charName
+      ? `<span class="min-w-0 truncate">💗 Tiếng lòng · <span class="text-rose-100">${escapeHtml(charName)}</span></span>`
+      : '<span>💗 Tiếng lòng</span>';
+    const innerBody = lines
+      .map(
+        (ml) =>
+          `<p class="mb-2 last:mb-0">${formatLkInnerTextLine(ml, charMatcher, searchRegex)}</p>`,
+      )
+      .join('');
+    return `<details class="lkp-mind ark-ui-island my-3.5 overflow-hidden rounded-xl border border-rose-400/25 bg-[#14172a]/90"${hasSearchMatch ? ' open' : ''}><summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2 text-xs font-semibold text-rose-200 select-none hover:bg-white/[0.04] [&::-webkit-details-marker]:hidden">${titleHtml}<span class="shrink-0 text-[11px] font-normal text-slate-400">Chạm để mở / thu gọn</span></summary><div class="border-t border-white/[0.07] px-3.5 py-2.5 text-[14.5px] leading-relaxed text-slate-200/95">${innerBody}</div></details>`;
+  }
+
+  // 2B. <lk_choices> — Framed clickable choice card (.lkp-ch-wrap) when not already transformed by ST Regex
+  if (tagName === 'lk_choices') {
+    const choiceItems = cleanedInner
+      .split('\n')
+      .map((ln) =>
+        ln
+          .replace(/<\/?(?:choice|option|item|li|p)\b[^>]*>/gi, '')
+          .replace(/^\s*(?:[-•*▪▸▹►→➤]|(?:\[?\d{1,2}\]?[.)、:]?)|(?:[A-D][.)、:]))\s*/i, '')
+          .trim(),
+      )
+      .filter((ln) => ln.length > 0 && !DIVIDER_ONLY_LINE_RE.test(ln));
+    if (choiceItems.length === 0) return '';
+    const buttonsHtml = choiceItems
+      .map((item, idx) => {
+        const cleanSend = item.replace(/\*{1,2}|__|`/g, '').trim();
+        return `<button type="button" data-lkp-send="${escapeHtml(cleanSend)}" class="lkp-btn group flex w-full items-start gap-2.5 rounded-xl border border-sky-400/22 bg-sky-500/[0.06] px-3 py-2 text-left text-[13.5px] leading-snug text-slate-100 transition hover:border-sky-400/45 hover:bg-sky-500/[0.14]"><span class="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-sky-500/20 text-[11px] font-bold text-sky-200 tabular-nums">${idx + 1}</span><span class="min-w-0 flex-1 break-words">${formatLkInnerTextLine(item, charMatcher, searchRegex)}</span></button>`;
+      })
+      .join('');
+    return `<div class="lkp-ch-wrap ark-ui-island my-3.5 overflow-hidden rounded-xl border border-sky-400/25 bg-[#0d1626]/92 shadow-sm"><div class="flex items-center justify-between gap-2 border-b border-sky-400/15 bg-sky-500/[0.07] px-3.5 py-2 text-xs font-semibold text-sky-200"><span>🧭 Lựa chọn hành động</span><span class="text-[10.5px] font-normal text-slate-400">Chạm để chọn</span></div><div class="space-y-2 p-3">${buttonsHtml}</div></div>`;
+  }
+
+  // 3. <lk_status> / <lk_hud> / <parallel> / <extra> / <sidestory> / <lk_theater> / etc. — Framed panel
+  const isParallelTag = LK_COLLAPSIBLE_PARALLEL_TAGS.has(tagName);
+  const isExtraTag = LK_COLLAPSIBLE_EXTRA_TAGS.has(tagName);
+  const theme =
+    LK_TAG_LABELS[tagName] ||
+    (isParallelTag
+      ? {
+          icon: '🌐',
+          label: 'Tuyến ngầm song song',
+          border: 'border-cyan-400/25',
+          bg: 'bg-cyan-950/25',
+          title: 'text-cyan-200',
+        }
+      : isExtraTag
+        ? {
+            icon: '📖',
+            label: 'Ngoại truyện',
+            border: 'border-indigo-400/30',
+            bg: 'bg-gradient-to-br from-[#16132a]/92 via-[#131729]/92 to-[#101424]/92',
+            title: 'text-amber-200',
+          }
+        : {
+            icon: '◈',
+            label: humanizeLkTagLabel(tagName),
+            border: 'border-sky-400/25',
+            bg: 'bg-[#10182b]/90',
+            title: 'text-sky-200',
+          });
+  const customTitle = (
+    attrs.title ||
+    attrs.header ||
+    attrs.label ||
+    attrs.name ||
+    attrs.character ||
+    ''
+  ).trim();
+  const displayHeader = customTitle
+    ? `${theme.icon} ${theme.label} · ${customTitle}`
+    : `${theme.icon} ${theme.label}`;
+  const lines = cleanedInner
+    .split('\n')
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim().length > 0 && !DIVIDER_ONLY_LINE_RE.test(l.trim()));
+  const attrPairs = Object.entries(attrs).filter(
+    ([k]) =>
+      !['title', 'header', 'label', 'name', 'character', 'class', 'id', 'style'].includes(k),
+  );
+  if (lines.length === 0 && attrPairs.length === 0 && !customTitle) return '';
+
+  const hasSearchMatch = Boolean(
+    searchRegex &&
+      (lines.some((ln) => {
+        searchRegex.lastIndex = 0;
+        return searchRegex.test(ln);
+      }) ||
+        (customTitle && ((searchRegex.lastIndex = 0), searchRegex.test(customTitle)))),
+  );
+
+  const attrBadgesHtml =
+    attrPairs.length > 0
+      ? `<div class="mb-2 flex flex-wrap gap-1.5">${attrPairs
+          .map(
+            ([k, v]) =>
+              `<span class="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11.5px] text-slate-200"><span class="text-slate-400">${escapeHtml(k)}:</span> ${escapeHtml(v)}</span>`,
+          )
+          .join('')}</div>`
+      : '';
+
+  const bodyLinesHtml = lines
+    .map(
+      (ln) =>
+        `<p class="mb-2 last:mb-0 leading-[1.75] text-slate-200/95">${formatLkInnerTextLine(ln.trim(), charMatcher, searchRegex)}</p>`,
+    )
+    .join('');
+
+  if (
+    LK_COLLAPSIBLE_STATUS_TAGS.has(tagName) ||
+    isParallelTag ||
+    isExtraTag
+  ) {
+    const widgetClass = isParallelTag
+      ? 'lkp-parallel'
+      : isExtraTag
+        ? 'lkp-extra'
+        : 'lkp-status';
+    const openByDefault = isExtraTag || hasSearchMatch;
+    return `<details class="${widgetClass} ark-ui-island my-3.5 overflow-hidden rounded-xl border ${theme.border} ${theme.bg} shadow-sm"${openByDefault ? ' open' : ''}><summary class="flex cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-2 text-xs font-semibold ${theme.title} select-none hover:bg-white/[0.04] [&::-webkit-details-marker]:hidden"><span class="min-w-0 truncate">${escapeHtml(displayHeader)}</span><span class="shrink-0 text-[11px] font-normal text-slate-400">Chạm để mở / thu gọn</span></summary><div class="border-t border-white/[0.07] px-3.5 py-2.5 text-[14px] leading-relaxed text-slate-200/95">${attrBadgesHtml}${bodyLinesHtml}</div></details>`;
+  }
+
+  // 4. Generic framed <lk_*> card (lk_card, lk_note, lk_box, lk_scene, lk_letter, etc.)
+  return `<div class="lkp-card ark-ui-island my-3.5 overflow-hidden rounded-xl border ${theme.border} ${theme.bg} shadow-sm"><div class="flex items-center justify-between gap-2 border-b border-white/[0.07] bg-white/[0.03] px-3.5 py-1.5 text-xs font-semibold ${theme.title}"><span class="min-w-0 truncate">${escapeHtml(displayHeader)}</span></div><div class="px-3.5 py-2.5 text-[14px] leading-relaxed text-slate-200/95">${attrBadgesHtml}${bodyLinesHtml}</div></div>`;
+}
+
+const SEMANTIC_STORY_XML_TAG_RE_SRC =
+  'lk_[a-z0-9_-]+|parallel_world|parallel-world|wave_parallel|parallel|undertone|subtext|hidden_line|hidden_plot|an_tuyen|tuyen_ngam|tuyen_an|song_song|extra|sidestory|side_story|side-story|omake|ngoai_truyen|ngoai-truyen|phien_ngoai|phien-ngoai|title_card|title-card|header_effect|header-effect|scene_title|chapter_title|banner|title';
+
+const SEMANTIC_STORY_XML_QUICK_RE = new RegExp(
+  `(?:<|&lt;)\\s*\\/?(?:${SEMANTIC_STORY_XML_TAG_RE_SRC})\\b`,
+  'i',
+);
+
+const SINGLE_LINE_UNCLOSED_XML_TAG_RE_SRC =
+  'lk_stamp|lk_title|lk_banner|lk_header|title_card|title-card|header_effect|header-effect|scene_title|chapter_title|banner|title';
+
+function normalizeRawLkTagWrappers(input: string): string {
+  if (!input || !SEMANTIC_STORY_XML_QUICK_RE.test(input)) return input;
+  let out = input;
+  // Unwrap accidental inline backticks or bold around semantic XML tags
+  out = out.replace(
+    new RegExp(
+      `(?:\`+|\\*\\*|__)[ \\t]*(<(\\/?)(${SEMANTIC_STORY_XML_TAG_RE_SRC})\\b[^>]*>)[ \\t]*(?:\`+|\\*\\*|__)`,
+      'gi',
+    ),
+    (_m, fullTag: string, _slash: string, tagName: string) =>
+      LK_CONTROL_OR_INLINE_TAGS.has(tagName.toLowerCase()) ? _m : fullTag,
+  );
+  // Decode entity-escaped semantic XML tags (when AI or upstream escaped them before display)
+  if (out.includes('&lt;')) {
+    out = out.replace(
+      new RegExp(
+        `&lt;(\\/?)(${SEMANTIC_STORY_XML_TAG_RE_SRC})\\b((?:(?!&gt;).)*?)(\\/?)\\s*&gt;`,
+        'gi',
+      ),
+      (_m, slash: string, tagName: string, attrs: string, selfClose: string) => {
+        if (LK_CONTROL_OR_INLINE_TAGS.has(tagName.toLowerCase())) return _m;
+        const decodedAttrs = attrs
+          .replace(/&quot;/g, '"')
+          .replace(/&#39;/g, "'")
+          .replace(/&amp;/g, '&');
+        return `<${slash}${tagName}${decodedAttrs}${selfClose}>`;
+      },
+    );
+  }
+  return out;
+}
+
+function extractRawLkTagBlocksToTokens(
+  input: string,
+  charMatcher?: CharacterMatcher,
+  searchRegex?: RegExp | null,
+): { textWithTokens: string; blocks: string[] } {
+  if (!input || !SEMANTIC_STORY_XML_QUICK_RE.test(input)) {
+    return { textWithTokens: input, blocks: [] };
+  }
+
+  // Temporarily protect <style>, <script>, <head>, and <svg> blocks so CSS/JS/HTML-head/SVG <title> are never altered
+  const ssStash: string[] = [];
+  let working = input.replace(
+    /<(style|script|head|svg)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+    (full) => {
+      const idx = ssStash.length;
+      ssStash.push(full);
+      return `\uE00BARKLKSS_${idx}\uE00C`;
+    },
+  );
+
+  working = normalizeRawLkTagWrappers(working);
+
+  const blocks: string[] = [];
+  const pushFramedBlock = (html: string): string => {
+    if (!html) return '';
+    const idx = blocks.length;
+    blocks.push(html);
+    return `\n\uE009ARKLKBLK_${idx}\uE00A\n`;
+  };
+
+  // 1. Paired <tag ...>...</tag> blocks (lk_*, parallel/undertone, extra/sidestory, title/banner)
+  working = working.replace(
+    new RegExp(
+      `<(${SEMANTIC_STORY_XML_TAG_RE_SRC})\\b([^>]*?)(?<!\\/)>([\\s\\S]*?)<\\/\\1\\s*>`,
+      'gi',
+    ),
+    (full, tagName: string, attrs: string, inner: string) => {
+      if (LK_CONTROL_OR_INLINE_TAGS.has(tagName.toLowerCase())) return full;
+      return pushFramedBlock(
+        renderLkTagBlockHtml(tagName, attrs, inner, charMatcher, searchRegex),
+      );
+    },
+  );
+
+  // 2. Self-closing <tag ... /> tags (common for <lk_stamp ... /> or <title_card ... />)
+  working = working.replace(
+    new RegExp(`<(${SEMANTIC_STORY_XML_TAG_RE_SRC})\\b([^>]*?)\\/\\s*>`, 'gi'),
+    (full, tagName: string, attrs: string) => {
+      if (LK_CONTROL_OR_INLINE_TAGS.has(tagName.toLowerCase())) return full;
+      return pushFramedBlock(
+        renderLkTagBlockHtml(tagName, attrs, '', charMatcher, searchRegex),
+      );
+    },
+  );
+
+  // 3a. Unclosed single-line/header tags (<lk_stamp>, <title>, <title_card>, <header_effect>, <banner>, ...): NEVER swallow story paragraphs
+  working = working.replace(
+    new RegExp(
+      `<(${SINGLE_LINE_UNCLOSED_XML_TAG_RE_SRC})\\b([^>]*)>([^\\n]*)`,
+      'gi',
+    ),
+    (_full, tagName: string, attrs: string, sameLineText: string) => {
+      const hasAttrs = Boolean(attrs && attrs.trim());
+      const trimmedLine = (sameLineText || '').trim();
+      if (hasAttrs && trimmedLine.length > 90) {
+        return `${pushFramedBlock(renderLkTagBlockHtml(tagName, attrs, '', charMatcher, searchRegex))}${sameLineText}`;
+      }
+      return pushFramedBlock(
+        renderLkTagBlockHtml(tagName, attrs, trimmedLine, charMatcher, searchRegex),
+      );
+    },
+  );
+
+  // 3b. Unclosed multi-line semantic blocks (<parallel>, <undertone>, <extra>, <sidestory>, <lk_*>, ...):
+  // Auto-close right before next semantic opening tag, `:::type`, HUD header, or EOF (supports truncated outputs!)
+  working = working.replace(
+    new RegExp(
+      `<(${SEMANTIC_STORY_XML_TAG_RE_SRC})\\b([^>]*)>([\\s\\S]*?)(?=(?:\\n[ \\t]*(?::::[ \\t]*[a-zA-Z0-9_-]+|<(?:${SEMANTIC_STORY_XML_TAG_RE_SRC}|fate_ui|mvu_state|UpdateVariable|lk_choices)\\b|(?:🎮|⚽|📊|🏢|📋|🧭|🗓️|⛰️|✍️?|🌐)\\s*\\[))|$)`,
+      'gi',
+    ),
+    (full, tagName: string, attrs: string, inner: string) => {
+      if (LK_CONTROL_OR_INLINE_TAGS.has(tagName.toLowerCase())) return full;
+      return pushFramedBlock(
+        renderLkTagBlockHtml(tagName, attrs, inner, charMatcher, searchRegex),
+      );
+    },
+  );
+
+  // 4. Clean up any stray orphan closing tags (</parallel>, </extra>, </title>, </lk_*>, ...)
+  working = working.replace(
+    new RegExp(`<\\/(${SEMANTIC_STORY_XML_TAG_RE_SRC})\\s*>`, 'gi'),
+    (full, tagName: string) =>
+      LK_CONTROL_OR_INLINE_TAGS.has(tagName.toLowerCase()) ? full : '',
+  );
+
+  if (ssStash.length > 0) {
+    working = working.replace(
+      /\uE00BARKLKSS_(\d+)\uE00C/g,
+      (_m, idxStr: string) => ssStash[Number(idxStr)] ?? '',
+    );
+  }
+
+  return { textWithTokens: working, blocks };
+}
+
+function convertRawLkTagsToFramedHtml(
+  input: string,
+  charMatcher?: CharacterMatcher,
+  searchRegex?: RegExp | null,
+): string {
+  const { textWithTokens, blocks } = extractRawLkTagBlocksToTokens(
+    input,
+    charMatcher,
+    searchRegex,
+  );
+  if (blocks.length === 0) return textWithTokens;
+  return textWithTokens.replace(
+    /\uE009ARKLKBLK_(\d+)\uE00A/g,
+    (_m, idxStr: string) => blocks[Number(idxStr)] ?? '',
+  );
+}
+
 const FATE_UI_OPEN_LINE_RE = /^<fate_ui\b[^>]*>$/i;
 const FATE_UI_CLOSE_LINE_RE = /^<\/fate_ui\s*>$/i;
-const TRIPLE_COLON_OPEN_LINE_RE = /^:::([a-zA-Z0-9_-]+)$/;
+const TRIPLE_COLON_OPEN_LINE_RE = /^:::[ \t]*([a-zA-Z0-9_-]+)(?:[ \t]+(.*))?$/;
 const TRIPLE_COLON_CLOSE_LINE_RE = /^:::\s*$/;
 const FATE_UI_META_BRACKET_RE =
-  /^\[([^\]|\r\n]{1,32})\|([^\]\r\n]{1,180})\]$/;
+  /^\[([^\]|\r\n]{1,40})\|([^\]\r\n]*)\]$/;
 
 function getFateUiCardTheme(
   rawType: string,
@@ -7369,16 +8317,7 @@ function getFateUiCardTheme(
 }
 
 function normalizeFateUiLineBoundaries(input: string): string {
-  let out = input;
-  if (/<\/?fate_ui\b/i.test(out)) {
-    out = out
-      .replace(/(<fate_ui\b[^>]*>)/gi, '\n$1\n')
-      .replace(/(<\/fate_ui\s*>)/gi, '\n$1\n');
-  }
-  if (out.includes(':::')) {
-    out = normalizeTripleColonBoundaries(out);
-  }
-  return out;
+  return preprocessFateUiAndTripleColons(input);
 }
 
 export function compileStoryTextToHtml(
@@ -7460,12 +8399,26 @@ export function compileStoryTextToHtml(
       },
     );
 
+    // Pre-process glued `<fate_ui>:::` and `}:::` / `.:::` / `]:::` / `:::</fate_ui>` BEFORE all parsers
+    const fatePreprocessedText =
+      preprocessFateUiAndTripleColons(summaryTokenizedText);
+
+    // Parse & frame ALL Kính Giới / LKP tags (<lk_stamp>, <lk_mind>, <lk_status>, <lk_parallel>, <lk_theater>, <lk_memo>, <lk_choices>, <lk_*>)
+    // BEFORE Markdown/HTML escaping so they NEVER leak as literal text (regardless of useArkDefaultUI)
+    const lkExtracted = extractRawLkTagBlocksToTokens(
+      fatePreprocessedText,
+      charMatcher,
+      searchRegex,
+    );
+    const lkTokenizedText = lkExtracted.textWithTokens;
+    const lkFramedCardBlocks = lkExtracted.blocks;
+
     // Extract raw <style>, <script>, and balanced HTML container blocks BEFORE Markdown formatting
     const protectedCardBlocks =
-      hasRichCardHtmlMarkup(summaryTokenizedText) ||
-      /<(?:style|script)\b/i.test(summaryTokenizedText)
-        ? protectRawHtmlAndScriptBlocks(summaryTokenizedText)
-        : { textWithTokens: summaryTokenizedText, blocks: [] as string[] };
+      hasRichCardHtmlMarkup(lkTokenizedText) ||
+      /<(?:style|script)\b/i.test(lkTokenizedText)
+        ? protectRawHtmlAndScriptBlocks(lkTokenizedText)
+        : { textWithTokens: lkTokenizedText, blocks: [] as string[] };
 
     const proseOnlyText = protectedCardBlocks.textWithTokens;
     const normalizedForBlocks = normalizeFateUiLineBoundaries(
@@ -7535,13 +8488,203 @@ export function compileStoryTextToHtml(
       containerType: string,
       rawCardLines: string[],
     ): string => {
+      if (isTitleEffectBlockType(containerType)) {
+        return renderLkTagBlockHtml(
+          containerType,
+          '',
+          rawCardLines.join('\n'),
+          charMatcher,
+          searchRegex,
+        );
+      }
+      if (
+        isParallelBlockType(containerType) ||
+        isExtraStoryBlockType(containerType)
+      ) {
+        return renderLkTagBlockHtml(
+          containerType,
+          '',
+          rawCardLines.join('\n'),
+          charMatcher,
+          searchRegex,
+        );
+      }
+
+      const normCardType = (containerType || 'fate_ui').trim().toLowerCase();
+
+      // Dedicated HTML renderer for :::wechat supporting [Liên hệ|...], {Nhận|Tên|Nội dung}, {Gửi|...}
+      if (normCardType === 'wechat') {
+        let contact = 'WeChat';
+        const bubbleHtmlList: string[] = [];
+        const curlyRe = /^\{([^}|\r\n]{1,36})\|([\s\S]*)\}$/;
+
+        for (const ln of rawCardLines) {
+          const lt = sanitizeTripleColonCardLine(ln).trim();
+          if (
+            !lt ||
+            FATE_UI_OPEN_LINE_RE.test(lt) ||
+            FATE_UI_CLOSE_LINE_RE.test(lt) ||
+            TRIPLE_COLON_CLOSE_LINE_RE.test(lt) ||
+            TRIPLE_COLON_OPEN_LINE_RE.test(lt)
+          ) {
+            continue;
+          }
+          const mm = FATE_UI_META_BRACKET_RE.exec(lt);
+          if (mm) {
+            const mk = mm[1].trim();
+            const mv = mm[2].trim();
+            if (/^(?:liên\s*hệ|người\s*gửi|nhóm|tiêu\s*đề|contact)$/i.test(mk) && mv) {
+              contact = mv;
+            }
+            continue;
+          }
+          const cm = curlyRe.exec(lt);
+          if (cm) {
+            const tag = cm[1].trim();
+            const normTag = tag
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, '')
+              .replace(/đ/gi, 'd')
+              .toLowerCase()
+              .trim();
+            const rest = cm[2].trim();
+            if (normTag === 'thoi gian' || normTag === 'time' || normTag === 'he thong') {
+              bubbleHtmlList.push(
+                `<div class="flex justify-center py-0.5"><span class="rounded-md bg-white/[0.06] px-2 py-0.5 text-[10.5px] text-slate-400">${escapeHtml(rest)}</span></div>`,
+              );
+              continue;
+            }
+            if (
+              normTag === 'gui' ||
+              normTag === 'toi' ||
+              normTag === 'me' ||
+              normTag === 'user' ||
+              normTag === 'sent'
+            ) {
+              const pipeIdx = rest.indexOf('|');
+              let sender = '';
+              let body = rest;
+              if (pipeIdx > 0) {
+                const maybeSender = rest.slice(0, pipeIdx).trim();
+                const maybeBody = rest.slice(pipeIdx + 1).trim();
+                if (maybeBody && maybeSender.length <= 36) {
+                  sender = /^(?:tôi|toi|me|user|bạn|ban)$/i.test(maybeSender)
+                    ? ''
+                    : maybeSender;
+                  body = maybeBody;
+                }
+              }
+              bubbleHtmlList.push(
+                `<div class="flex flex-col items-end">${sender ? `<div class="mb-0.5 pr-1 text-[10.5px] font-semibold text-emerald-300/80">${escapeHtml(sender)}</div>` : ''}<div class="max-w-[84%] rounded-2xl rounded-tr-sm bg-[#95ec69] px-3 py-2 text-[13.5px] leading-relaxed font-medium text-slate-950 shadow-sm break-words [overflow-wrap:anywhere]">${formatInlineHtml(body, charMatcher, searchRegex)}</div></div>`,
+              );
+              continue;
+            }
+            let sender = contact;
+            let body = rest;
+            if (
+              normTag === 'nhan' ||
+              normTag === 'msg' ||
+              normTag === 'recv' ||
+              normTag === 'received'
+            ) {
+              const pipeIdx = rest.indexOf('|');
+              if (pipeIdx > 0) {
+                sender = rest.slice(0, pipeIdx).trim() || contact;
+                body = rest.slice(pipeIdx + 1).trim();
+              }
+            } else {
+              sender = tag;
+            }
+            const initial = escapeHtml((sender || 'W').slice(0, 1).toUpperCase());
+            bubbleHtmlList.push(
+              `<div class="flex items-start gap-2"><div class="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-[11px] font-bold text-emerald-200 ring-1 ring-emerald-400/30">${initial}</div><div class="min-w-0 max-w-[82%]"><div class="mb-0.5 text-[10.5px] font-semibold text-slate-400">${escapeHtml(sender)}</div><div class="rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-[13.5px] leading-relaxed text-slate-900 shadow-sm break-words [overflow-wrap:anywhere]">${formatInlineHtml(body, charMatcher, searchRegex)}</div></div></div>`,
+            );
+            continue;
+          }
+          const colonMatch = /^([^:：]{1,24})\s*[:：]\s*(.+)$/.exec(lt);
+          if (colonMatch) {
+            const who = colonMatch[1].trim();
+            const body = colonMatch[2].trim();
+            if (/^(?:tôi|me|user|gửi)$/i.test(who)) {
+              bubbleHtmlList.push(
+                `<div class="flex justify-end"><div class="max-w-[84%] rounded-2xl rounded-tr-sm bg-[#95ec69] px-3 py-2 text-[13.5px] leading-relaxed font-medium text-slate-950 shadow-sm break-words [overflow-wrap:anywhere]">${formatInlineHtml(body, charMatcher, searchRegex)}</div></div>`,
+              );
+            } else {
+              const initial = escapeHtml(who.slice(0, 1).toUpperCase());
+              bubbleHtmlList.push(
+                `<div class="flex items-start gap-2"><div class="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-[11px] font-bold text-emerald-200 ring-1 ring-emerald-400/30">${initial}</div><div class="min-w-0 max-w-[82%]"><div class="mb-0.5 text-[10.5px] font-semibold text-slate-400">${escapeHtml(who)}</div><div class="rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-[13.5px] leading-relaxed text-slate-900 shadow-sm break-words [overflow-wrap:anywhere]">${formatInlineHtml(body, charMatcher, searchRegex)}</div></div></div>`,
+              );
+            }
+          } else {
+            const initial = escapeHtml((contact || 'W').slice(0, 1).toUpperCase());
+            bubbleHtmlList.push(
+              `<div class="flex items-start gap-2"><div class="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-[11px] font-bold text-emerald-200 ring-1 ring-emerald-400/30">${initial}</div><div class="min-w-0 max-w-[82%]"><div class="mb-0.5 text-[10.5px] font-semibold text-slate-400">${escapeHtml(contact)}</div><div class="rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-[13.5px] leading-relaxed text-slate-900 shadow-sm break-words [overflow-wrap:anywhere]">${formatInlineHtml(lt, charMatcher, searchRegex)}</div></div></div>`,
+            );
+          }
+        }
+        const bodyContent =
+          bubbleHtmlList.length > 0
+            ? bubbleHtmlList.join('')
+            : '<div class="text-center text-xs italic text-slate-400">Đang nhận tin nhắn WeChat...</div>';
+        return `<div class="ark-ui-island my-3.5 w-full max-w-full overflow-hidden rounded-2xl border border-emerald-500/25 bg-[#121920] shadow-md"><div class="flex items-center justify-between gap-2 border-b border-white/[0.08] bg-[#1a242d] px-3.5 py-2.5"><div class="flex min-w-0 items-center gap-2"><span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#07c160]/20 text-[#07c160] ring-1 ring-[#07c160]/35">💬</span><span class="truncate text-xs font-bold tracking-wide text-slate-100">${escapeHtml(contact)}</span></div><span class="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-emerald-300/80">WeChat</span></div><div class="space-y-2.5 bg-[#141c24] px-3 py-3.5 sm:px-4">${bodyContent}</div></div>`;
+      }
+
+      // Dedicated HTML renderer for :::bank supporting [Ngân hàng|...], [Thể loại|...], [Số tiền|...], [Số dư|...], [Tóm tắt|...]
+      if (normCardType === 'bank') {
+        let bankName = 'Ngân Hàng';
+        let category = 'Biến động số dư';
+        let amount = '';
+        let balance = '';
+        const summaryParts: string[] = [];
+        for (const ln of rawCardLines) {
+          const lt = sanitizeTripleColonCardLine(ln).trim();
+          if (
+            !lt ||
+            FATE_UI_OPEN_LINE_RE.test(lt) ||
+            FATE_UI_CLOSE_LINE_RE.test(lt) ||
+            TRIPLE_COLON_CLOSE_LINE_RE.test(lt) ||
+            TRIPLE_COLON_OPEN_LINE_RE.test(lt)
+          ) {
+            continue;
+          }
+          const mm = FATE_UI_META_BRACKET_RE.exec(lt);
+          if (mm) {
+            const mk = mm[1].trim();
+            const mv = mm[2].trim();
+            if (/^(?:ngân\s*hàng|bank)$/i.test(mk) && mv) bankName = mv;
+            else if (/^(?:thể\s*loại|loại\s*giao\s*dịch|giao\s*dịch)$/i.test(mk) && mv) category = mv;
+            else if (/^(?:số\s*tiền|tiền|biến\s*động)$/i.test(mk) && mv) amount = mv;
+            else if (/^(?:số\s*dư|số\s*dư\s*hiện\s*tại|balance)$/i.test(mk) && mv) balance = mv;
+            else if (/^(?:tóm\s*tắt|nội\s*dung|ghi\s*chú)$/i.test(mk) && mv) summaryParts.push(mv);
+            else if (mv) summaryParts.push(`${mk}: ${mv}`);
+          } else {
+            summaryParts.push(lt);
+          }
+        }
+        const isNeg = amount.trim().startsWith('-');
+        const fmtAmt = amount
+          ? /[¥$€£]|tệ|cny|vnd|vnđ|usd|krw|jpy|đ\b/i.test(amount)
+            ? amount
+            : `${amount} ¥`
+          : '0 ¥';
+        const fmtBal = balance
+          ? /[¥$€£]|tệ|cny|vnd|vnđ|usd|krw|jpy|đ\b/i.test(balance)
+            ? balance
+            : `${balance} ¥`
+          : '';
+        const summaryText = summaryParts.join(' · ');
+        return `<div class="ark-ui-island my-3.5 w-full max-w-full overflow-hidden rounded-2xl border border-emerald-400/25 bg-gradient-to-br from-[#0e1e1c] via-[#101c24] to-[#0c141d] shadow-md"><div class="flex items-center justify-between gap-2 border-b border-white/[0.08] bg-emerald-500/[0.08] px-3.5 py-2.5"><div class="flex min-w-0 items-center gap-2"><span class="shrink-0">🏦</span><span class="truncate text-xs font-bold text-emerald-100">${escapeHtml(bankName)}</span></div><span class="shrink-0 rounded-md bg-white/[0.07] px-2 py-0.5 text-[10.5px] font-semibold text-slate-200">${escapeHtml(category)}</span></div><div class="p-3.5 sm:p-4"><div class="flex flex-wrap items-baseline justify-between gap-2"><span class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Số tiền biến động</span><span class="text-xl font-extrabold tabular-nums tracking-tight ${isNeg ? 'text-rose-300' : 'text-emerald-300'}">${escapeHtml(fmtAmt)}</span></div>${fmtBal ? `<div class="mt-2.5 flex items-center justify-between gap-2 rounded-xl bg-white/[0.04] px-3 py-2 text-xs ring-1 ring-inset ring-white/[0.06]"><span class="text-slate-400">Số dư khả dụng</span><span class="font-bold tabular-nums text-slate-100">${escapeHtml(fmtBal)}</span></div>` : ''}${summaryText ? `<div class="mt-2.5 border-t border-white/[0.07] pt-2 text-[12.5px] leading-relaxed text-slate-300 break-words"><span class="font-semibold text-slate-400">Tóm tắt: </span>${formatInlineHtml(summaryText, charMatcher, searchRegex)}</div>` : ''}</div></div>`;
+      }
+
       const theme = getFateUiCardTheme(containerType, rawCardLines);
+      let headerTitleOverride = '';
       let headerSubtitle = '';
       const extraMetaPairs: Array<{ k: string; v: string }> = [];
       const contentLines: string[] = [];
 
       for (const ln of rawCardLines) {
-        const lt = ln.trim();
+        const cleanedLn = sanitizeTripleColonCardLine(ln);
+        const lt = cleanedLn.trim();
         if (
           FATE_UI_OPEN_LINE_RE.test(lt) ||
           FATE_UI_CLOSE_LINE_RE.test(lt) ||
@@ -7555,8 +8698,15 @@ export function compileStoryTextToHtml(
           const mk = metaMatch[1].trim();
           const mv = metaMatch[2].trim();
           if (
+            normCardType === 'system' &&
+            !headerTitleOverride &&
+            /^(?:thông\s*báo|cảnh\s*báo|kích\s*hoạt|nhiệm\s*vụ)/i.test(mk)
+          ) {
+            headerTitleOverride = mk;
+            if (mv) contentLines.push(mv);
+          } else if (
             !headerSubtitle &&
-            /^(?:tiêu\s*đề|title|tên|name|thời\s*gian|time|ngày|date|người\s*gửi|sender|nhóm|group)$/i.test(
+            /^(?:tiêu\s*đề|title|tên|name|thời\s*gian|time|ngày|date|người\s*gửi|sender|nhóm|group|ứng\s*dụng|app)$/i.test(
               mk,
             )
           ) {
@@ -7566,7 +8716,37 @@ export function compileStoryTextToHtml(
           }
           continue;
         }
-        contentLines.push(ln);
+        if (normCardType === 'system' && lt.includes('【')) {
+          const cleanLent = lt
+            .replace(/^(?:[-•*▪▸▹►]\s+)?(?:\*{1,2}|_{1,2})?(?:[\p{Extended_Pictographic}\uFE0F\u200D]+\s*)?(?=【)/u, '')
+            .replace(/(?<=】)(?:\*{1,2}|_{1,2})$/u, '')
+            .trim();
+          const lentMatch = /^【([^】]+)】(.*)$/.exec(cleanLent);
+          if (lentMatch) {
+            const innerTitle = lentMatch[1].trim();
+            const rest = lentMatch[2]
+              .replace(/^\*{1,2}|^_{1,2}|\*{1,2}$|_{1,2}$/g, '')
+              .replace(/^[:：\s-]+/, '')
+              .trim();
+            const colonIdx = innerTitle.search(/[:：]/);
+            if (colonIdx > 0 && !rest) {
+              const k = innerTitle.slice(0, colonIdx).trim();
+              const v = innerTitle.slice(colonIdx + 1).trim();
+              if (k && k.length <= 38 && v) {
+                contentLines.push(`**${k}:** ${v}`);
+                continue;
+              }
+            }
+            const isDingChime = /^(?:đinh|ting)[!！\s]/i.test(innerTitle);
+            if (!headerTitleOverride && innerTitle && !rest && !isDingChime) {
+              headerTitleOverride = innerTitle;
+              continue;
+            }
+            contentLines.push(rest ? `**${innerTitle}:** ${rest}` : innerTitle);
+            continue;
+          }
+        }
+        contentLines.push(cleanedLn);
       }
 
       const bodyHtml = compileLinesToHtml(contentLines, false);
@@ -7589,7 +8769,8 @@ export function compileStoryTextToHtml(
           ? ''
           : '<p class="text-xs italic text-slate-400">Đang nhận nội dung...</p>');
 
-      return `<div class="${theme.cardClass}"><div class="${theme.headerClass}"><div class="flex min-w-0 items-center gap-1.5"><span>${theme.icon}</span><span>${escapeHtml(theme.label)}</span></div>${subtitleHtml}</div>${metaStripHtml}${effectiveBodyHtml ? `<div class="space-y-1.5 px-3.5 py-2.5 text-[14px] leading-[1.7] text-slate-200/95">${effectiveBodyHtml}</div>` : ''}</div>`;
+      const displayLabel = headerTitleOverride || theme.label;
+      return `<div class="ark-ui-island ${theme.cardClass}"><div class="${theme.headerClass}"><div class="flex min-w-0 items-center gap-1.5"><span>${theme.icon}</span><span>${escapeHtml(displayLabel)}</span></div>${subtitleHtml}</div>${metaStripHtml}${effectiveBodyHtml ? `<div class="space-y-1.5 px-3.5 py-2.5 text-[14px] leading-[1.7] text-slate-200/95">${effectiveBodyHtml}</div>` : ''}</div>`;
     };
 
     const LEGACY_CHAT_SYNTAX_LINE_RE =
@@ -7637,19 +8818,18 @@ export function compileStoryTextToHtml(
           flushOrphan();
           const subType = openSubMatch[1];
           const subLines: string[] = [];
-          idx += 1;
-          while (idx < fateLines.length) {
-            const subTrimmed = fateLines[idx].trim();
-            if (TRIPLE_COLON_CLOSE_LINE_RE.test(subTrimmed)) {
-              idx += 1;
-              break;
-            }
-            if (TRIPLE_COLON_OPEN_LINE_RE.test(subTrimmed)) {
-              break;
-            }
-            subLines.push(fateLines[idx]);
-            idx += 1;
+          if (openSubMatch[2]?.trim()) {
+            subLines.push(sanitizeTripleColonCardLine(openSubMatch[2].trim()));
           }
+          const { endIndex, closedExplicitly } = findTripleColonBlockEnd(
+            fateLines,
+            idx + 1,
+            subType,
+          );
+          for (let k = idx + 1; k < endIndex; k += 1) {
+            subLines.push(sanitizeTripleColonCardLine(fateLines[k]));
+          }
+          idx = closedExplicitly ? endIndex + 1 : endIndex;
           subChunks.push(
             isLegacyChatCardBlock(subType, subLines)
               ? compileLinesToHtml(subLines, false)
@@ -7689,7 +8869,7 @@ export function compileStoryTextToHtml(
           continue;
         }
 
-        // <fate_ui>...</fate_ui> block (including unclosed while streaming)
+        // <fate_ui>...</fate_ui> block (including unclosed while streaming; NEVER break on inner :::type markers!)
         if (allowFateUiCards && FATE_UI_OPEN_LINE_RE.test(trimmed)) {
           const fateLines: string[] = [];
           i += 1;
@@ -7697,7 +8877,12 @@ export function compileStoryTextToHtml(
             i < lines.length &&
             !FATE_UI_CLOSE_LINE_RE.test(lines[i].trim())
           ) {
-            if (STRICT_NON_DIVIDER_BOUNDARY_RE.test(lines[i])) {
+            const innerTrimmed = lines[i].trim();
+            if (
+              FATE_UI_OPEN_LINE_RE.test(innerTrimmed) ||
+              (!TRIPLE_COLON_OPEN_LINE_RE.test(innerTrimmed) &&
+                STRICT_NON_DIVIDER_BOUNDARY_RE.test(lines[i]))
+            ) {
               break;
             }
             fateLines.push(lines[i]);
@@ -7710,31 +8895,36 @@ export function compileStoryTextToHtml(
           continue;
         }
 
-        // Standalone :::type ... ::: container block (e.g. :::dashboard, :::zhagao, :::thangyuan)
-        const containerMatch = allowFateUiCards
-          ? TRIPLE_COLON_OPEN_LINE_RE.exec(trimmed)
-          : null;
+        // Standalone :::type ... ::: container block (always frame parallel, extra, title, and lk_* even when useArkDefaultUI is off)
+        const rawContainerMatch = TRIPLE_COLON_OPEN_LINE_RE.exec(trimmed);
+        const containerMatch =
+          rawContainerMatch &&
+          (allowFateUiCards ||
+            /^lk_[a-z0-9_-]+$/i.test(rawContainerMatch[1]) ||
+            isParallelBlockType(rawContainerMatch[1]) ||
+            isExtraStoryBlockType(rawContainerMatch[1]) ||
+            isTitleEffectBlockType(rawContainerMatch[1]))
+            ? rawContainerMatch
+            : null;
         if (containerMatch) {
           const containerType = containerMatch[1];
           const cardLines: string[] = [];
-          i += 1;
-          while (i < lines.length) {
-            const nextTrimmed = lines[i].trim();
-            if (TRIPLE_COLON_CLOSE_LINE_RE.test(nextTrimmed)) {
-              i += 1;
-              break;
-            }
-            if (
-              FATE_UI_CLOSE_LINE_RE.test(nextTrimmed) ||
-              FATE_UI_OPEN_LINE_RE.test(nextTrimmed) ||
-              TRIPLE_COLON_OPEN_LINE_RE.test(nextTrimmed) ||
-              STRICT_NON_DIVIDER_BOUNDARY_RE.test(lines[i])
-            ) {
-              break;
-            }
-            cardLines.push(lines[i]);
-            i += 1;
+          if (containerMatch[2]?.trim()) {
+            cardLines.push(sanitizeTripleColonCardLine(containerMatch[2].trim()));
           }
+          const { endIndex, closedExplicitly } = findTripleColonBlockEnd(
+            lines,
+            i + 1,
+            containerType,
+            (ln) =>
+              STRICT_NON_DIVIDER_BOUNDARY_RE.test(ln) ||
+              EXTRA_STORY_HEADER_RE.test(ln) ||
+              PARALLEL_WORLD_HEADER_RE.test(ln),
+          );
+          for (let k = i + 1; k < endIndex; k += 1) {
+            cardLines.push(sanitizeTripleColonCardLine(lines[k]));
+          }
+          i = closedExplicitly ? endIndex + 1 : endIndex;
           chunks.push(
             isLegacyChatCardBlock(containerType, cardLines)
               ? compileLinesToHtml(cardLines, false)
@@ -7749,6 +8939,147 @@ export function compileStoryTextToHtml(
           TRIPLE_COLON_CLOSE_LINE_RE.test(trimmed)
         ) {
           i += 1;
+          continue;
+        }
+
+        // Markdown / bracketed Tuyến ngầm song song section (fallback when not already hoisted to side panel)
+        const inlineParallelHeaderMatch = PARALLEL_WORLD_HEADER_RE.exec(line);
+        if (inlineParallelHeaderMatch) {
+          const pLines: string[] = [];
+          const inlineRest = (inlineParallelHeaderMatch[1] || '').trim();
+          if (inlineRest) pLines.push(inlineRest);
+          i += 1;
+          while (i < lines.length) {
+            const cur = lines[i];
+            if (
+              STRICT_NON_DIVIDER_BOUNDARY_RE.test(cur) ||
+              EXTRA_STORY_HEADER_RE.test(cur) ||
+              PARALLEL_WORLD_HEADER_RE.test(cur) ||
+              TRIPLE_COLON_OPEN_LINE_RE.test(cur.trim())
+            ) {
+              break;
+            }
+            if (DIVIDER_ONLY_LINE_RE.test(cur)) {
+              let probe = i + 1;
+              while (probe < lines.length && !lines[probe].trim()) probe += 1;
+              const nextLine = probe < lines.length ? lines[probe] : '';
+              if (
+                !nextLine ||
+                STRICT_NON_DIVIDER_BOUNDARY_RE.test(nextLine) ||
+                EXTRA_STORY_HEADER_RE.test(nextLine) ||
+                PARALLEL_WORLD_HEADER_RE.test(nextLine) ||
+                TRIPLE_COLON_OPEN_LINE_RE.test(nextLine.trim())
+              ) {
+                i += 1;
+                break;
+              }
+              i += 1;
+              continue;
+            }
+            pLines.push(cur);
+            i += 1;
+          }
+          const htmlCard = renderLkTagBlockHtml(
+            'parallel',
+            '',
+            pLines.join('\n'),
+            charMatcher,
+            searchRegex,
+          );
+          if (htmlCard) chunks.push(htmlCard);
+          continue;
+        }
+
+        // Markdown / bracketed Ngoại truyện section (with auto-close on next section/:::block/HUD/EOF)
+        const inlineExtraHeaderMatch = EXTRA_STORY_HEADER_RE.exec(line);
+        if (inlineExtraHeaderMatch) {
+          const eLines: string[] = [];
+          let extraTitle = (
+            inlineExtraHeaderMatch[1] ||
+            inlineExtraHeaderMatch[2] ||
+            inlineExtraHeaderMatch[3] ||
+            ''
+          ).trim();
+          const inlineRest = (inlineExtraHeaderMatch[4] || '').trim();
+          if (inlineRest) {
+            if (!extraTitle && inlineRest.length <= 70 && !/["“”]/.test(inlineRest)) {
+              extraTitle = inlineRest;
+            } else {
+              eLines.push(inlineRest);
+            }
+          }
+          i += 1;
+          while (i < lines.length) {
+            const cur = lines[i];
+            if (
+              STRICT_NON_DIVIDER_BOUNDARY_RE.test(cur) ||
+              PARALLEL_WORLD_HEADER_RE.test(cur) ||
+              EXTRA_STORY_HEADER_RE.test(cur) ||
+              TRIPLE_COLON_OPEN_LINE_RE.test(cur.trim())
+            ) {
+              break;
+            }
+            if (DIVIDER_ONLY_LINE_RE.test(cur)) {
+              let probe = i + 1;
+              while (probe < lines.length && !lines[probe].trim()) probe += 1;
+              const nextLine = probe < lines.length ? lines[probe] : '';
+              if (
+                !nextLine ||
+                STRICT_NON_DIVIDER_BOUNDARY_RE.test(nextLine) ||
+                PARALLEL_WORLD_HEADER_RE.test(nextLine) ||
+                EXTRA_STORY_HEADER_RE.test(nextLine) ||
+                TRIPLE_COLON_OPEN_LINE_RE.test(nextLine.trim())
+              ) {
+                i += 1;
+                break;
+              }
+              i += 1;
+              continue;
+            }
+            eLines.push(cur);
+            i += 1;
+          }
+          const extraAttrs = extraTitle
+            ? ` title="${extraTitle.replace(/"/g, '&quot;')}"`
+            : '';
+          const htmlCard = renderLkTagBlockHtml(
+            'extra',
+            extraAttrs,
+            eLines.join('\n'),
+            charMatcher,
+            searchRegex,
+          );
+          if (htmlCard) chunks.push(htmlCard);
+          continue;
+        }
+
+        // Special scene/chapter Title Effect line (e.g. `*Ký túc xá 402 · Ngũ Giác Trường · 23:59* Ba con số cuối cùng`)
+        const singleSpecialTitle = parseSpecialTitleEffectLine(line);
+        if (singleSpecialTitle) {
+          chunks.push(
+            renderTitleEffectCardHtml(
+              singleSpecialTitle.meta,
+              singleSpecialTitle.title,
+              '',
+              charMatcher,
+              searchRegex,
+            ),
+          );
+          i += 1;
+          continue;
+        }
+        const twoLineSpecialTitle = parseTwoLineTitleEffect(line, lines[i + 1]);
+        if (twoLineSpecialTitle) {
+          chunks.push(
+            renderTitleEffectCardHtml(
+              twoLineSpecialTitle.meta,
+              twoLineSpecialTitle.title,
+              '',
+              charMatcher,
+              searchRegex,
+            ),
+          );
+          i += 2;
           continue;
         }
 
@@ -8114,7 +9445,7 @@ export function compileStoryTextToHtml(
 
     let compiledHtml = compileLinesToHtml(
       normalizedForBlocks.split(/\r?\n/),
-      useArkDefaultUI,
+      true,
     );
     if (protectedCardBlocks.blocks.length > 0) {
       const sanitizedProtectedBlocks = protectedCardBlocks.blocks.map((blk) => {
@@ -8149,6 +9480,17 @@ export function compileStoryTextToHtml(
         .replace(
           /\uE007ARKSUMMARY_(\d+)\uE008/g,
           (_m, idxStr: string) => turnSummaryCardBlocks[Number(idxStr)] ?? '',
+        );
+    }
+    if (lkFramedCardBlocks.length > 0) {
+      compiledHtml = compiledHtml
+        .replace(
+          /<p\b[^>]*>\s*\uE009ARKLKBLK_(\d+)\uE00A\s*<\/p>/g,
+          (_m, idxStr: string) => lkFramedCardBlocks[Number(idxStr)] ?? '',
+        )
+        .replace(
+          /\uE009ARKLKBLK_(\d+)\uE00A/g,
+          (_m, idxStr: string) => lkFramedCardBlocks[Number(idxStr)] ?? '',
         );
     }
     compiled = compiledHtml;
@@ -8878,9 +10220,10 @@ export const ChatMessage = memo(function ChatMessage({
         fullClean,
         !useArkDefaultUI,
       );
-      const extracted = useArkDefaultUI
-        ? extractFateUiPlaceholdersForLkp(legacyExtracted.proseText, 0)
-        : { textWithTokens: legacyExtracted.proseText, fateBlocks: [] };
+      const extracted = extractFateUiPlaceholdersForLkp(
+        legacyExtracted.proseText,
+        0,
+      );
       const fromFull = applySillyTavernRegexRules(
         extracted.textWithTokens,
         'display',
@@ -8900,9 +10243,10 @@ export const ChatMessage = memo(function ChatMessage({
         parsedAi.mainText || '',
         !useArkDefaultUI,
       );
-      const extractedFromParsed = useArkDefaultUI
-        ? extractFateUiPlaceholdersForLkp(legacyFromParsed.proseText, 0)
-        : { textWithTokens: legacyFromParsed.proseText, fateBlocks: [] };
+      const extractedFromParsed = extractFateUiPlaceholdersForLkp(
+        legacyFromParsed.proseText,
+        0,
+      );
       if (extractedFromParsed.fateBlocks.length > 0) {
         const reFiltered = applySillyTavernRegexRules(
           extractedFromParsed.textWithTokens,
@@ -9434,13 +10778,11 @@ export const ChatMessage = memo(function ChatMessage({
 
   const hasFateUiInStory = useMemo(
     () =>
-      useArkDefaultUI &&
       isFullRichRender &&
       !showRawTags &&
       !isEditingAi &&
       hasFateUiMarkup(sidePanels.proseText),
     [
-      useArkDefaultUI,
       isFullRichRender,
       showRawTags,
       isEditingAi,
@@ -10131,7 +11473,7 @@ export const ChatMessage = memo(function ChatMessage({
                     {lkpFatePortals.html === lkpRendered.html &&
                       lkpFatePortals.slots.map(({ index, el }) => {
                         const blocks = lkpRendered.fateBlocks[index];
-                        if (!blocks) return null;
+                        if (!blocks || !el || !el.isConnected) return null;
                         return createPortal(
                           <FateUiRenderer blocks={blocks} />,
                           el,

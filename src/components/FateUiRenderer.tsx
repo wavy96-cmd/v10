@@ -1,13 +1,16 @@
-import React, { memo } from 'react';
+import React, { memo, useState } from 'react';
 import {
   BadgeCheck,
   BarChart3,
   Bell,
   BookOpen,
   Building2,
+  ChevronDown,
+  ChevronUp,
   Eye,
   FileSignature,
   Flame,
+  Globe,
   Heart,
   Image as ImageIcon,
   Landmark,
@@ -74,6 +77,60 @@ const SUPPORTED_STANDALONE_TYPES = new Set([
   'meeting',
   'card',
   'fate_ui',
+  'stamp',
+  'lk_stamp',
+  'lk_status',
+  'lk_hud',
+  'lk_card',
+  'lk_note',
+  'lk_scene',
+  'lk_parallel',
+  'lk_undertone',
+  'lk_world',
+  'lk_hidden',
+  'lk_extra',
+  'lk_sidestory',
+  'lk_side',
+  'lk_omake',
+  'lk_theater',
+  'lk_title',
+  'lk_header',
+  'lk_box',
+  'lk_banner',
+  // Tuyến ngầm song song
+  'parallel',
+  'parallel_world',
+  'parallel-world',
+  'wave_parallel',
+  'undertone',
+  'subtext',
+  'hidden_line',
+  'hidden_plot',
+  'an_tuyen',
+  'tuyen_ngam',
+  'tuyen_an',
+  'song_song',
+  // Ngoại truyện
+  'extra',
+  'sidestory',
+  'side_story',
+  'side-story',
+  'omake',
+  'bonus',
+  'ngoai_truyen',
+  'ngoai-truyen',
+  'phien_ngoai',
+  'phien-ngoai',
+  // Hiệu ứng tiêu đề
+  'title',
+  'title_card',
+  'title-card',
+  'header',
+  'header_effect',
+  'header-effect',
+  'scene_title',
+  'chapter_title',
+  'banner',
 ]);
 
 const TECHNICAL_TAG_BLOCK_RE =
@@ -85,7 +142,7 @@ const FATE_UI_OPEN_LINE_RE = /^<fate_ui\b[^>]*>$/i;
 const FATE_UI_CLOSE_LINE_RE = /^<\/fate_ui\s*>$/i;
 const NOVEL_OPEN_LINE_RE = /^<novel_chapter\b[^>]*>$/i;
 const NOVEL_CLOSE_LINE_RE = /^<\/novel_chapter\s*>$/i;
-const TRIPLE_COLON_OPEN_RE = /^:::([a-zA-Z0-9_-]+)(?:\s+(.*))?$/;
+const TRIPLE_COLON_OPEN_RE = /^:::[ \t]*([a-zA-Z0-9_-]+)(?:[ \t]+(.*))?$/;
 const TRIPLE_COLON_CLOSE_RE = /^:::\s*$/;
 const META_BRACKET_RE = /^\[([^\]|\r\n]{1,40})\|([^\]\r\n]*)\]$/;
 const CURLY_TOKEN_RE = /^\{([^}|\r\n]{1,36})\|([\s\S]*)\}$/;
@@ -141,18 +198,29 @@ export function stripTechnicalAiTags(raw: string): string {
 }
 
 const KNOWN_TRIPLE_COLON_TYPES_RE_SRC =
-  'wechat|notification|notify|system|alert|notice|bank|contract|document|forum|lkn|long_khong|weibo|dashboard|stats|backend|hau_dai|tangyuan|thangyuan|thang|thang_vien|zhagao|cao|banh_ran|news|novel|novel_chapter|manuscript|chat|qq|sms|call|email|moments|qzone|trending|breaking|newspaper|schedule|grade|medical|order|meeting|fate_ui|card';
+  'wechat|notification|notify|system|alert|notice|bank|contract|document|forum|lkn|long_khong|weibo|dashboard|stats|backend|hau_dai|tangyuan|thangyuan|thang|thang_vien|zhagao|cao|banh_ran|news|novel|novel_chapter|manuscript|chat|qq|sms|call|email|moments|qzone|trending|breaking|newspaper|schedule|grade|medical|order|meeting|fate_ui|card|stamp|parallel|parallel_world|parallel-world|wave_parallel|undertone|subtext|hidden_line|hidden_plot|an_tuyen|tuyen_ngam|tuyen_an|song_song|extra|sidestory|side_story|side-story|omake|bonus|ngoai_truyen|ngoai-truyen|phien_ngoai|phien-ngoai|title|title_card|title-card|header|header_effect|header-effect|scene_title|chapter_title|banner|lk_[a-z0-9_-]+';
 
-const TRIPLE_COLON_OPEN_INLINE_RE = new RegExp(
-  `([^\\n])[ \\t]*((?<!:):::(?!:)(?:${KNOWN_TRIPLE_COLON_TYPES_RE_SRC})\\b)`,
+const FATE_UI_GLUED_OPEN_TRIPLE_COLON_RE = /(<fate_ui\b[^>]*>)[ \t]*(?=:::)/gi;
+const FATE_UI_GLUED_CLOSE_TRIPLE_COLON_RE = /(?<!:):::(?!:)[ \t]*(<\/fate_ui\s*>)/gi;
+
+const TRIPLE_COLON_OPEN_SPACE_INLINE_RE = new RegExp(
+  `([^\\n])[ \\t]*(?<!:):::(?!:)[ \\t]*(${KNOWN_TRIPLE_COLON_TYPES_RE_SRC})\\b`,
   'gi',
+);
+const TRIPLE_COLON_OPEN_SPACE_LEAD_RE = new RegExp(
+  `^([ \\t]*)(?<!:):::(?!:)[ \\t]+(${KNOWN_TRIPLE_COLON_TYPES_RE_SRC})\\b`,
+  'gim',
+);
+const TRIPLE_COLON_OPEN_ADJACENT_STRUCT_RE = new RegExp(
+  `^([ \\t]*(?<!:):::(?!:)(?:${KNOWN_TRIPLE_COLON_TYPES_RE_SRC}))(?=[\\[【{])`,
+  'gim',
 );
 const TRIPLE_COLON_OPEN_WITH_TEXT_RE = new RegExp(
   `^([ \\t]*(?<!:):::(?!:)(?:${KNOWN_TRIPLE_COLON_TYPES_RE_SRC})\\b)[ \\t]+(.+)$`,
   'gim',
 );
 const TRIPLE_COLON_CLOSE_INLINE_RE = new RegExp(
-  `([^\\n])[ \\t]*(?<!:):::(?!:)(?![ \\t]*(?:${KNOWN_TRIPLE_COLON_TYPES_RE_SRC})\\b)[ \\t]*`,
+  `([^\\n\\r \\t:])[ \\t]*(?<!:):::(?!:)(?![ \\t]*(?:${KNOWN_TRIPLE_COLON_TYPES_RE_SRC})\\b)[ \\t]*`,
   'gi',
 );
 const TRIPLE_COLON_CLOSE_LEADING_TEXT_RE = new RegExp(
@@ -160,31 +228,698 @@ const TRIPLE_COLON_CLOSE_LEADING_TEXT_RE = new RegExp(
   'gim',
 );
 
-export function normalizeTripleColonBoundaries(input: string): string {
-  if (!input || !input.includes(':::')) return input;
-  let out = input
-    // Tự động xuống dòng trước `::: system` / `:::system` nếu dính liền cuối câu & chuẩn hóa khoảng trắng sau `:::`
-    .replace(/([^\n])[ \t]*(?<!:):::(?!:)[ \t]*(system)\b/gi, '$1\n:::$2')
-    .replace(/^([ \t]*)(?<!:):::(?!:)[ \t]+(system)\b/gim, '$1:::$2')
-    // Giữ nguyên tách dòng cho các khối mở `:::type` (bao gồm `:::notification`)
-    .replace(TRIPLE_COLON_OPEN_INLINE_RE, '$1\n$2')
-    .replace(TRIPLE_COLON_OPEN_WITH_TEXT_RE, '$1\n$2');
+const STRAY_BANK_SUFFIX_LINE_RE =
+  /^([ \t]*\[[^\]|\r\n]{1,40}\|[^\]\r\n]*\])[ \t]*bank[ \t.,;]*$/i;
 
-  // Tự động xuống dòng trước và sau dấu đóng `:::` nếu dính liền cuối câu hoặc dính câu tiếp theo
-  out = out
-    .replace(
-      TRIPLE_COLON_CLOSE_INLINE_RE,
-      (match: string, prev: string, offset: number, full: string) => {
-        const nextIdx = offset + match.length;
-        const nextChar = nextIdx < full.length ? full[nextIdx] : '';
-        const needAfter =
-          nextChar !== '' && nextChar !== '\n' && nextChar !== '\r';
-        return `${prev}\n:::${needAfter ? '\n' : ''}`;
-      },
-    )
-    .replace(TRIPLE_COLON_CLOSE_LEADING_TEXT_RE, '$1:::\n$2');
+export function sanitizeTripleColonCardLine(line: string): string {
+  if (!line) return line;
+  let out = line;
+  if (out.includes(']')) {
+    out = out.replace(STRAY_BANK_SUFFIX_LINE_RE, '$1');
+  }
+  if (out.includes(':::')) {
+    out = out.replace(/[ \t]*(?<!:):::(?!:)[ \t]*$/, '');
+  }
+  return out;
+}
+
+/**
+ * Mandatory pre-processing pass BEFORE any regex/parser:
+ * 1. Splits `<fate_ui>:::` into `<fate_ui>\n:::` and ensures `<fate_ui>` / `</fate_ui>` sit on dedicated lines.
+ * 2. Splits `:::</fate_ui>` into `:::\n</fate_ui>`.
+ * 3. Splits ANY closing `:::` glued to line content (`}:::`, `.:::`, `]:::`, or any char before `:::`) onto `\n:::`.
+ * 4. Splits inline opening `:::type` markers onto their own line.
+ */
+export function preprocessFateUiAndTripleColons(input: string): string {
+  if (!input) return input;
+  let out = input;
+
+  // 1. Separate glued `<fate_ui>:::` and `:::</fate_ui>` as well as standalone `<fate_ui>` / `</fate_ui>` tags
+  if (/<\/?fate_ui\b/i.test(out)) {
+    out = out
+      .replace(FATE_UI_GLUED_OPEN_TRIPLE_COLON_RE, '$1\n')
+      .replace(FATE_UI_GLUED_CLOSE_TRIPLE_COLON_RE, ':::\n$1')
+      .replace(/(<fate_ui\b[^>]*>)/gi, '\n$1\n')
+      .replace(/(<\/fate_ui\s*>)/gi, '\n$1\n');
+  }
+
+  if (/<\/?novel_chapter\b/i.test(out)) {
+    out = out
+      .replace(/(<novel_chapter\b[^>]*>)/gi, '\n$1\n')
+      .replace(/(<\/novel_chapter\s*>)/gi, '\n$1\n');
+  }
+
+  // Strip stray trailing `bank` stuck right after `]` on `[Nội dung|...]bank` lines
+  if (/\]\s*bank\b/i.test(out)) {
+    out = out.replace(
+      /^([ \t]*\[[^\]|\r\n]{1,40}\|[^\]\r\n]*\])[ \t]*bank[ \t.,;]*$/gim,
+      '$1',
+    );
+  }
+
+  if (out.includes(':::')) {
+    // 2. Separate opening `:::type` markers onto their own line
+    out = out
+      .replace(TRIPLE_COLON_OPEN_SPACE_INLINE_RE, '$1\n:::$2')
+      .replace(TRIPLE_COLON_OPEN_SPACE_LEAD_RE, '$1:::$2')
+      .replace(TRIPLE_COLON_OPEN_ADJACENT_STRUCT_RE, '$1\n')
+      .replace(TRIPLE_COLON_OPEN_WITH_TEXT_RE, '$1\n$2');
+
+    // 3. Separate ANY glued closing `:::` (`}:::`, `.:::`, `]:::`, etc.) onto its own `\n:::` line
+    out = out
+      .replace(
+        TRIPLE_COLON_CLOSE_INLINE_RE,
+        (match: string, prev: string, offset: number, full: string) => {
+          const nextIdx = offset + match.length;
+          const nextChar = nextIdx < full.length ? full[nextIdx] : '';
+          const needAfter =
+            nextChar !== '' && nextChar !== '\n' && nextChar !== '\r';
+          return `${prev}\n:::${needAfter ? '\n' : ''}`;
+        },
+      )
+      .replace(TRIPLE_COLON_CLOSE_LEADING_TEXT_RE, '$1:::\n$2');
+  }
+
+  // 4. Auto-group 2+ consecutive `【...】` system/mission lines outside <fate_ui> / ::: / <lk_*> into `:::system ... :::`
+  if (out.includes('【')) {
+    out = wrapConsecutiveLenticularSystemClusters(out);
+  }
 
   return out;
+}
+
+const LENTICULAR_LINE_PREFIX_RE =
+  /^[ \t]*(?:[-•*▪▸▹►]\s+)?(?:\*{1,2}|_{1,2})?(?:[\p{Extended_Pictographic}\uFE0F\u200D]+\s*)?【([^】\r\n]{1,220})】(.*)$/u;
+
+const LENTICULAR_EXCLUDED_HEADER_RE =
+  /^(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn|Tuyến\s*ngầm(?:\s*song\s*song)?|Tuyến\s*song\s*song|Ẩn\s*tuyến|Tuyến\s*ẩn|Ám\s*tuyến|Ngoại\s*truyện|Phiên\s*ngoại|Side\s*Story|Extra(?:\s*Story)?|Omake|Tiếng\s*lòng|Gợi\s*ý|Lựa\s*chọn)\b/iu;
+
+const LENTICULAR_SYSTEM_CUE_RE =
+  /(?:nhiệm\s*vụ|hệ\s*thống|thông\s*báo|cảnh\s*báo|kích\s*hoạt|phát\s*hành|mục\s*tiêu|điều\s*kiện|thời\s*hạn|phần\s*thưởng|thưởng|hoàn\s*thành|hoàn\s*tiền|chi\s*tiêu|tỷ\s*lệ|cấp\s*độ|ký\s*chủ|trạng\s*thái|hạn\s*mức|đinh[!！]|ting[!！]|chúc\s*mừng|tiến\s*độ|quy\s*tắc|cơ\s*chế|đặc\s*quyền|mở\s*khóa|nâng\s*cấp|tài\s*khoản|số\s*dư|hảo\s*cảm|kỹ\s*năng|danh\s*hiệu|thất\s*bại|trừng\s*phạt|khởi\s*động|xác\s*nhận|cập\s*nhật|vật\s*phẩm|điểm\s*thưởng)/iu;
+
+const LENTICULAR_KV_INSIDE_RE = /^[^:：]{1,38}[:：]\s*\S/;
+
+const LENTICULAR_PROTECTED_XML_TAG_RE =
+  /<(\/?)(style|script|svg|pre|code|table|details|fate_ui|novel_chapter|mvu_state|UpdateVariable|JSONPatch|lk_[a-z0-9_-]+|wave_mind|wave_parallel|parallel|parallel_world|extra|sidestory|side_story|omake|tawa_cot|thinking|thought|cot|reasoning)\b[^>]*>/gi;
+
+function isLenticularSystemCandidateLine(rawLine: string): boolean {
+  if (!rawLine || !rawLine.includes('【')) return false;
+  const m = LENTICULAR_LINE_PREFIX_RE.exec(rawLine);
+  if (!m) return false;
+  const inner = (m[1] || '').trim();
+  const tail = (m[2] || '').replace(/^\*{1,2}|^_{1,2}|\*{1,2}$|_{1,2}$/g, '').trim();
+  if (!inner) return false;
+  if (LENTICULAR_EXCLUDED_HEADER_RE.test(inner)) return false;
+  // Avoid accidentally capturing long literary prose dialogue following a bracketed tag
+  if (tail.length > 160 && /["“”‘’«»]/.test(tail)) return false;
+  return true;
+}
+
+function hasSystemOrMissionCueInCluster(clusterLines: string[]): boolean {
+  if (clusterLines.length < 2) return false;
+  for (const ln of clusterLines) {
+    const m = LENTICULAR_LINE_PREFIX_RE.exec(ln);
+    if (!m) continue;
+    const inner = (m[1] || '').trim();
+    const tail = (m[2] || '').trim();
+    if (LENTICULAR_KV_INSIDE_RE.test(inner)) return true;
+    if (LENTICULAR_SYSTEM_CUE_RE.test(inner) || LENTICULAR_SYSTEM_CUE_RE.test(tail)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Scans lines outside `<fate_ui>`, `:::type ... :::`, code fences, and protected XML blocks
+ * (`<lk_*>`, `<style>`, `<script>`, `<mvu_state>`, etc.). Any cluster of 2+ consecutive `【...】`
+ * system/mission lines is wrapped in a `:::system ... :::` block so it renders as a single clean frame.
+ * Single standalone `【Đinh! ...】` lines are left untouched.
+ */
+function wrapConsecutiveLenticularSystemClusters(input: string): string {
+  if (!input || !input.includes('【')) return input;
+  const lines = input.split(/\r?\n/);
+  const out: string[] = [];
+
+  let inCodeFence = false;
+  let inTripleColon = false;
+  const openTagStack: string[] = [];
+
+  const updateContainerState = (rawLine: string, lineIdx: number) => {
+    const trimmed = rawLine.trim();
+    if (/^```/.test(trimmed)) {
+      inCodeFence = !inCodeFence;
+      return;
+    }
+    if (inCodeFence) return;
+
+    if (TRIPLE_COLON_OPEN_RE.test(trimmed)) {
+      inTripleColon = true;
+    } else if (TRIPLE_COLON_CLOSE_RE.test(trimmed)) {
+      inTripleColon = false;
+    }
+
+    if (rawLine.includes('<')) {
+      LENTICULAR_PROTECTED_XML_TAG_RE.lastIndex = 0;
+      let tm: RegExpExecArray | null;
+      while ((tm = LENTICULAR_PROTECTED_XML_TAG_RE.exec(rawLine)) !== null) {
+        const isClosing = tm[1] === '/';
+        const isSelfClosing = /\/\s*>$/.test(tm[0]);
+        if (isSelfClosing) continue;
+        const tag = tm[2].toLowerCase();
+        if (isClosing) {
+          for (let s = openTagStack.length - 1; s >= 0; s -= 1) {
+            if (openTagStack[s] === tag) {
+              openTagStack.splice(s, 1);
+              break;
+            }
+          }
+        } else {
+          // Only push onto protected stack if a matching closing tag exists on this or a later line
+          const closeRe = new RegExp(`</${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*>`, 'i');
+          const remainingHasClose =
+            closeRe.test(rawLine.slice(tm.index + tm[0].length)) ||
+            lines.slice(lineIdx + 1).some((l) => closeRe.test(l));
+          if (remainingHasClose) {
+            openTagStack.push(tag);
+          }
+        }
+      }
+    }
+  };
+
+  let i = 0;
+  let changed = false;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const isProtected = inCodeFence || inTripleColon || openTagStack.length > 0;
+
+    if (!isProtected && isLenticularSystemCandidateLine(line)) {
+      const cluster: string[] = [line];
+      let j = i + 1;
+      while (j < lines.length) {
+        const nextLine = lines[j];
+        if (isLenticularSystemCandidateLine(nextLine)) {
+          cluster.push(nextLine);
+          j += 1;
+          continue;
+        }
+        // Allow at most 1 blank line separating consecutive `【...】` mission/system lines
+        if (
+          !nextLine.trim() &&
+          j + 1 < lines.length &&
+          isLenticularSystemCandidateLine(lines[j + 1])
+        ) {
+          j += 1;
+          continue;
+        }
+        break;
+      }
+
+      if (cluster.length >= 2 && hasSystemOrMissionCueInCluster(cluster)) {
+        changed = true;
+        out.push('', ':::system', ...cluster, ':::', '');
+        i = j;
+        continue;
+      }
+    }
+
+    updateContainerState(line, i);
+    out.push(line);
+    i += 1;
+  }
+
+  return changed ? out.join('\n') : input;
+}
+
+function hasConsecutiveLenticularSystemCluster(raw: string): boolean {
+  if (!raw || !raw.includes('【')) return false;
+  const lines = raw.split(/\r?\n/);
+  let streak: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const ln = lines[i];
+    if (isLenticularSystemCandidateLine(ln)) {
+      streak.push(ln);
+      if (streak.length >= 2 && hasSystemOrMissionCueInCluster(streak)) {
+        return true;
+      }
+      continue;
+    }
+    if (
+      !ln.trim() &&
+      streak.length > 0 &&
+      i + 1 < lines.length &&
+      isLenticularSystemCandidateLine(lines[i + 1])
+    ) {
+      continue;
+    }
+    streak = [];
+  }
+  return false;
+}
+
+export function normalizeTripleColonBoundaries(input: string): string {
+  return preprocessFateUiAndTripleColons(input);
+}
+
+const PARALLEL_TRIPLE_COLON_TYPES = new Set([
+  'parallel',
+  'parallel_world',
+  'parallel-world',
+  'wave_parallel',
+  'undertone',
+  'subtext',
+  'hidden_line',
+  'hidden_plot',
+  'an_tuyen',
+  'tuyen_ngam',
+  'tuyen_an',
+  'song_song',
+  'lk_parallel',
+  'lk_undertone',
+  'lk_world',
+  'lk_hidden',
+]);
+
+const EXTRA_TRIPLE_COLON_TYPES = new Set([
+  'extra',
+  'sidestory',
+  'side_story',
+  'side-story',
+  'omake',
+  'bonus',
+  'ngoai_truyen',
+  'ngoai-truyen',
+  'phien_ngoai',
+  'phien-ngoai',
+  'lk_extra',
+  'lk_sidestory',
+  'lk_side',
+  'lk_omake',
+  'lk_theater',
+]);
+
+const TITLE_EFFECT_TRIPLE_COLON_TYPES = new Set([
+  'title',
+  'title_card',
+  'title-card',
+  'header',
+  'header_effect',
+  'header-effect',
+  'scene_title',
+  'chapter_title',
+  'banner',
+  'lk_title',
+  'lk_banner',
+  'lk_header',
+]);
+
+export function isParallelBlockType(rawType: string): boolean {
+  return PARALLEL_TRIPLE_COLON_TYPES.has((rawType || '').trim().toLowerCase());
+}
+
+export function isExtraStoryBlockType(rawType: string): boolean {
+  return EXTRA_TRIPLE_COLON_TYPES.has((rawType || '').trim().toLowerCase());
+}
+
+export function isTitleEffectBlockType(rawType: string): boolean {
+  return TITLE_EFFECT_TRIPLE_COLON_TYPES.has(
+    (rawType || '').trim().toLowerCase(),
+  );
+}
+
+const SPECIAL_TITLE_META_SIGNAL_RE =
+  /(?:[·•|｜—–]|\/\/|\b\d{1,2}[:hH]\d{2}\b|^\s*(?:Ngày|Đêm|Sáng|Trưa|Chiều|Tối|Khuya|Rạng\s*sáng|Chương|Hồi|Màn|Cảnh|Act|Scene|Chapter|Part|Phần|Tập|Năm|Tháng|Thứ|Ký\s*túc\s*xá|Phòng|Tầng|Khu|Đường|Phố|Sân|Quán|Nhà|Bệnh\s*viện|Trường)\b)/iu;
+
+const SPECIAL_TITLE_SINGLE_LINE_RE =
+  /^\s*(?:#{1,4}\s+)?(?:\*{1,2}|_)([^*\n_]{4,140}?)(?:\*{1,2}|_)(?:\s*(?:[—–\-|｜:：]\s*|\s+))(?:\*{1,2})?([^*\n]{2,110}?)(?:\*{1,2})?\s*$/;
+
+const SPECIAL_TITLE_STAMP_ONLY_RE =
+  /^\s*(?:#{1,4}\s+)?(?:\*{1,2}|_)([^*\n_]{5,140}?)(?:\*{1,2}|_)\s*$/;
+
+const SPECIAL_TITLE_HEADLINE_ONLY_RE =
+  /^\s*(?:(?:#{1,4}\s+)([^\n]{2,95})|(?:\*\*)([^*\n]{2,95})(?:\*\*))\s*$/;
+
+function isValidSpecialTitleText(candidate: string): boolean {
+  const title = candidate.trim();
+  if (title.length < 2 || title.length > 95) return false;
+  if (/["“”‘’«»「」<>]/.test(title)) return false;
+  if (/[.!?。！？]\s+\S/.test(title)) return false;
+  const commaCount = (title.match(/[,，]/g) || []).length;
+  if (commaCount > 1) return false;
+  const words = title.split(/\s+/).filter(Boolean);
+  if (words.length > 16) return false;
+  if (title.length > 45 && /[.。]$/.test(title)) return false;
+  return true;
+}
+
+/**
+ * Recognizes special scene/chapter title effect lines such as:
+ *   *Ký túc xá 402 · Ngũ Giác Trường · 23:59* Ba con số cuối cùng
+ * Returns `{ meta, title }` when the line clearly matches a scene-stamp + title header.
+ */
+export function parseSpecialTitleEffectLine(
+  rawLine: string,
+): { meta: string; title: string } | null {
+  if (!rawLine) return null;
+  const trimmed = rawLine.trim();
+  if (trimmed.length < 8 || trimmed.length > 260) return null;
+  if (trimmed.startsWith(':::') || trimmed.startsWith('<')) return null;
+
+  const m = SPECIAL_TITLE_SINGLE_LINE_RE.exec(trimmed);
+  if (!m) return null;
+  const meta = (m[1] || '').trim();
+  const title = (m[2] || '').trim();
+  if (!meta || !title) return null;
+  if (/["“”‘’«»「」<>]/.test(meta)) return null;
+  if (!SPECIAL_TITLE_META_SIGNAL_RE.test(meta)) return null;
+  if (!isValidSpecialTitleText(title)) return null;
+  return { meta, title };
+}
+
+/**
+ * Recognizes a 2-line title effect pair where line 1 is an italic scene stamp
+ * (`*Ký túc xá 402 · Ngũ Giác Trường · 23:59*`) and line 2 is a bold/heading title
+ * (`**Ba con số cuối cùng**` or `### Ba con số cuối cùng`).
+ */
+export function parseTwoLineTitleEffect(
+  line1: string,
+  line2: string | undefined,
+): { meta: string; title: string } | null {
+  if (!line1 || !line2) return null;
+  const m1 = SPECIAL_TITLE_STAMP_ONLY_RE.exec(line1.trim());
+  if (!m1) return null;
+  const meta = (m1[1] || '').trim();
+  if (!meta || /["“”‘’«»「」<>]/.test(meta)) return null;
+  if (!/(?:[·•|｜—–]|\b\d{1,2}[:hH]\d{2}\b)/.test(meta)) return null;
+
+  const m2 = SPECIAL_TITLE_HEADLINE_ONLY_RE.exec(line2.trim());
+  if (!m2) return null;
+  const title = (m2[1] || m2[2] || '').trim();
+  if (!isValidSpecialTitleText(title)) return null;
+  return { meta, title };
+}
+
+const PROSE_LIKE_TRIPLE_COLON_TYPES = new Set([
+  'novel',
+  'novel_chapter',
+  'manuscript',
+  ...PARALLEL_TRIPLE_COLON_TYPES,
+  ...EXTRA_TRIPLE_COLON_TYPES,
+]);
+
+const CHAT_TRIPLE_COLON_TYPES = new Set([
+  'wechat',
+  'chat',
+  'sms',
+  'qq',
+  'call',
+  'email',
+]);
+
+const SOCIAL_TRIPLE_COLON_TYPES = new Set([
+  'forum',
+  'lkn',
+  'long_khong',
+  'weibo',
+  'trending',
+  'breaking',
+  'news',
+  'newspaper',
+  'moments',
+  'qzone',
+  'tangyuan',
+  'thangyuan',
+  'thang',
+  'thang_vien',
+  'zhagao',
+  'cao',
+  'banh_ran',
+]);
+
+const CHAT_STRUCTURAL_PREFIX_RE =
+  /^(?:Nhận|Gửi|Tôi|Bạn|Liên\s*hệ|Người\s*gửi|Người\s*nhận|Thời\s*gian|Tin\s*nhắn|Hệ\s*thống|Nhóm|Chuyển\s*khoản|Lì\s*xì|Hình\s*ảnh|Ghi\s*âm|Cuộc\s*gọi)\s*[:：]/i;
+
+const SYSTEM_STRUCTURAL_PREFIX_RE =
+  /^(?:Nhánh\b|Ký\s*chủ\b|Cấp\s*độ\b|Hệ\s*thống\b|Trạng\s*thái\b|Nhiệm\s*vụ\b|Phần\s*thưởng\b|Thưởng\b|Điều\s*kiện\b|Yêu\s*cầu\b|Hiệu\s*ứng\b|Tiến\s*độ\b|Số\s*dư\b|Số\s*tiền\b|Tài\s*khoản\b|Ngân\s*hàng\b|Giao\s*dịch\b|Biến\s*động\b|Tỷ\s*lệ\b|Hoàn\s*tiền\b|Mục\s*tiêu\b|Cảnh\s*báo\b|Thông\s*báo\b|Lưu\s*ý\b|Ghi\s*chú\b|Quy\s*tắc\b|Cơ\s*chế\b|Kỹ\s*năng\b|Đặc\s*quyền\b|Danh\s*hiệu\b|Giới\s*hạn\b|Thời\s*hạn\b|Ứng\s*dụng\b|Tiêu\s*đề\b|Nội\s*dung\b|Tóm\s*tắt\b|Tổng\b|Chủ\s*đề\b|Địa\s*điểm\b|Thời\s*gian\b|Ngày\b|Hạn\s*mức\b|Độ\s*hảo\s*cảm\b|Hảo\s*cảm\b|Điểm\b|EXP\b|HP\b|MP\b|Lv\.?\b)/iu;
+
+const NUMBERED_LIST_LINE_RE = /^\d{1,2}[.)、]\s+\S/;
+const BULLET_LIST_LINE_RE = /^(?:[-•▪▸▹►→➤✓✔✦★☆❖◆◇]|(?:\*\s+))\s*\S/;
+const SHORT_KV_LINE_RE =
+  /^[^:：.!?。！？"“”‘’«»\n]{1,34}[:：]\s+\S/;
+const SHORT_CHAT_SPEAKER_RE =
+  /^[^:：.!?。！？"“”‘’«»\n]{1,24}[:：]\s+\S/;
+
+/**
+ * Checks whether a non-empty line still belongs to the internal structure of a `:::type` UI block
+ * (used to auto-close unclosed blocks before narrative prose leaks inside).
+ */
+export function isStructuredLineForTripleColonBlock(
+  containerType: string,
+  rawLine: string,
+): boolean {
+  const trimmed = sanitizeTripleColonCardLine(rawLine).trim();
+  if (!trimmed) return false;
+
+  const normType = containerType.trim().toLowerCase();
+  if (PROSE_LIKE_TRIPLE_COLON_TYPES.has(normType)) return true;
+
+  // Universal UI markers: [...], {...}, 【...】, dividers
+  if (
+    trimmed.startsWith('[') ||
+    trimmed.startsWith('{') ||
+    /^[【〖〔]/.test(trimmed) ||
+    LEGACY_DIVIDER_LINE_RE.test(trimmed)
+  ) {
+    return true;
+  }
+
+  // Strip leading emoji/bold decorators for keyword/list checks (never strip quotes so dialogue prose isn't misclassified)
+  const stripped = trimmed
+    .replace(/^(?:[\p{Extended_Pictographic}\uFE0F\u200D]+\s*)+/u, '')
+    .replace(/^(?:\*\*|__)(.+?)(?:\*\*|__)/, '$1')
+    .trim();
+
+  if (
+    stripped.startsWith('[') ||
+    stripped.startsWith('{') ||
+    /^[【〖〔]/.test(stripped)
+  ) {
+    return true;
+  }
+
+  if (
+    CHAT_STRUCTURAL_PREFIX_RE.test(stripped) ||
+    SYSTEM_STRUCTURAL_PREFIX_RE.test(stripped) ||
+    NUMBERED_LIST_LINE_RE.test(stripped) ||
+    BULLET_LIST_LINE_RE.test(trimmed)
+  ) {
+    return true;
+  }
+
+  // Never treat narrative quoted dialogue lines as Key: Value
+  if (/^["“”‘’«»—–]/.test(trimmed)) {
+    return false;
+  }
+
+  if (CHAT_TRIPLE_COLON_TYPES.has(normType)) {
+    if (SHORT_CHAT_SPEAKER_RE.test(stripped)) {
+      const colonIdx = stripped.search(/[:：]/);
+      const speaker = colonIdx > 0 ? stripped.slice(0, colonIdx).trim() : '';
+      const wordCount = speaker ? speaker.split(/\s+/).length : 99;
+      if (wordCount <= 4) return true;
+    }
+    return false;
+  }
+
+  if (SOCIAL_TRIPLE_COLON_TYPES.has(normType)) {
+    if (
+      /^[#@]/.test(stripped) ||
+      /^(?:Lầu\s*\d+|Bình\s*luận|Chủ\s*thớt|Hot|TOP\s*\d+)/i.test(stripped) ||
+      SHORT_KV_LINE_RE.test(stripped)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  // system, notification, bank, dashboard, contract, card, lk_*, etc.
+  if (SHORT_KV_LINE_RE.test(stripped)) {
+    const colonIdx = stripped.search(/[:：]/);
+    const keyPart = colonIdx > 0 ? stripped.slice(0, colonIdx).trim() : '';
+    const keyWords = keyPart ? keyPart.split(/\s+/).length : 99;
+    if (keyWords <= 6) return true;
+  }
+
+  return false;
+}
+
+const SPECIAL_XML_BOUNDARY_LINE_RE =
+  /^<\/?(?:parallel|parallel_world|parallel-world|wave_parallel|undertone|subtext|hidden_line|hidden_plot|an_tuyen|tuyen_ngam|tuyen_an|song_song|extra|sidestory|side_story|side-story|omake|ngoai_truyen|ngoai-truyen|phien_ngoai|phien-ngoai|title|title_card|title-card|header_effect|header-effect|scene_title|chapter_title|banner|lk_[a-z0-9_-]+|wave_mind|inner_thought|mvu_state|UpdateVariable|JSONPatch)\b[^>]*>/i;
+
+const SECTION_HEADER_BOUNDARY_RE =
+  /^\s*(?:#{1,6}\s*)?(?:[*_~`>\s]*)(?:[\p{Extended_Pictographic}\uFE0F\s]*)?(?:(?:\*{1,2})?[\[【]\s*(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn|Tuyến\s*ngầm(?:\s*song\s*song)?|Tuyến\s*song\s*song|Ẩn\s*tuyến|Tuyến\s*ẩn|Ám\s*tuyến|Ngoại\s*truyện|Phiên\s*ngoại|Side\s*Story|Extra|Omake|Hiệu\s*ứng\s*tiêu\s*đề)\b[^\]】]{0,40}[\]】](?:\*{1,2})?|(?:\*{1,2}|#{1,4}\s*)\s*(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn|Tuyến\s*ngầm(?:\s*song\s*song)?|Tuyến\s*song\s*song|Ẩn\s*tuyến|Ngoại\s*truyện|Phiên\s*ngoại|Side\s*Story)\b)/iu;
+
+/**
+ * Finds the end line index of a `:::type` block starting at `startIndex` (the line right after `:::type`).
+ * Supports explicit closing `:::` as well as automatic closing when the closing `:::` is omitted:
+ * stops at a new `:::type` open, `<fate_ui>`/`<novel_chapter>`/XML block boundary, narrative prose line, or EOF.
+ */
+export function findTripleColonBlockEnd(
+  lines: string[],
+  startIndex: number,
+  containerType: string,
+  extraStopPredicate?: (line: string, trimmed: string) => boolean,
+): { endIndex: number; closedExplicitly: boolean } {
+  const normType = containerType.trim().toLowerCase();
+  const isProseBlock = PROSE_LIKE_TRIPLE_COLON_TYPES.has(normType);
+  const isTitleBlock = TITLE_EFFECT_TRIPLE_COLON_TYPES.has(normType);
+
+  const isHardBoundary = (raw: string, trimmed: string): boolean =>
+    FATE_UI_OPEN_LINE_RE.test(trimmed) ||
+    FATE_UI_CLOSE_LINE_RE.test(trimmed) ||
+    NOVEL_OPEN_LINE_RE.test(trimmed) ||
+    NOVEL_CLOSE_LINE_RE.test(trimmed) ||
+    TRIPLE_COLON_OPEN_RE.test(trimmed) ||
+    SPECIAL_XML_BOUNDARY_LINE_RE.test(trimmed) ||
+    LEGACY_HUD_OR_REALWORLD_BOUNDARY_RE.test(raw) ||
+    (isProseBlock && SECTION_HEADER_BOUNDARY_RE.test(raw)) ||
+    Boolean(extraStopPredicate?.(raw, trimmed));
+
+  // 1. Check whether this block has a genuine nearby explicit closing `:::` before any hard boundary
+  //    or blank-line-separated narrative paragraph
+  let nonStructStreak = 0;
+  let sawBlankBeforeNonStruct = false;
+  let prevWasBlank = false;
+  let hasContentSoFar = false;
+  let titleLineCount = 0;
+
+  for (let p = startIndex; p < lines.length; p += 1) {
+    const raw = lines[p];
+    const trimmed = raw.trim();
+    if (TRIPLE_COLON_CLOSE_RE.test(trimmed)) {
+      if (
+        isProseBlock ||
+        (isTitleBlock && titleLineCount <= 5) ||
+        (!isTitleBlock && !sawBlankBeforeNonStruct && nonStructStreak <= 2)
+      ) {
+        return { endIndex: p, closedExplicitly: true };
+      }
+      break;
+    }
+    if (isHardBoundary(raw, trimmed)) {
+      break;
+    }
+    if (!trimmed) {
+      if (hasContentSoFar) prevWasBlank = true;
+      continue;
+    }
+    hasContentSoFar = true;
+    if (isTitleBlock) {
+      titleLineCount += 1;
+      if (prevWasBlank || titleLineCount > 5 || trimmed.length > 180) {
+        break;
+      }
+    } else if (!isProseBlock) {
+      if (isStructuredLineForTripleColonBlock(normType, raw)) {
+        nonStructStreak = 0;
+      } else {
+        if (prevWasBlank) sawBlankBeforeNonStruct = true;
+        nonStructStreak += 1;
+        if (nonStructStreak > 2 || sawBlankBeforeNonStruct) {
+          break;
+        }
+      }
+    }
+    prevWasBlank = false;
+  }
+
+  // 2. Unclosed block (missing `:::`): auto-close on next `:::`, hard boundary, narrative prose, or EOF
+  let k = startIndex;
+  let collectedTitleLines = 0;
+  while (k < lines.length) {
+    const raw = lines[k];
+    const trimmed = raw.trim();
+
+    if (TRIPLE_COLON_CLOSE_RE.test(trimmed)) {
+      return { endIndex: k, closedExplicitly: true };
+    }
+    if (isHardBoundary(raw, trimmed)) {
+      return { endIndex: k, closedExplicitly: false };
+    }
+
+    if (isTitleBlock) {
+      if (!trimmed) {
+        if (collectedTitleLines > 0) {
+          return { endIndex: k, closedExplicitly: false };
+        }
+        k += 1;
+        continue;
+      }
+      const isShortTitleLine =
+        trimmed.length <= 150 &&
+        !/^["“”‘’«»]/.test(trimmed) &&
+        (isStructuredLineForTripleColonBlock(normType, raw) ||
+          collectedTitleLines < 2);
+      if (!isShortTitleLine || collectedTitleLines >= 3) {
+        return { endIndex: k, closedExplicitly: false };
+      }
+      collectedTitleLines += 1;
+      k += 1;
+      continue;
+    }
+
+    if (!trimmed) {
+      // Blank line lookahead: keep inside block ONLY if the next non-empty line is still structural (or prose-like block)
+      let nextIdx = k + 1;
+      while (nextIdx < lines.length && !lines[nextIdx].trim()) {
+        nextIdx += 1;
+      }
+      if (nextIdx >= lines.length) {
+        return { endIndex: k, closedExplicitly: false };
+      }
+      const nextRaw = lines[nextIdx];
+      const nextTrimmed = nextRaw.trim();
+      if (TRIPLE_COLON_CLOSE_RE.test(nextTrimmed)) {
+        return { endIndex: nextIdx, closedExplicitly: true };
+      }
+      if (isHardBoundary(nextRaw, nextTrimmed)) {
+        return { endIndex: k, closedExplicitly: false };
+      }
+      if (
+        !isProseBlock &&
+        !isStructuredLineForTripleColonBlock(normType, nextRaw)
+      ) {
+        return { endIndex: k, closedExplicitly: false };
+      }
+      k += 1;
+      continue;
+    }
+
+    if (!isProseBlock && !isStructuredLineForTripleColonBlock(normType, raw)) {
+      // Allow a single short headline line right at block start ONLY if followed immediately by a structural line
+      if (k === startIndex && trimmed.length <= 160 && !/^["“”‘’«»]/.test(trimmed)) {
+        let nextIdx = k + 1;
+        while (nextIdx < lines.length && !lines[nextIdx].trim()) {
+          nextIdx += 1;
+        }
+        if (
+          nextIdx < lines.length &&
+          !isHardBoundary(lines[nextIdx], lines[nextIdx].trim()) &&
+          isStructuredLineForTripleColonBlock(normType, lines[nextIdx])
+        ) {
+          k += 1;
+          continue;
+        }
+      }
+      return { endIndex: k, closedExplicitly: false };
+    }
+
+    k += 1;
+  }
+
+  return { endIndex: lines.length, closedExplicitly: false };
 }
 
 export function hasFateUiMarkup(raw: string): boolean {
@@ -192,9 +927,10 @@ export function hasFateUiMarkup(raw: string): boolean {
   if (
     /<\/?(?:fate_ui|novel_chapter)\b/i.test(raw) ||
     new RegExp(
-      `(?:^|\\n)[ \\t]*(?<!:):::(?!:)[ \\t]*(?:${KNOWN_TRIPLE_COLON_TYPES_RE_SRC})\\b`,
+      `(?:^|\\n|>)[ \\t]*(?<!:):::(?!:)[ \\t]*(?:${KNOWN_TRIPLE_COLON_TYPES_RE_SRC})\\b`,
       'i',
-    ).test(raw)
+    ).test(raw) ||
+    hasConsecutiveLenticularSystemCluster(raw)
   ) {
     return true;
   }
@@ -210,21 +946,7 @@ export function hasFateUiMarkup(raw: string): boolean {
 }
 
 function normalizeFateUiBoundaries(input: string): string {
-  let out = input;
-  if (/<\/?fate_ui\b/i.test(out)) {
-    out = out
-      .replace(/(<fate_ui\b[^>]*>)/gi, '\n$1\n')
-      .replace(/(<\/fate_ui\s*>)/gi, '\n$1\n');
-  }
-  if (/<\/?novel_chapter\b/i.test(out)) {
-    out = out
-      .replace(/(<novel_chapter\b[^>]*>)/gi, '\n$1\n')
-      .replace(/(<\/novel_chapter\s*>)/gi, '\n$1\n');
-  }
-  if (out.includes(':::')) {
-    out = normalizeTripleColonBoundaries(out);
-  }
-  return out;
+  return preprocessFateUiAndTripleColons(input);
 }
 
 function inferCardTypeFromLines(lines: string[]): string {
@@ -265,20 +987,18 @@ function parseFateUiInnerBlocks(fateLines: string[]): ParsedFateUiBlock[] {
       flushOrphan();
       const subType = openMatch[1].toLowerCase();
       const subLines: string[] = [];
-      if (openMatch[2]?.trim()) subLines.push(openMatch[2].trim());
-      i += 1;
-      while (i < fateLines.length) {
-        const subTrimmed = fateLines[i].trim();
-        if (TRIPLE_COLON_CLOSE_RE.test(subTrimmed)) {
-          i += 1;
-          break;
-        }
-        if (TRIPLE_COLON_OPEN_RE.test(subTrimmed)) {
-          break;
-        }
-        subLines.push(fateLines[i]);
-        i += 1;
+      if (openMatch[2]?.trim()) {
+        subLines.push(sanitizeTripleColonCardLine(openMatch[2].trim()));
       }
+      const { endIndex, closedExplicitly } = findTripleColonBlockEnd(
+        fateLines,
+        i + 1,
+        subType,
+      );
+      for (let k = i + 1; k < endIndex; k += 1) {
+        subLines.push(sanitizeTripleColonCardLine(fateLines[k]));
+      }
+      i = closedExplicitly ? endIndex + 1 : endIndex;
       blocks.push({ type: subType, rawLines: subLines });
       continue;
     }
@@ -286,7 +1006,7 @@ function parseFateUiInnerBlocks(fateLines: string[]): ParsedFateUiBlock[] {
       i += 1;
       continue;
     }
-    orphan.push(fateLines[i]);
+    orphan.push(sanitizeTripleColonCardLine(fateLines[i]));
     i += 1;
   }
 
@@ -374,11 +1094,19 @@ export function splitStoryIntoFateUiSegments(raw: string): StoryFateUiSegment[] 
       const nonLegacyChatBlocks: ParsedFateUiBlock[] = [];
       for (const blk of parsedBlocks) {
         const blkType = blk.type.trim().toLowerCase();
-        const hasLegacyChatSyntax = blk.rawLines.some((ln) =>
-          /^\s*(?:[-*•]\s*)?(?:\*{1,2})?(?:Liên\s*hệ|Gửi|Nhận)\s*(?:\*{1,2})?\s*[:：]/i.test(
-            ln,
-          ),
-        );
+        const isExplicitMessagingCard =
+          blkType === 'wechat' ||
+          blkType === 'sms' ||
+          blkType === 'qq' ||
+          blkType === 'call' ||
+          blkType === 'email';
+        const hasLegacyChatSyntax =
+          !isExplicitMessagingCard &&
+          blk.rawLines.some((ln) =>
+            /^\s*(?:[-*•]\s*)?(?:\*{1,2})?(?:Liên\s*hệ|Gửi|Nhận)\s*(?:\*{1,2})?\s*[:：]/i.test(
+              ln,
+            ),
+          );
         if (blkType === 'chat' || hasLegacyChatSyntax) {
           if (nonLegacyChatBlocks.length > 0) {
             segments.push({ kind: 'fate_ui', blocks: [...nonLegacyChatBlocks] });
@@ -398,35 +1126,28 @@ export function splitStoryIntoFateUiSegments(raw: string): StoryFateUiSegment[] 
       continue;
     }
 
-    // 3. Standalone :::type ... ::: block (including :::novel ... :::)
+    // 3. Standalone :::type ... ::: block (with auto-close when closing ::: is omitted)
     const standaloneMatch = TRIPLE_COLON_OPEN_RE.exec(trimmed);
     if (
       standaloneMatch &&
-      SUPPORTED_STANDALONE_TYPES.has(standaloneMatch[1].toLowerCase())
+      (SUPPORTED_STANDALONE_TYPES.has(standaloneMatch[1].toLowerCase()) ||
+        /^lk_[a-z0-9_-]+$/i.test(standaloneMatch[1]))
     ) {
       flushProse();
       const subType = standaloneMatch[1].toLowerCase();
       const cardLines: string[] = [];
-      if (standaloneMatch[2]?.trim()) cardLines.push(standaloneMatch[2].trim());
-      i += 1;
-      while (i < lines.length) {
-        const nextTrimmed = lines[i].trim();
-        if (TRIPLE_COLON_CLOSE_RE.test(nextTrimmed)) {
-          i += 1;
-          break;
-        }
-        if (
-          FATE_UI_OPEN_LINE_RE.test(nextTrimmed) ||
-          FATE_UI_CLOSE_LINE_RE.test(nextTrimmed) ||
-          NOVEL_OPEN_LINE_RE.test(nextTrimmed) ||
-          NOVEL_CLOSE_LINE_RE.test(nextTrimmed) ||
-          TRIPLE_COLON_OPEN_RE.test(nextTrimmed)
-        ) {
-          break;
-        }
-        cardLines.push(lines[i]);
-        i += 1;
+      if (standaloneMatch[2]?.trim()) {
+        cardLines.push(sanitizeTripleColonCardLine(standaloneMatch[2].trim()));
       }
+      const { endIndex, closedExplicitly } = findTripleColonBlockEnd(
+        lines,
+        i + 1,
+        subType,
+      );
+      for (let k = i + 1; k < endIndex; k += 1) {
+        cardLines.push(sanitizeTripleColonCardLine(lines[k]));
+      }
+      i = closedExplicitly ? endIndex + 1 : endIndex;
       segments.push({
         kind: 'fate_ui',
         blocks: [{ type: subType, rawLines: cardLines }],
@@ -569,7 +1290,7 @@ function parseBlockContent(rawLines: string[]): ParsedMetaAndItems {
   const plainLines: string[] = [];
 
   for (const rawLine of rawLines) {
-    const line = rawLine.trim();
+    const line = sanitizeTripleColonCardLine(rawLine).trim();
     if (!line) continue;
 
     const metaMatch = META_BRACKET_RE.exec(line);
@@ -637,7 +1358,7 @@ const WeChatCard = memo(function WeChatCard({
 
   type Bubble =
     | { kind: 'time'; text: string }
-    | { kind: 'sent'; text: string }
+    | { kind: 'sent'; sender?: string; text: string }
     | { kind: 'received'; sender: string; text: string };
 
   const bubbles: Bubble[] = [];
@@ -656,8 +1377,24 @@ const WeChatCard = memo(function WeChatCard({
       tok.normTag === 'gui' ||
       tok.normTag === 'toi' ||
       tok.normTag === 'me' ||
-      tok.normTag === 'user'
+      tok.normTag === 'user' ||
+      tok.normTag === 'sent'
     ) {
+      const pipeIdx = tok.rest.indexOf('|');
+      if (pipeIdx > 0) {
+        const maybeSender = tok.rest.slice(0, pipeIdx).trim();
+        const body = tok.rest.slice(pipeIdx + 1).trim();
+        if (body && maybeSender.length <= 36) {
+          bubbles.push({
+            kind: 'sent',
+            sender: /^(?:tôi|toi|me|user|bạn|ban)$/i.test(maybeSender)
+              ? undefined
+              : maybeSender,
+            text: body,
+          });
+          continue;
+        }
+      }
       bubbles.push({ kind: 'sent', text: tok.rest });
       continue;
     }
@@ -665,7 +1402,8 @@ const WeChatCard = memo(function WeChatCard({
     if (
       tok.normTag === 'nhan' ||
       tok.normTag === 'msg' ||
-      tok.normTag === 'recv'
+      tok.normTag === 'recv' ||
+      tok.normTag === 'received'
     ) {
       const pipeIdx = tok.rest.indexOf('|');
       if (pipeIdx > 0) {
@@ -737,7 +1475,12 @@ const WeChatCard = memo(function WeChatCard({
             }
             if (b.kind === 'sent') {
               return (
-                <div key={idx} className="flex justify-end">
+                <div key={idx} className="flex flex-col items-end">
+                  {b.sender && (
+                    <div className="mb-0.5 pr-1 text-[10.5px] font-semibold text-emerald-300/80">
+                      {b.sender}
+                    </div>
+                  )}
                   <div className="max-w-[84%] rounded-2xl rounded-tr-sm bg-[#95ec69] px-3 py-2 text-[13.5px] leading-relaxed font-medium text-slate-950 shadow-sm break-words [overflow-wrap:anywhere]">
                     {b.text}
                   </div>
@@ -775,13 +1518,40 @@ const NotificationCard = memo(function NotificationCard({
 }: {
   lines: string[];
 }) {
-  const parsed = parseBlockContent(lines);
-  const appName =
-    pickMeta(parsed.meta, ['Ứng dụng', 'App', 'Nguồn', 'Nền tảng']) ||
-    'Thông Báo Hệ Thống';
+  const hadStrayBankSuffix = lines.some((ln) => STRAY_BANK_SUFFIX_LINE_RE.test(ln));
+  const cleanedLines = lines.map((ln) => sanitizeTripleColonCardLine(ln));
+  const parsed = parseBlockContent(cleanedLines);
+  const rawAppName = pickMeta(parsed.meta, ['Ứng dụng', 'App', 'Nguồn', 'Nền tảng']);
   const title = pickMeta(parsed.meta, ['Tiêu đề', 'Title']);
   const content = pickMeta(parsed.meta, ['Nội dung', 'Content', 'Chi tiết']);
   const timeText = pickMeta(parsed.meta, ['Thời gian', 'Time']) || 'Vừa xong';
+
+  const combinedText = `${rawAppName} ${title} ${content} ${parsed.plainLines.join(' ')}`;
+  const isBankNotice =
+    hadStrayBankSuffix ||
+    /ngân\s*hàng|bank|biến\s*động\s*số\s*dư|tài\s*khoản\s*(?:đuôi|\d)|chuyển\s*khoản|hoàn\s*tiền|vietcombank|techcombank|mbbank|bidv|agribank|vpbank|tpbank|acb|sacombank|icbc|ccb|boc/i.test(
+      combinedText,
+    );
+
+  const appName =
+    rawAppName || (isBankNotice ? 'Thông Báo Ngân Hàng' : 'Thông Báo Hệ Thống');
+
+  const extraMeta = parsed.orderedMeta.filter(
+    (m) =>
+      ![
+        'ung dung',
+        'app',
+        'nguon',
+        'nen tang',
+        'tieu de',
+        'title',
+        'noi dung',
+        'content',
+        'chi tiet',
+        'thoi gian',
+        'time',
+      ].includes(m.normKey),
+  );
 
   const bodyLines = [
     ...(content ? [content] : []),
@@ -790,13 +1560,33 @@ const NotificationCard = memo(function NotificationCard({
   ];
 
   return (
-    <div className="my-3.5 w-full max-w-full overflow-hidden rounded-2xl border border-amber-400/25 bg-gradient-to-br from-[#191c2b] to-[#111522] p-3.5 shadow-md">
+    <div
+      className={`my-3.5 w-full max-w-full overflow-hidden rounded-2xl border p-3.5 shadow-md ${
+        isBankNotice
+          ? 'border-emerald-400/30 bg-gradient-to-br from-[#0e1e1c] via-[#101c24] to-[#0c141d]'
+          : 'border-amber-400/25 bg-gradient-to-br from-[#191c2b] to-[#111522]'
+      }`}
+    >
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/35">
-            <Bell className="h-3.5 w-3.5" />
+          <span
+            className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ring-1 ${
+              isBankNotice
+                ? 'bg-emerald-500/20 text-emerald-300 ring-emerald-400/35'
+                : 'bg-amber-500/20 text-amber-300 ring-amber-400/35'
+            }`}
+          >
+            {isBankNotice ? (
+              <Landmark className="h-3.5 w-3.5" />
+            ) : (
+              <Bell className="h-3.5 w-3.5" />
+            )}
           </span>
-          <span className="truncate text-[11.5px] font-bold tracking-wide text-amber-200">
+          <span
+            className={`truncate text-[11.5px] font-bold tracking-wide ${
+              isBankNotice ? 'text-emerald-200' : 'text-amber-200'
+            }`}
+          >
             {appName}
           </span>
         </div>
@@ -807,11 +1597,256 @@ const NotificationCard = memo(function NotificationCard({
           {title}
         </div>
       )}
+      {extraMeta.length > 0 && (
+        <div className="mb-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-300">
+          {extraMeta.map((m, idx) => (
+            <span key={idx}>
+              <span className="text-slate-400">{m.key}: </span>
+              <span className="font-semibold text-slate-100">{m.value}</span>
+            </span>
+          ))}
+        </div>
+      )}
       {bodyLines.length > 0 && (
         <div className="space-y-1 text-[13px] leading-relaxed text-slate-200/95 break-words [overflow-wrap:anywhere]">
           {bodyLines.map((ln, idx) => (
             <p key={idx}>{ln}</p>
           ))}
+        </div>
+      )}
+    </div>
+  );
+});
+
+/* ============================================================================
+ * 2B. SYSTEM PANEL CARD (:::system)
+ * ============================================================================ */
+const SystemPanelCard = memo(function SystemPanelCard({
+  lines,
+}: {
+  lines: string[];
+}) {
+  type SystemRow =
+    | { kind: 'section'; text: string }
+    | { kind: 'kv'; key: string; value: string }
+    | { kind: 'numbered'; num: string; text: string }
+    | { kind: 'bullet'; text: string }
+    | { kind: 'text'; text: string };
+
+  let headerTitle = 'BẢNG HỆ THỐNG';
+  let headerSet = false;
+  const rows: SystemRow[] = [];
+
+  for (const rawLine of lines) {
+    const trimmed = sanitizeTripleColonCardLine(rawLine).trim();
+    if (!trimmed) continue;
+    if (LEGACY_DIVIDER_LINE_RE.test(trimmed)) continue;
+
+    // 【TITLE】 banner or 【Key: Value】 mission/system row (with optional bold/bullet/emoji prefix)
+    const cleanLenticularLine = trimmed
+      .replace(/^(?:[-•*▪▸▹►]\s+)?(?:\*{1,2}|_{1,2})?(?:[\p{Extended_Pictographic}\uFE0F\u200D]+\s*)?(?=【)/u, '')
+      .replace(/(?<=】)(?:\*{1,2}|_{1,2})$/u, '')
+      .trim();
+    const fullBannerMatch = /^【([^】]+)】(.*)$/.exec(cleanLenticularLine);
+    if (fullBannerMatch) {
+      const innerTitle = fullBannerMatch[1].trim();
+      const rest = fullBannerMatch[2]
+        .replace(/^\*{1,2}|^_{1,2}|\*{1,2}$|_{1,2}$/g, '')
+        .replace(/^[:：\s-]+/, '')
+        .trim();
+      const colonIdx = innerTitle.search(/[:：]/);
+      if (colonIdx > 0 && !rest) {
+        const k = innerTitle.slice(0, colonIdx).trim();
+        const v = innerTitle.slice(colonIdx + 1).trim();
+        if (k && k.length <= 38 && v) {
+          rows.push({ kind: 'kv', key: k, value: v });
+          continue;
+        }
+      }
+      const isDingChime = /^(?:đinh|ting)[!！\s]/i.test(innerTitle);
+      if (!headerSet && innerTitle && !rest && !isDingChime) {
+        headerTitle = innerTitle;
+        headerSet = true;
+      } else if (isDingChime && !rest) {
+        rows.push({ kind: 'text', text: innerTitle });
+      } else {
+        rows.push({ kind: 'section', text: innerTitle });
+        if (rest) rows.push({ kind: 'text', text: rest });
+      }
+      continue;
+    }
+
+    // [Key|Value] bracket line (including [Thông Báo Kích Hoạt|...])
+    const metaMatch = META_BRACKET_RE.exec(trimmed);
+    if (metaMatch) {
+      const k = metaMatch[1].trim();
+      const v = metaMatch[2].trim();
+      if (
+        !headerSet &&
+        /^(?:hệ\s*thống|tiêu\s*đề|title|ứng\s*dụng|tên)$/i.test(k) &&
+        v
+      ) {
+        headerTitle = v;
+        headerSet = true;
+      } else if (
+        !headerSet &&
+        /^(?:thông\s*báo|cảnh\s*báo|kích\s*hoạt|nhiệm\s*vụ)/i.test(k)
+      ) {
+        headerTitle = k;
+        headerSet = true;
+        if (v) {
+          rows.push({ kind: 'text', text: v });
+        }
+      } else {
+        rows.push({ kind: 'kv', key: k, value: v });
+      }
+      continue;
+    }
+
+    // [Section Title] or [Key: Value]
+    if (trimmed.startsWith('[') && trimmed.endsWith(']') && trimmed.length > 2) {
+      const inner = trimmed.slice(1, -1).trim();
+      const colonIdx = inner.search(/[:：]/);
+      if (colonIdx > 0) {
+        const k = inner.slice(0, colonIdx).trim();
+        const v = inner.slice(colonIdx + 1).trim();
+        if (k && v) {
+          rows.push({ kind: 'kv', key: k, value: v });
+          continue;
+        }
+      }
+      if (!headerSet) {
+        headerTitle = inner;
+        headerSet = true;
+      } else {
+        rows.push({ kind: 'section', text: inner });
+      }
+      continue;
+    }
+
+    // Numbered list item: 1. ... / 2. ... / 3. ... / 4. ...
+    const numMatch = /^(?:\*{1,2})?(\d{1,2})[.)、]\s*(.+)$/.exec(trimmed);
+    if (numMatch) {
+      rows.push({
+        kind: 'numbered',
+        num: numMatch[1],
+        text: numMatch[2].replace(/^\*{1,2}|\*{1,2}$/g, '').trim(),
+      });
+      continue;
+    }
+
+    // Bullet item
+    const bulletMatch = /^(?:[-•▪▸▹►→➤]|\*\s+)\s*(.+)$/.exec(trimmed);
+    if (bulletMatch) {
+      const bText = bulletMatch[1].trim();
+      const bKv = /^([^:：]{1,30})[:：]\s+(.+)$/.exec(bText);
+      if (bKv) {
+        rows.push({
+          kind: 'kv',
+          key: bKv[1].replace(/^\*{1,2}|\*{1,2}$/g, '').trim(),
+          value: bKv[2].trim(),
+        });
+      } else {
+        rows.push({ kind: 'bullet', text: bText });
+      }
+      continue;
+    }
+
+    // Key: Value line (Ký chủ: ..., Cấp độ: ..., Nhánh ...: ...)
+    const kvMatch =
+      /^(?:\*{1,2})?([^:：.!?。！？"“”\n]{1,34})(?:\*{1,2})?\s*[:：]\s+(.+)$/.exec(
+        trimmed,
+      );
+    if (kvMatch) {
+      rows.push({
+        kind: 'kv',
+        key: kvMatch[1].replace(/^\*{1,2}|\*{1,2}$/g, '').trim(),
+        value: kvMatch[2].trim(),
+      });
+      continue;
+    }
+
+    rows.push({ kind: 'text', text: trimmed });
+  }
+
+  if (rows.length === 0 && !headerSet) return null;
+
+  return (
+    <div className="my-3.5 w-full max-w-full overflow-hidden rounded-2xl border border-cyan-400/30 bg-gradient-to-br from-[#0c192a] via-[#101a2e] to-[#0b1322] shadow-md">
+      <div className="flex items-center justify-between gap-2 border-b border-cyan-400/15 bg-cyan-500/[0.08] px-3.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-400/35">
+            <Sparkles className="h-3.5 w-3.5" />
+          </span>
+          <span className="truncate text-xs font-bold tracking-wide text-cyan-200">
+            {headerTitle}
+          </span>
+        </div>
+        <span className="shrink-0 rounded-md border border-cyan-400/25 bg-cyan-500/10 px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-cyan-300 uppercase">
+          SYSTEM
+        </span>
+      </div>
+
+      {rows.length > 0 && (
+        <div className="space-y-1.5 p-3.5 text-[13px] leading-relaxed text-slate-200/95">
+          {rows.map((row, idx) => {
+            if (row.kind === 'section') {
+              return (
+                <div
+                  key={idx}
+                  className={`text-[12px] font-bold tracking-wide text-amber-300 ${
+                    idx > 0 ? 'mt-2 border-t border-white/[0.07] pt-2' : ''
+                  }`}
+                >
+                  【{row.text}】
+                </div>
+              );
+            }
+            if (row.kind === 'kv') {
+              return (
+                <div
+                  key={idx}
+                  className="flex flex-wrap items-baseline gap-x-1.5 break-words [overflow-wrap:anywhere]"
+                >
+                  <span className="font-semibold text-cyan-300/90">
+                    {row.key}:
+                  </span>
+                  <span className="text-slate-100">{row.value}</span>
+                </div>
+              );
+            }
+            if (row.kind === 'numbered') {
+              return (
+                <div
+                  key={idx}
+                  className="flex items-start gap-2 rounded-lg bg-white/[0.03] px-2.5 py-1.5 ring-1 ring-inset ring-white/[0.05]"
+                >
+                  <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-cyan-500/20 text-[11px] font-bold text-cyan-200 tabular-nums">
+                    {row.num}
+                  </span>
+                  <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-slate-100">
+                    {row.text}
+                  </span>
+                </div>
+              );
+            }
+            if (row.kind === 'bullet') {
+              return (
+                <div
+                  key={idx}
+                  className="flex items-start gap-2 break-words [overflow-wrap:anywhere]"
+                >
+                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400/80" />
+                  <span className="min-w-0 flex-1 text-slate-200">{row.text}</span>
+                </div>
+              );
+            }
+            return (
+              <p key={idx} className="break-words [overflow-wrap:anywhere] text-slate-200/95">
+                {row.text}
+              </p>
+            );
+          })}
         </div>
       )}
     </div>
@@ -865,7 +1900,7 @@ const BankCard = memo(function BankCard({ lines }: { lines: string[] }) {
                   : 'text-slate-100'
             }`}
           >
-            {amount.includes('¥') || /tệ|cny|vnd/i.test(amount)
+            {/[¥$€£]|tệ|cny|vnd|vnđ|usd|krw|jpy|đ\b/i.test(amount)
               ? amount
               : `${amount} ¥`}
           </span>
@@ -875,7 +1910,7 @@ const BankCard = memo(function BankCard({ lines }: { lines: string[] }) {
           <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl bg-white/[0.04] px-3 py-2 text-xs ring-1 ring-inset ring-white/[0.06]">
             <span className="text-slate-400">Số dư khả dụng</span>
             <span className="font-bold tabular-nums text-slate-100">
-              {balance.includes('¥') || /tệ|cny|vnd/i.test(balance)
+              {/[¥$€£]|tệ|cny|vnd|vnđ|usd|krw|jpy|đ\b/i.test(balance)
                 ? balance
                 : `${balance} ¥`}
             </span>
@@ -1771,6 +2806,351 @@ const NovelChapterCard = memo(function NovelChapterCard({
 });
 
 /* ============================================================================
+ * SCENE STAMP CARD (lk_stamp / stamp)
+ * ============================================================================ */
+const StampCard = memo(function StampCard({ lines }: { lines: string[] }) {
+  const parsed = parseBlockContent(lines);
+  const chips: Array<{ icon: string; label?: string; value: string }> = [];
+  const extraLines: string[] = [];
+
+  for (const m of parsed.orderedMeta) {
+    const kl = m.key.toLowerCase();
+    const icon = /thời gian|giờ|ngày|time|date|năm/.test(kl)
+      ? '🕒'
+      : /địa điểm|vị trí|nơi|loc|place|cảnh/.test(kl)
+        ? '📍'
+        : /thời tiết|trời|khí hậu|weather/.test(kl)
+          ? '🌤️'
+          : '✦';
+    chips.push({ icon, label: m.key, value: m.value });
+  }
+
+  for (const t of parsed.tokens) {
+    chips.push({ icon: '✦', label: t.tag, value: t.rest });
+  }
+
+  const defaultIcons = ['🕒', '📍', '🌤️', '✦', '📅', '•'];
+  if (parsed.plainLines.length === 1) {
+    const parts = parsed.plainLines[0]
+      .split(/\s*(?:\||｜|┃|·|•|—|–|\/{2,})\s*/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (parts.length >= 2 && parts.length <= 6) {
+      parts.forEach((part, idx) => {
+        const kv = /^([^:：]{1,22})[:：]\s*(.+)$/.exec(part);
+        if (kv) {
+          chips.push({
+            icon: defaultIcons[idx] || '✦',
+            label: kv[1].trim(),
+            value: kv[2].trim(),
+          });
+        } else {
+          chips.push({ icon: defaultIcons[idx] || '•', value: part });
+        }
+      });
+    } else if (parsed.plainLines[0].trim()) {
+      chips.push({ icon: '📍', value: parsed.plainLines[0].trim() });
+    }
+  } else {
+    for (const ln of parsed.plainLines) {
+      const trimmed = ln.trim();
+      if (!trimmed) continue;
+      const kv = /^([^:：]{1,24})[:：]\s*(.+)$/.exec(trimmed);
+      if (kv && trimmed.length <= 90) {
+        chips.push({ icon: '✦', label: kv[1].trim(), value: kv[2].trim() });
+      } else {
+        extraLines.push(trimmed);
+      }
+    }
+  }
+
+  if (chips.length === 0 && extraLines.length === 0) return null;
+
+  return (
+    <div className="lkp-stamp ark-ui-island my-3.5 w-full max-w-full rounded-xl border border-amber-400/30 bg-gradient-to-r from-[#191611]/92 via-[#151824]/92 to-[#111726]/92 px-3.5 py-2.5 shadow-sm">
+      {chips.length > 0 && (
+        <div className="flex flex-wrap items-center gap-y-1">
+          {chips.map((chip, idx) => (
+            <React.Fragment key={idx}>
+              {idx > 0 && (
+                <span
+                  className="mx-1.5 select-none text-amber-400/35"
+                  aria-hidden="true"
+                >
+                  ·
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1 text-[12.5px] leading-snug text-amber-100/95">
+                <span className="text-[12px] opacity-85" aria-hidden="true">
+                  {chip.icon}
+                </span>
+                <span>
+                  {chip.label && (
+                    <span className="font-medium text-amber-300/80">
+                      {chip.label}:{' '}
+                    </span>
+                  )}
+                  {chip.value}
+                </span>
+              </span>
+            </React.Fragment>
+          ))}
+        </div>
+      )}
+      {extraLines.length > 0 && (
+        <div className="mt-2 space-y-1 border-t border-amber-400/15 pt-2 text-[13px] leading-relaxed text-slate-200/90">
+          {extraLines.map((ln, idx) => (
+            <p key={idx} className="mb-0 break-words [overflow-wrap:anywhere]">
+              {ln}
+            </p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+});
+
+const LK_FATE_LABEL_MAP: Record<string, string> = {
+  lk_status: 'Cục diện & Trạng thái',
+  lk_hud: 'Bảng trạng thái',
+  lk_card: 'Thẻ thông tin',
+  lk_note: 'Ghi chú',
+  lk_scene: 'Chuyển cảnh',
+  lk_parallel: 'Tuyến ngầm song song',
+  lk_undertone: 'Tuyến ngầm song song',
+  lk_extra: 'Ngoại truyện',
+  lk_sidestory: 'Ngoại truyện',
+  lk_title: 'Hiệu ứng tiêu đề',
+  lk_box: 'Khung nội dung',
+  lk_banner: 'Tiêu đề cảnh',
+};
+
+/* ============================================================================
+ * PARALLEL / UNDERTONE CARD (:::parallel / :::undertone / :::lk_parallel)
+ * ============================================================================ */
+const ParallelUndertoneCard = memo(function ParallelUndertoneCard({
+  lines,
+}: {
+  lines: string[];
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const parsed = parseBlockContent(lines);
+  const subtitle = pickMeta(parsed.meta, [
+    'Tiêu đề',
+    'Title',
+    'Chủ đề',
+    'Địa điểm',
+    'Nhân vật',
+  ]);
+  const paragraphs = parsed.plainLines.filter(
+    (ln) => !LEGACY_DIVIDER_LINE_RE.test(ln.trim()),
+  );
+  if (paragraphs.length === 0 && parsed.orderedMeta.length === 0) return null;
+
+  return (
+    <div className="lkp-parallel ark-ui-island my-3.5 w-full max-w-full overflow-hidden rounded-xl border border-cyan-400/25 bg-cyan-950/25 shadow-sm">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        aria-expanded={expanded}
+        className="flex min-h-[42px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-cyan-400/10"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <Globe className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
+          <span className="text-xs font-semibold tracking-wide text-cyan-200 whitespace-nowrap">
+            Tuyến ngầm song song
+          </span>
+          {subtitle ? (
+            <span className="truncate text-xs text-cyan-300/80">
+              · {subtitle}
+            </span>
+          ) : paragraphs.length > 0 ? (
+            <span className="truncate text-xs text-cyan-300/75">
+              · {paragraphs.length} đoạn diễn biến
+            </span>
+          ) : null}
+        </div>
+        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-cyan-300/80">
+          <span>{expanded ? 'Thu gọn' : 'Mở xem'}</span>
+          {expanded ? (
+            <ChevronUp className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5" />
+          )}
+        </span>
+      </button>
+      {expanded && (
+        <div className="space-y-2.5 border-t border-cyan-400/15 bg-[#0c1421]/70 px-3.5 py-3 text-[14.5px] leading-[1.75] text-slate-200/95">
+          {parsed.orderedMeta.length > 0 && (
+            <div className="flex flex-wrap gap-x-3 gap-y-1 border-b border-cyan-400/12 pb-2 text-xs text-cyan-200/90">
+              {parsed.orderedMeta.map((m, i) => (
+                <span key={i}>
+                  <span className="text-cyan-300/75">{m.key}: </span>
+                  <span className="font-medium text-slate-100">{m.value}</span>
+                </span>
+              ))}
+            </div>
+          )}
+          {paragraphs.map((ln, idx) => (
+            <p key={idx} className="break-words [overflow-wrap:anywhere]">
+              {renderNovelInlineText(ln)}
+            </p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+});
+
+/* ============================================================================
+ * SIDE STORY / EXTRA CARD (:::extra / :::sidestory / :::ngoai_truyen)
+ * ============================================================================ */
+const SideStoryCard = memo(function SideStoryCard({
+  lines,
+}: {
+  lines: string[];
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const parsed = parseBlockContent(lines);
+  let title = pickMeta(parsed.meta, [
+    'Tiêu đề',
+    'Title',
+    'Tên',
+    'Chương',
+    'Chủ đề',
+  ]);
+  const bodyLines = [...parsed.plainLines].filter(
+    (ln) => !LEGACY_DIVIDER_LINE_RE.test(ln.trim()),
+  );
+  if (!title && bodyLines.length >= 2 && bodyLines[0].length <= 90) {
+    const first = bodyLines[0].replace(/^#{1,4}\s+/, '').replace(/^\*{1,2}|\*{1,2}$/g, '').trim();
+    if (first && !/["“”‘’]/.test(first)) {
+      title = first;
+      bodyLines.shift();
+    }
+  }
+  if (!title && bodyLines.length === 0) return null;
+
+  return (
+    <div className="lkp-extra ark-ui-island my-3.5 w-full max-w-full overflow-hidden rounded-xl border border-indigo-400/30 bg-gradient-to-br from-[#16132a]/92 via-[#131729]/92 to-[#101424]/92 shadow-sm">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        aria-expanded={expanded}
+        className="flex min-h-[42px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-indigo-400/10"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <BookOpen className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+          <span className="text-xs font-bold tracking-wide text-amber-200 whitespace-nowrap">
+            Ngoại truyện
+          </span>
+          {title && (
+            <span className="truncate text-xs font-medium text-indigo-200/90">
+              · {title}
+            </span>
+          )}
+        </div>
+        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-indigo-300/80">
+          <span>{expanded ? 'Thu gọn' : 'Mở xem'}</span>
+          {expanded ? (
+            <ChevronUp className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5" />
+          )}
+        </span>
+      </button>
+      {expanded && bodyLines.length > 0 && (
+        <div className="space-y-2.5 border-t border-indigo-400/15 bg-[#0e1120]/70 px-4 py-3 text-[14.5px] leading-[1.8] text-slate-200/95">
+          {bodyLines.map((ln, idx) => (
+            <p key={idx} className="break-words [overflow-wrap:anywhere]">
+              {renderNovelInlineText(ln)}
+            </p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+});
+
+/* ============================================================================
+ * TITLE EFFECT CARD (:::title / :::title_card / :::header_effect / :::banner)
+ * ============================================================================ */
+const TitleEffectCard = memo(function TitleEffectCard({
+  lines,
+}: {
+  lines: string[];
+}) {
+  const parsed = parseBlockContent(lines);
+  let metaText = pickMeta(parsed.meta, [
+    'Bối cảnh',
+    'Thời gian',
+    'Địa điểm',
+    'Cảnh',
+    'Meta',
+    'Stamp',
+    'Chương',
+  ]);
+  let mainTitle = pickMeta(parsed.meta, ['Tiêu đề', 'Title', 'Tên']);
+  let subtitle = pickMeta(parsed.meta, ['Phụ đề', 'Subtitle', 'Mô tả']);
+
+  const remaining: string[] = [];
+  for (const ln of parsed.plainLines) {
+    const trimmed = ln.trim();
+    if (!trimmed || LEGACY_DIVIDER_LINE_RE.test(trimmed)) continue;
+    const special = parseSpecialTitleEffectLine(trimmed);
+    if (special && !mainTitle) {
+      metaText = metaText || special.meta;
+      mainTitle = special.title;
+      continue;
+    }
+    remaining.push(
+      trimmed
+        .replace(/^#{1,4}\s+/, '')
+        .replace(/^\*{1,2}(.+)\*{1,2}$/, '$1')
+        .trim(),
+    );
+  }
+
+  if (!mainTitle && remaining.length >= 2) {
+    if (!metaText && SPECIAL_TITLE_META_SIGNAL_RE.test(remaining[0])) {
+      metaText = remaining.shift() || '';
+    }
+    mainTitle = remaining.shift() || '';
+    if (!subtitle && remaining.length > 0) {
+      subtitle = remaining.join(' · ');
+    }
+  } else if (!mainTitle && remaining.length === 1) {
+    mainTitle = remaining[0];
+  } else if (!subtitle && remaining.length > 0) {
+    subtitle = remaining.join(' · ');
+  }
+
+  if (!metaText && !mainTitle && !subtitle) return null;
+
+  return (
+    <div className="lkp-title-card ark-ui-island my-4 w-full max-w-full overflow-hidden rounded-2xl border border-amber-400/30 bg-gradient-to-br from-[#1b1612]/95 via-[#151828]/95 to-[#101524]/95 px-4 py-3.5 text-center shadow-md">
+      {metaText && (
+        <div className="mb-1.5 flex items-center justify-center gap-2 text-[11.5px] font-medium tracking-wide text-amber-200/85">
+          <span className="h-px w-6 bg-gradient-to-r from-transparent to-amber-400/50" />
+          <span className="italic">{metaText}</span>
+          <span className="h-px w-6 bg-gradient-to-l from-transparent to-amber-400/50" />
+        </div>
+      )}
+      {mainTitle && (
+        <div className="text-[17px] font-bold tracking-tight text-amber-50 sm:text-[18.5px] break-words">
+          {mainTitle}
+        </div>
+      )}
+      {subtitle && (
+        <div className="mt-1 text-xs text-slate-300/85 break-words">
+          {subtitle}
+        </div>
+      )}
+    </div>
+  );
+});
+
+/* ============================================================================
  * GENERIC FALLBACK CARD (for any custom :::type)
  * ============================================================================ */
 const GenericFateCard = memo(function GenericFateCard({
@@ -1781,11 +3161,17 @@ const GenericFateCard = memo(function GenericFateCard({
   lines: string[];
 }) {
   const parsed = parseBlockContent(lines);
+  const lowerType = type.trim().toLowerCase();
+  const displayType =
+    LK_FATE_LABEL_MAP[lowerType] ||
+    (lowerType.startsWith('lk_')
+      ? lowerType.replace(/^lk_/, '').replace(/[_-]+/g, ' ').trim() || 'Thẻ Kính Giới'
+      : type);
   return (
     <div className="my-3.5 w-full max-w-full overflow-hidden rounded-2xl border border-slate-700/80 bg-[#121928] shadow-md">
       <div className="flex items-center gap-2 border-b border-white/[0.07] bg-white/[0.04] px-3.5 py-2 text-xs font-bold uppercase tracking-wide text-slate-200">
         <Building2 className="h-3.5 w-3.5 text-sky-300" />
-        <span>{type}</span>
+        <span>{displayType}</span>
       </div>
       <div className="space-y-1.5 p-3.5 text-[13.5px] leading-relaxed text-slate-200">
         {parsed.orderedMeta.map((m, idx) => (
@@ -1823,6 +3209,18 @@ export const FateUiRenderer = memo(function FateUiRenderer({
     <div className="w-full max-w-full space-y-2.5">
       {blocks.map((block, idx) => {
         const t = block.type.trim().toLowerCase();
+        if (t === 'lk_stamp' || t === 'stamp') {
+          return <StampCard key={idx} lines={block.rawLines} />;
+        }
+        if (isTitleEffectBlockType(t)) {
+          return <TitleEffectCard key={idx} lines={block.rawLines} />;
+        }
+        if (isParallelBlockType(t)) {
+          return <ParallelUndertoneCard key={idx} lines={block.rawLines} />;
+        }
+        if (isExtraStoryBlockType(t)) {
+          return <SideStoryCard key={idx} lines={block.rawLines} />;
+        }
         if (t === 'novel' || t === 'novel_chapter' || t === 'manuscript') {
           return <NovelChapterCard key={idx} lines={block.rawLines} />;
         }
@@ -1830,33 +3228,7 @@ export const FateUiRenderer = memo(function FateUiRenderer({
           return <WeChatCard key={idx} lines={block.rawLines} />;
         }
         if (t === 'system') {
-          const formattedSystemLines = block.rawLines.map((rawLine) => {
-            const trimmed = rawLine.trim();
-            if (
-              trimmed.startsWith('[') &&
-              trimmed.endsWith(']') &&
-              trimmed.length > 2
-            ) {
-              const inner = trimmed.slice(1, -1).trim();
-              if (inner.includes('|')) {
-                const formatted = inner
-                  .replace(/\s*\|\s*/g, ': ')
-                  .replace(/:\s*$/, '')
-                  .trim();
-                return formatted ? `- ${formatted}` : rawLine;
-              }
-              const colonIdx = inner.search(/[:：]/);
-              if (colonIdx > 0) {
-                const left = inner.slice(0, colonIdx).trim();
-                const right = inner.slice(colonIdx + 1).trim();
-                if (left) {
-                  return right ? `- ${left}: ${right}` : `- ${left}`;
-                }
-              }
-            }
-            return rawLine;
-          });
-          return <NotificationCard key={idx} lines={formattedSystemLines} />;
+          return <SystemPanelCard key={idx} lines={block.rawLines} />;
         }
         if (
           t === 'notification' ||

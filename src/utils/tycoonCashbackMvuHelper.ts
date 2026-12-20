@@ -20,9 +20,11 @@ import type {
 } from '../types/ark';
 import {
   DEFAULT_TYCOON_CASHBACK_PROFILE,
+  detectTycoonCashbackRegion,
   getTycoonCashbackDramaMeta,
   getTycoonCashbackModeMeta,
   normalizeTycoonCashbackProfile,
+  resolveTycoonCashbackIdentity,
 } from '../data/tycoonCashbackBuiltInLorebook';
 
 export interface TycoonCashbackBranchRules {
@@ -108,7 +110,7 @@ export function getTycoonCashbackBranchRules(
       fundUsageRule:
         'Quỹ Hệ Thống chuyên giải ngân nóng khi Ký chủ kích hoạt tình huống hiểu lầm nghèo – giàu, bị coi thường hoặc vả mặt trà xanh / phú nhị đại.',
       validSpendRule:
-        'Tính các khoản chi tiêu vả mặt đối thủ, tạo tương phản thân phận hoặc duy trì vỏ bọc sinh viên nghèo trước gia đình ở quê.',
+        'Tính các khoản chi tiêu vả mặt đối thủ, tạo tương phản thân phận hoặc duy trì vỏ bọc giản dị trước gia đình và người quen.',
       systemTone:
         'Hệ Thống hóng drama sắc sảo, thích kích thích màn vả mặt cực gắt và ting ting giải ngân đúng thời điểm cao trào.',
       starterFundRmb: 200_000,
@@ -118,7 +120,7 @@ export function getTycoonCashbackBranchRules(
         targetAmount: 100_000,
         spentAmount: 0,
         validCondition:
-          'Chi tiêu từ Quỹ Hệ Thống trong tình huống bị khinh thường là sinh viên nghèo hoặc trước mặt đối thủ / trà xanh để kích hoạt hiệu ứng vả mặt.',
+          'Chi tiêu từ Quỹ Hệ Thống trong tình huống bị khinh thường là người nghèo hoặc trước mặt đối thủ / trà xanh để kích hoạt hiệu ứng vả mặt.',
         deadline: 'Trong 24 giờ tới',
         reward: 'Giải ngân nóng +¥500,000 Tiền Mặt Cá Nhân + 250 Điểm Hệ Thống',
         cashbackMultiplier: 5,
@@ -130,7 +132,7 @@ export function getTycoonCashbackBranchRules(
           sender: 'system',
           category: 'dialogue',
           content:
-            '【Đinh! Hệ Thống Quỹ Giải Ngân Cẩu Huyết đã liên kết】 Số dư WeChat ¥138 thật thảm thương, nhưng càng bị nhìn bằng nửa con mắt, Quỹ Hệ Thống càng ting ting mạnh tay. Đã nạp ¥200,000 vào Quỹ Hệ Thống chờ Ký chủ xuất chiêu!',
+            '【Đinh! Hệ Thống Quỹ Giải Ngân Cẩu Huyết đã liên kết】 Số dư chạm đáy thật thảm thương, nhưng càng bị nhìn bằng nửa con mắt, Quỹ Hệ Thống càng ting ting mạnh tay. Đã nạp quỹ khởi đầu chờ Ký chủ xuất chiêu!',
           timestampLabel: 'Khởi tạo',
         },
         {
@@ -138,7 +140,7 @@ export function getTycoonCashbackBranchRules(
           sender: 'system',
           category: 'quest',
           content:
-            'Nhiệm vụ mới: "Màn Vả Mặt & Giải Ngân Đầu Tiên" — Chi hợp lệ ¥100,000 trong bối cảnh bị coi thường hoặc hiểu lầm nghèo khó để mở khóa thưởng nóng ¥500,000 Tiền Mặt Cá Nhân.',
+            'Nhiệm vụ mới: "Màn Vả Mặt & Giải Ngân Đầu Tiên" — Chi hợp lệ trong bối cảnh bị coi thường hoặc hiểu lầm nghèo khó để mở khóa thưởng nóng vào Tiền Mặt Cá Nhân.',
           timestampLabel: 'Nhiệm vụ #1',
         },
       ],
@@ -258,7 +260,7 @@ export function getTycoonCashbackBranchRules(
         sender: 'system',
         category: 'dialogue',
         content:
-          '【Đinh! Hệ Thống Thần Hào — Nhánh "Tiêu Cho Bản Thân" đã kích hoạt】 Trong ví WeChat của Ký chủ còn đúng ¥138, vừa hay Quỹ Hệ Thống đã giải ngân sẵn ¥100,000. Nhắc trước: từng xu trong Quỹ này chỉ được tính nếu Ký chủ tiêu cho CHÍNH MÌNH!',
+          '【Đinh! Hệ Thống Thần Hào — Nhánh "Tiêu Cho Bản Thân" đã kích hoạt】 Tài khoản cá nhân của Ký chủ vừa chạm đáy, vừa hay Quỹ Hệ Thống đã giải ngân sẵn hạn mức khởi đầu. Nhắc trước: từng xu trong Quỹ này chỉ được tính nếu Ký chủ tiêu cho CHÍNH MÌNH!',
         timestampLabel: 'Khởi tạo',
       },
       {
@@ -266,7 +268,7 @@ export function getTycoonCashbackBranchRules(
         sender: 'system',
         category: 'quest',
         content:
-          'Nhiệm vụ đầu tiên: "Nâng Cấp Trải Nghiệm Bản Thân Đầu Tiên" (¥0 / ¥50,000). Rời khỏi phòng KTX, ăn một bữa ra trò hoặc sắm sửa cho bản thân — hoàn thành sẽ hoàn tiền x4 về Tiền Mặt Cá Nhân!',
+          'Nhiệm vụ đầu tiên: "Nâng Cấp Trải Nghiệm Bản Thân Đầu Tiên" (¥0 / ¥50,000). Rời khỏi không gian chật hẹp hiện tại, ăn một bữa ra trò hoặc sắm sửa cho bản thân — hoàn thành sẽ hoàn tiền x4 về Tiền Mặt Cá Nhân!',
         timestampLabel: 'Nhiệm vụ #1',
       },
     ],
@@ -328,12 +330,13 @@ export function parseCashbackMoneyRmb(raw: unknown, fallback = 0): number {
 
 function normalizeCity(raw: unknown, fallback: TycoonCashbackCity): TycoonCashbackCity {
   const s = String(raw || '').trim();
-  if (s === 'Thượng Hải' || /thượng\s*hải|shanghai/i.test(s)) return 'Thượng Hải';
-  if (s === 'Hàng Châu' || /hàng\s*châu|hangzhou/i.test(s)) return 'Hàng Châu';
-  if (s === 'Thâm Quyến' || /thâm\s*quyến|shenzhen/i.test(s)) return 'Thâm Quyến';
-  if (s === 'Bắc Kinh' || /bắc\s*kinh|beijing/i.test(s)) return 'Bắc Kinh';
-  if (s === 'Thành Đô' || /thành\s*đô|chengdu/i.test(s)) return 'Thành Đô';
-  return fallback;
+  if (!s) return fallback || DEFAULT_TYCOON_CASHBACK_PROFILE.city;
+  if (s === 'Thượng Hải' || /^thượng\s*hải$|^shanghai$/i.test(s)) return 'Thượng Hải';
+  if (s === 'Hàng Châu' || /^hàng\s*châu$|^hangzhou$/i.test(s)) return 'Hàng Châu';
+  if (s === 'Thâm Quyến' || /^thâm\s*quyến$|^shenzhen$/i.test(s)) return 'Thâm Quyến';
+  if (s === 'Bắc Kinh' || /^bắc\s*kinh$|^beijing$/i.test(s)) return 'Bắc Kinh';
+  if (s === 'Thành Đô' || /^thành\s*đô$|^chengdu$/i.test(s)) return 'Thành Đô';
+  return s;
 }
 
 function normalizeDramaMode(
@@ -970,6 +973,11 @@ export function buildTycoonCashbackProfilePromptBlock(
   personalRules?: string,
 ): string {
   const p = normalizeTycoonCashbackProfile(profile);
+  const region = detectTycoonCashbackRegion(
+    p.city,
+    p.currencyCustomOverride ? p.currencyCode : undefined,
+  );
+  const identity = resolveTycoonCashbackIdentity(p);
   const resolvedType = resolveTycoonCashbackSystemType({
     profile: p,
     worldRules,
@@ -981,7 +989,10 @@ export function buildTycoonCashbackProfilePromptBlock(
 
   return [
     '[HỒ SƠ KHỞI ĐẦU THẦN HÀO CẨU HUYẾT — BẮT BUỘC TUÂN THỦ 100%]',
-    `- Thành phố xuất phát: ${p.city} (Trung Quốc 2026).`,
+    `- Thành phố & Khu vực xuất phát: ${region.city} (${region.countryLabel} · năm 2026).`,
+    `- Đơn vị tiền tệ & Hệ sinh thái địa phương: ${region.currency.label} (số dư chạm đáy khởi đầu: ${region.currency.lowBalanceText}) · MXH: ${region.socialApps} · Ngân hàng/Thanh toán: ${region.bankingApps}.`,
+    `- Thân phận / Xuất thân khởi đầu: ${identity.label} — ${identity.backstorySummary}`,
+    `- Quy tắc đặt tên NPC địa phương: ${region.npcNamingRule}`,
     `- Nhánh Hệ Thống đã chọn: ${branch.label} (${resolvedType}).`,
     `- Quy tắc nhánh Hệ Thống: ${modeMeta.systemRuleDetail}`,
     `- Tách bạch tài chính bắt buộc: Quỹ Hệ Thống (CHỈ dùng giải ngân cho nhiệm vụ hợp lệ theo nhánh) ≠ Tiền Mặt Cá Nhân (tiền thưởng/hoàn tiền tiêu tự do) ≠ Tổng Tài Sản (bất động sản, siêu xe, hàng hiệu, cổ phần).`,

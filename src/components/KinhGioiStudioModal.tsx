@@ -238,6 +238,66 @@ const DEFAULT_EMERGENCY_IDS = [
   'trunc_heavy_pod',
 ];
 
+interface PersistedActiveBundleState {
+  bundleId: string;
+  disabledByBundle: string[];
+}
+
+const ACTIVE_BUNDLE_STORAGE_PREFIX = 'ark_kg_active_bundle_v1::';
+
+function readPersistedActiveBundle(
+  packId: string,
+): PersistedActiveBundleState | null {
+  if (typeof window === 'undefined' || !packId) return null;
+  try {
+    const raw = window.localStorage.getItem(
+      `${ACTIVE_BUNDLE_STORAGE_PREFIX}${packId}`,
+    );
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedActiveBundleState>;
+    if (typeof parsed?.bundleId === 'string' && parsed.bundleId.trim()) {
+      return {
+        bundleId: parsed.bundleId.trim(),
+        disabledByBundle: Array.isArray(parsed.disabledByBundle)
+          ? parsed.disabledByBundle.filter((x): x is string => typeof x === 'string')
+          : [],
+      };
+    }
+  } catch {
+    // Ignore storage read/parse errors
+  }
+  return null;
+}
+
+function writePersistedActiveBundle(
+  packId: string,
+  state: PersistedActiveBundleState | null,
+): void {
+  if (typeof window === 'undefined' || !packId) return;
+  try {
+    const key = `${ACTIVE_BUNDLE_STORAGE_PREFIX}${packId}`;
+    if (!state) {
+      window.localStorage.removeItem(key);
+    } else {
+      window.localStorage.setItem(key, JSON.stringify(state));
+    }
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function getBundleKey(bundle: LkPrismMetaBundle | undefined, idx: number): string {
+  const rawId = typeof bundle?.id === 'string' ? bundle.id.trim() : '';
+  if (rawId) return rawId;
+  const rawName = typeof bundle?.name === 'string' ? bundle.name.trim() : '';
+  if (rawName) return rawName;
+  return `bundle_${idx}`;
+}
+
+function getArkPortalRoot(): HTMLElement {
+  return document.getElementById('root') || document.body;
+}
+
 function findPromptByFlexibleId(
   prompts: SillyTavernPromptItem[],
   targetId: string,
@@ -407,7 +467,7 @@ export const KinhGioiFloatingOrb = memo(function KinhGioiFloatingOrb({
       onBlur={scheduleDim}
       title={`Mở Phòng Chiếu Kính Giới${presetName ? ` (${presetName})` : ''}`}
       aria-label="Mở Phòng Chiếu Kính Giới"
-      className={`fixed right-3 bottom-24 sm:right-5 sm:bottom-28 z-[64] flex h-12 w-12 items-center justify-center rounded-full border border-sky-300/35 bg-[#0e192e]/82 text-xl shadow-[0_10px_28px_-8px_rgba(2,8,23,0.85)] backdrop-blur-md transition-all duration-300 hover:scale-105 hover:border-sky-300/65 hover:bg-[#132340]/95 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+      className={`fixed right-3 bottom-24 sm:right-5 sm:bottom-28 z-[90] pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full border border-sky-300/35 bg-[#0e192e]/82 text-xl shadow-[0_10px_28px_-8px_rgba(2,8,23,0.85)] backdrop-blur-md transition-all duration-300 hover:scale-105 hover:border-sky-300/65 hover:bg-[#132340]/95 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
         dimmed ? 'opacity-40 hover:opacity-100 focus-visible:opacity-100' : 'opacity-95'
       }`}
     >
@@ -419,7 +479,7 @@ export const KinhGioiFloatingOrb = memo(function KinhGioiFloatingOrb({
         className="absolute top-0.5 right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-[#0c1424]"
       />
     </button>,
-    document.body,
+    getArkPortalRoot(),
   );
 });
 
@@ -441,11 +501,47 @@ export const KinhGioiStudioModal = memo(function KinhGioiStudioModal({
   onUpdatePack,
   onNotify,
 }: KinhGioiStudioModalProps) {
-  const meta = pack.lkPrismMeta;
+  const meta = pack?.lkPrismMeta;
+  const packStorageKey = (pack?.id || pack?.name || 'default').trim();
+  const bundlesList = useMemo(
+    () => (Array.isArray(meta?.bundles) ? meta.bundles : []),
+    [meta],
+  );
   const [activeTabId, setActiveTabId] = useState<string>('__quick__');
   const [textDrafts, setTextDrafts] = useState<Record<string, string>>({});
   const [inlineToast, setInlineToast] = useState<string>('');
   const toastTimerRef = useRef<number | null>(null);
+  const [activeBundleState, setActiveBundleState] =
+    useState<PersistedActiveBundleState | null>(() => {
+      const saved = readPersistedActiveBundle(packStorageKey);
+      if (
+        !saved ||
+        !bundlesList.some((b, idx) => getBundleKey(b, idx) === saved.bundleId)
+      ) {
+        return null;
+      }
+      return saved;
+    });
+  const lastSyncedPackKeyRef = useRef<string>(packStorageKey);
+  const wasOpenRef = useRef<boolean>(open);
+
+  useEffect(() => {
+    const packChanged = lastSyncedPackKeyRef.current !== packStorageKey;
+    const justOpened = open && !wasOpenRef.current;
+    lastSyncedPackKeyRef.current = packStorageKey;
+    wasOpenRef.current = open;
+    if (!packChanged && !justOpened) return;
+
+    const saved = readPersistedActiveBundle(packStorageKey);
+    if (
+      saved &&
+      bundlesList.some((b, idx) => getBundleKey(b, idx) === saved.bundleId)
+    ) {
+      setActiveBundleState(saved);
+    } else if (packChanged) {
+      setActiveBundleState(null);
+    }
+  }, [packStorageKey, bundlesList, open]);
 
   const stRegexVersion = useSyncExternalStore(
     subscribeSillyTavernRegexRules,
@@ -606,39 +702,87 @@ export const KinhGioiStudioModal = memo(function KinhGioiStudioModal({
   const isEmergencyAllOn =
     emergencyIds.length > 0 && emergencyEnabledCount === emergencyIds.length;
 
-  const isBundleActive = useCallback(
-    (bundle: LkPrismMetaBundle): boolean => {
-      const checkEn = bundle.enable.filter((id) =>
-        Boolean(findPromptByFlexibleId(pack.prompts, id)),
-      );
-      const checkDis = bundle.disable.filter((id) =>
-        Boolean(findPromptByFlexibleId(pack.prompts, id)),
-      );
-      if (checkEn.length === 0 && checkDis.length === 0) return false;
-      return (
-        checkEn.every((id) => isPromptEnabled(id)) &&
-        checkDis.every((id) => !isPromptEnabled(id))
-      );
-    },
-    [pack.prompts, isPromptEnabled],
-  );
+  // Track strictly ONE active bundle by its explicit ID (never loose prompt-subset matching)
+  const activeBundleId = useMemo<string | null>(() => {
+    if (!activeBundleState?.bundleId || bundlesList.length === 0) return null;
+    return bundlesList.some(
+      (b, idx) => getBundleKey(b, idx) === activeBundleState.bundleId,
+    )
+      ? activeBundleState.bundleId
+      : null;
+  }, [activeBundleState, bundlesList]);
 
   // --- Mutation Handlers ---
-  const handleApplyBundle = (bundle: LkPrismMetaBundle) => {
-    const enableSet = new Set(
-      bundle.enable.map(
-        (id) => findPromptByFlexibleId(pack.prompts, id)?.identifier || id,
-      ),
+  const handleApplyBundle = (bundle: LkPrismMetaBundle, bundleIdx: number) => {
+    if (!bundle) return;
+    const bundleKey = getBundleKey(bundle, bundleIdx);
+    const currentPrompts = Array.isArray(pack?.prompts) ? pack.prompts : [];
+    const resolveIds = (ids: string[] | undefined) =>
+      new Set(
+        (Array.isArray(ids) ? ids : [])
+          .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+          .map((id) => findPromptByFlexibleId(currentPrompts, id)?.identifier || id),
+      );
+
+    const enableSet = resolveIds(bundle.enable);
+    const disableSet = resolveIds(bundle.disable);
+
+    // Clicking the currently active bundle toggles it OFF and removes its active state
+    if (activeBundleId === bundleKey) {
+      const restoreEnabledSet = new Set(
+        activeBundleState?.disabledByBundle || [],
+      );
+      const shouldReenableDisabledFallback =
+        enableSet.size === 0 && restoreEnabledSet.size === 0;
+
+      onUpdatePack((prev) => ({
+        ...prev,
+        prompts: (Array.isArray(prev?.prompts) ? prev.prompts : []).map((item) => {
+          if (item.isMarker) return item;
+          if (enableSet.has(item.identifier)) {
+            return item.enabled ? { ...item, enabled: false } : item;
+          }
+          if (
+            restoreEnabledSet.has(item.identifier) ||
+            (shouldReenableDisabledFallback && disableSet.has(item.identifier))
+          ) {
+            return item.enabled ? item : { ...item, enabled: true };
+          }
+          return item;
+        }),
+      }));
+      setActiveBundleState(null);
+      writePersistedActiveBundle(packStorageKey, null);
+      flashNotice(`Đã tắt phối cảnh "${bundle.name}".`);
+      return;
+    }
+
+    // Switching from a previously active bundle: remove old bundle's exclusive items first
+    const prevBundle = activeBundleId
+      ? bundlesList.find((b, idx) => getBundleKey(b, idx) === activeBundleId) ||
+        null
+      : null;
+    const prevEnableSet = prevBundle
+      ? resolveIds(prevBundle.enable)
+      : new Set<string>();
+    const prevDisabledByBundleSet = new Set(
+      activeBundleState?.disabledByBundle || [],
     );
-    const disableSet = new Set(
-      bundle.disable.map(
-        (id) => findPromptByFlexibleId(pack.prompts, id)?.identifier || id,
-      ),
-    );
+
+    const nextDisabledByBundle: string[] = [];
+    for (const item of currentPrompts) {
+      if (item.isMarker || !disableSet.has(item.identifier)) continue;
+      const wasEnabledBeforeNewBundle =
+        (item.enabled && !prevEnableSet.has(item.identifier)) ||
+        prevDisabledByBundleSet.has(item.identifier);
+      if (wasEnabledBeforeNewBundle) {
+        nextDisabledByBundle.push(item.identifier);
+      }
+    }
 
     onUpdatePack((prev) => ({
       ...prev,
-      prompts: prev.prompts.map((item) => {
+      prompts: (Array.isArray(prev?.prompts) ? prev.prompts : []).map((item) => {
         if (item.isMarker) return item;
         if (enableSet.has(item.identifier)) {
           return item.enabled ? item : { ...item, enabled: true };
@@ -646,9 +790,22 @@ export const KinhGioiStudioModal = memo(function KinhGioiStudioModal({
         if (disableSet.has(item.identifier)) {
           return item.enabled ? { ...item, enabled: false } : item;
         }
+        if (prevEnableSet.has(item.identifier)) {
+          return item.enabled ? { ...item, enabled: false } : item;
+        }
+        if (prevDisabledByBundleSet.has(item.identifier)) {
+          return item.enabled ? item : { ...item, enabled: true };
+        }
         return item;
       }),
     }));
+
+    const nextState: PersistedActiveBundleState = {
+      bundleId: bundleKey,
+      disabledByBundle: nextDisabledByBundle,
+    };
+    setActiveBundleState(nextState);
+    writePersistedActiveBundle(packStorageKey, nextState);
     flashNotice(`Đã áp dụng phối cảnh "${bundle.name}".`);
   };
 
@@ -808,20 +965,22 @@ export const KinhGioiStudioModal = memo(function KinhGioiStudioModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[92] flex items-end justify-center sm:items-center sm:p-4"
+      data-ark-native-modal="1"
+      className="fixed inset-0 z-[10050] pointer-events-auto flex items-end justify-center sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Phòng Chiếu Kính Giới"
     >
       {/* Frosted backdrop */}
       <div
-        className={`fixed inset-0 ${theme.backdrop} backdrop-blur-sm transition-opacity`}
+        className={`absolute inset-0 z-0 pointer-events-auto ${theme.backdrop} backdrop-blur-sm transition-opacity`}
         onClick={onClose}
       />
 
       {/* Bottom Sheet (mobile) / Centered Studio Console (desktop) */}
       <div
-        className={`relative z-10 flex max-h-[88dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border sm:max-h-[86vh] sm:rounded-3xl backdrop-blur-xl transition-colors duration-200 ${theme.sheet}`}
+        onClick={(e) => e.stopPropagation()}
+        className={`relative z-10 pointer-events-auto flex max-h-[88dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border sm:max-h-[86vh] sm:rounded-3xl backdrop-blur-xl transition-colors duration-200 ${theme.sheet}`}
       >
         {/* Mobile grab handle */}
         <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
@@ -945,15 +1104,16 @@ export const KinhGioiStudioModal = memo(function KinhGioiStudioModal({
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                    {meta.bundles.map((bundle) => {
-                      const active = isBundleActive(bundle);
+                    {bundlesList.map((bundle, bundleIdx) => {
+                      const bundleKey = getBundleKey(bundle, bundleIdx);
+                      const active = activeBundleId === bundleKey;
                       return (
                         <button
-                          key={bundle.id}
+                          key={bundleKey}
                           type="button"
-                          onClick={() => handleApplyBundle(bundle)}
+                          onClick={() => handleApplyBundle(bundle, bundleIdx)}
                           aria-pressed={active}
-                          className={`group flex min-h-[74px] flex-col justify-between rounded-2xl border p-3 text-left transition-all duration-150 active:scale-[0.985] ${
+                          className={`group cursor-pointer flex min-h-[74px] flex-col justify-between rounded-2xl border p-3 text-left transition-all duration-150 active:scale-[0.985] ${
                             active
                               ? theme.surfaceActive
                               : `${theme.surface} ${theme.surfaceHover}`
@@ -1440,6 +1600,6 @@ export const KinhGioiStudioModal = memo(function KinhGioiStudioModal({
         </div>
       </div>
     </div>,
-    document.body,
+    getArkPortalRoot(),
   );
 });

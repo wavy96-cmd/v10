@@ -1,5 +1,5 @@
 import React, { memo, useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Globe, Sparkles } from 'lucide-react';
+import { BookOpen, ChevronDown, ChevronUp, Globe, Sparkles } from 'lucide-react';
 import {
   extractSpeakerPrefixFromLine,
   normalizeCharacterKey,
@@ -13,6 +13,19 @@ import {
 } from '../utils/saveParser';
 import { CharacterNameBadge } from './CharacterNameBadge';
 import { FateUiBlock } from './FateUiBlock';
+import {
+  FateUiRenderer,
+  findTripleColonBlockEnd,
+  isExtraStoryBlockType,
+  isParallelBlockType,
+  isTitleEffectBlockType,
+  normalizeTripleColonBoundaries,
+  parseSpecialTitleEffectLine,
+  parseTwoLineTitleEffect,
+  preprocessFateUiAndTripleColons,
+  sanitizeTripleColonCardLine,
+  splitStoryIntoFateUiSegments,
+} from './FateUiRenderer';
 
 interface ProseRendererProps {
   text: string;
@@ -106,7 +119,7 @@ function renderStyledRuns(
   baseTextClass = 'text-[#e8eff8]',
 ): React.ReactNode[] {
   const tokenRe =
-    /("[^"\n]+"|“[^”\n]+”|‘[^’\n]+’|\*\*[^*\n]+\*\*|\*(?!\s)[^*\n]+?(?<!\s)\*)/g;
+    /(<lk_ruby\b[^>]*>[^<\n]*<\/lk_ruby\s*>|"[^"\n]+"|“[^”\n]+”|‘[^’\n]+’|\*\*[^*\n]+\*\*|\*(?!\s)[^*\n]+?(?<!\s)\*)/gi;
   const nodes: React.ReactNode[] = [];
   let lastIdx = 0;
   let match: RegExpExecArray | null;
@@ -127,7 +140,37 @@ function renderStyledRuns(
       keyIdx++;
     }
     const tok = match[0];
-    if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
+    if (/^<lk_ruby\b/i.test(tok)) {
+      const rubyMatch =
+        /^<lk_ruby\b[^>]*?\brt=(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))[^>]*>([^<\n]*)<\/lk_ruby\s*>$/i.exec(
+          tok,
+        );
+      if (rubyMatch) {
+        const rt = (rubyMatch[1] ?? rubyMatch[2] ?? rubyMatch[3] ?? '').trim();
+        const base = (rubyMatch[4] || '').trim();
+        if (base) {
+          nodes.push(
+            rt ? (
+              <ruby
+                key={`r-${keyIdx}`}
+                className="mx-[1px] align-baseline text-slate-100"
+              >
+                {base}
+                <rp className="sr-only"> (</rp>
+                <rt className="px-0.5 text-[10px] font-normal leading-none tracking-tight text-sky-300/90 select-none">
+                  {rt}
+                </rt>
+                <rp className="sr-only">)</rp>
+              </ruby>
+            ) : (
+              <span key={`r-${keyIdx}`} className={baseTextClass}>
+                {base}
+              </span>
+            ),
+          );
+        }
+      }
+    } else if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
       nodes.push(
         <React.Fragment key={`b-${keyIdx}`}>
           {renderWithHighlights(
@@ -254,10 +297,58 @@ type ProseBlock =
       kind: 'fate_ui';
       text: string;
       unclosed?: boolean;
+    }
+  | {
+      kind: 'extra_story';
+      title?: string;
+      text: string;
+      unclosed?: boolean;
+    }
+  | {
+      kind: 'title_card';
+      meta?: string;
+      title: string;
+      subtitle?: string;
+      unclosed?: boolean;
+    }
+  | {
+      kind: 'lk_stamp';
+      text: string;
+      attrs?: Record<string, string>;
+      unclosed?: boolean;
+    }
+  | {
+      kind: 'lk_card';
+      tagName: string;
+      text: string;
+      attrs?: Record<string, string>;
+      unclosed?: boolean;
     };
 
+const LK_PROSE_CONTROL_OR_INLINE_TAGS: ReadonlySet<string> = new Set([
+  'lk_cot',
+  'lk_review',
+  'lk_ruby',
+  'lk_beat',
+  'lk_wc',
+]);
+
+function parseProseLkAttrs(rawAttrs: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  if (!rawAttrs || !rawAttrs.trim()) return attrs;
+  const attrRe =
+    /([a-zA-Z_][a-zA-Z0-9_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'/>]+))/g;
+  let m: RegExpExecArray | null;
+  while ((m = attrRe.exec(rawAttrs)) !== null) {
+    const key = m[1].toLowerCase();
+    const val = (m[2] ?? m[3] ?? m[4] ?? '').trim();
+    if (val) attrs[key] = val;
+  }
+  return attrs;
+}
+
 const STRAY_PARALLEL_OR_MIND_TAG_RE =
-  /(?:<|&lt;|＜)\s*\/?\s*(?:parallel[\s_-]*world|wave[\s_-]*parallel|wave[\s_-]*mind)\b[^>&＞]*?(?:>|&gt;|＞)/gi;
+  /(?:<|&lt;|＜)\s*\/?\s*(?:parallel(?:[\s_-]*world)?|wave[\s_-]*parallel|wave[\s_-]*mind|undertone|subtext|hidden[\s_-]*(?:line|plot)|an[\s_-]*tuyen|tuyen[\s_-]*(?:ngam|an)|song[\s_-]*song|extra|side[\s_-]*story|sidestory|omake|ngoai[\s_-]*truyen|phien[\s_-]*ngoai|title[\s_-]*card|header[\s_-]*effect|scene[\s_-]*title|chapter[\s_-]*title|banner)\b[^>&＞]*?(?:>|&gt;|＞)/gi;
 
 /**
  * Extracts <wave_mind>...</wave_mind> inner-thought cards and <wave_parallel>/<parallel_world>
@@ -269,14 +360,26 @@ const MIND_OR_PARALLEL_ENTRY_LINE_RE =
 
 function findUnclosedSpecialBlockEnd(
   candidate: string,
-  kind: 'wave_mind' | 'wave_parallel' | 'fate_ui',
+  kind:
+    | 'wave_mind'
+    | 'wave_parallel'
+    | 'extra_story'
+    | 'title_card'
+    | 'fate_ui'
+    | 'lk_stamp'
+    | 'lk_card',
   isStreaming: boolean,
 ): number {
-  if (kind === 'fate_ui') {
-    const parallelMatch = /(?:^|\n)[ \t]*(?:\*{0,2}\[\s*(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn)[^\]]*\]|⛰️?\s*\[THÁI\s*SƠ|⚽?\s*\[EA\s*(?:SPORTS\s*)?FC\s*26|🎮\s*\[EIDOLON)/i.exec(
-      candidate,
-    );
-    return parallelMatch ? parallelMatch.index : candidate.length;
+  if (kind === 'lk_stamp' || kind === 'title_card') {
+    const nlIdx = candidate.indexOf('\n');
+    return nlIdx >= 0 ? nlIdx : candidate.length;
+  }
+  if (kind === 'fate_ui' || kind === 'lk_card' || kind === 'extra_story') {
+    const boundaryMatch =
+      /(?:^|\n)[ \t]*(?:\*{0,2}[\[【]\s*(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn|Tuyến\s*ngầm(?:\s*song\s*song)?|Tuyến\s*song\s*song|Ẩn\s*tuyến|Ngoại\s*truyện|Phiên\s*ngoại|Side\s*Story)[^\]】]*[\]】]|:::[ \t]*[a-zA-Z0-9_-]+|⛰️?\s*\[THÁI\s*SƠ|⚽?\s*\[EA\s*(?:SPORTS\s*)?FC\s*26|🎮\s*\[EIDOLON)/i.exec(
+        candidate,
+      );
+    return boundaryMatch ? boundaryMatch.index : candidate.length;
   }
 
   // Split into non-empty paragraphs keeping their exact start/end offsets
@@ -386,10 +489,13 @@ const HUD_TITLE_LINE_RE =
 const HUD_DIVIDER_RE = /^\s*[━─═]{3,}\s*$/;
 
 const PROSE_PARALLEL_HEADER_RE =
-  /^\s*(?:#{1,6}\s*)?(?:[*_~`>\s]*)(?:[\p{Extended_Pictographic}\uFE0F\s]*)?(?:(?:\*{1,2})?\[\s*(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn)(?:\s*[^\]]{0,36})?\s*\](?:\*{1,2})?|(?:\*{1,2}|#{1,4}\s*)\s*(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn)(?:\*{1,2})?)\s*[:：\-–—]?\s*(.*)$/iu;
+  /^\s*(?:#{1,6}\s*)?(?:[*_~`>\s]*)(?:[\p{Extended_Pictographic}\uFE0F\s]*)?(?:(?:\*{1,2})?[\[【]\s*(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn|Tuyến\s*ngầm(?:\s*song\s*song)?|Tuyến\s*song\s*song|Ẩn\s*tuyến|Tuyến\s*ẩn|Ám\s*tuyến|Song\s*song|Parallel(?:\s*(?:World|Line|Plot|Scene))?|Undertone)(?:\s*[^\]】]{0,40})?\s*[\]】](?:\*{1,2})?|(?:\*{1,2}|#{1,4}\s*)\s*(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn|Tuyến\s*ngầm(?:\s*song\s*song)?|Tuyến\s*song\s*song|Ẩn\s*tuyến|Tuyến\s*ẩn|Ám\s*tuyến|Parallel(?:\s*(?:World|Line))?|Undertone)(?:\*{1,2})?)\s*[:：\-–—·]?\s*(.*)$/iu;
+
+const PROSE_EXTRA_HEADER_RE =
+  /^\s*(?:#{1,6}\s*)?(?:[*_~`>\s]*)(?:[\p{Extended_Pictographic}\uFE0F\s]*)?(?:(?:\*{1,2})?[\[【]\s*(?:Ngoại\s*truyện|Phiên\s*ngoại|Side\s*Story|Extra(?:\s*Story)?|Omake)(?:\s*[:：\-–—·]\s*([^\]】]{1,60})|\s+([^\]】]{1,40}))?\s*[\]】](?:\*{1,2})?|(?:\*{1,2}|#{1,4}\s*)\s*(?:Ngoại\s*truyện|Phiên\s*ngoại|Side\s*Story|Extra(?:\s*Story)?|Omake)(?:\s*[:：\-–—·]\s*([^\n*]{1,70}))?(?:\*{1,2})?)\s*[:：\-–—·]?\s*(.*)$/iu;
 
 const PROSE_PARALLEL_BOUNDARY_RE =
-  /^\s*(?:(?:🎮|⚽|📊|🏢|📋|🧭|🗓️|⛰️|✍️?|🌐|🌌|🔮|🧬|💼)\s*\[|\[\s*(?:EIDOLON|KAIRO|EA\s*SPORTS|THÁI\s*SƠ|KHỞI\s*ĐIỂM|REAL\s*WORLD|HOÀNG\s*THIÊN|MINH\s*KÍNH|TRÙNG\s*SÀO|TYCOON|KHÁC\s*BIỆT|BẢNG\s*TRẠNG\s*THÁI|HUD|Gợi\s*ý|Lựa\s*chọn)\b|<\/?(?:mvu_state|UpdateVariable|JSONPatch|lk_choices|wave_mind|wave_parallel|parallel_world|inner_thought|visual_memory|story_image_prompts)\b)/iu;
+  /^\s*(?:(?:🎮|⚽|📊|🏢|📋|🧭|🗓️|⛰️|✍️?|🌐|🌌|🔮|🧬|💼)\s*\[|\[\s*(?:EIDOLON|KAIRO|EA\s*SPORTS|THÁI\s*SƠ|KHỞI\s*ĐIỂM|REAL\s*WORLD|HOÀNG\s*THIÊN|MINH\s*KÍNH|TRÙNG\s*SÀO|TYCOON|KHÁC\s*BIỆT|BẢNG\s*TRẠNG\s*THÁI|HUD|Gợi\s*ý|Lựa\s*chọn)\b|<\/?(?:mvu_state|UpdateVariable|JSONPatch|lk_choices|wave_mind|wave_parallel|parallel|parallel_world|undertone|extra|sidestory|side_story|title|title_card|header_effect|inner_thought|visual_memory|story_image_prompts)\b)/iu;
 
 const PROSE_DIVIDER_ONLY_RE = /^\s*(?:[-*_]{3,}|═{3,}|─{3,}|━{3,})\s*$/;
 
@@ -534,14 +640,16 @@ function parseProseBlocks(
   const unfencedInput = stripResidualFenceWrappers(hudSafeInput, isStreaming);
   const fateCleanInput = showRawTags
     ? unfencedInput
-    : sanitizeFateUiSpeakerTokens(unfencedInput, { isStreaming });
-  const normalizedInput = fateCleanInput
+    : preprocessFateUiAndTripleColons(
+        sanitizeFateUiSpeakerTokens(unfencedInput, { isStreaming }),
+      );
+  let normalizedInput = fateCleanInput
     .replace(
-      /(?:`+|\*\*|__)\s*(?:<|&lt;|＜)\s*(\/?)\s*(?:parallel[\s_-]*world|wave[\s_-]*parallel)\b[^>&＞]*?(?:>|&gt;|＞)\s*(?:`+|\*\*|__)/gi,
+      /(?:`+|\*\*|__)\s*(?:<|&lt;|＜)\s*(\/?)\s*(?:parallel(?:[\s_-]*world)?|wave[\s_-]*parallel|undertone|subtext|hidden[\s_-]*(?:line|plot)|an[\s_-]*tuyen|tuyen[\s_-]*(?:ngam|an)|song[\s_-]*song)\b[^>&＞]*?(?:>|&gt;|＞)\s*(?:`+|\*\*|__)/gi,
       (_m, slash: string) => (slash ? '</wave_parallel>' : '<wave_parallel>'),
     )
     .replace(
-      /(?:<|&lt;|＜)\s*(\/?)\s*(?:parallel[\s_-]*world|wave[\s_-]*parallel)\b[^>&＞]*?(?:>|&gt;|＞)/gi,
+      /(?:<|&lt;|＜)\s*(\/?)\s*(?:parallel(?:[\s_-]*world)?|wave[\s_-]*parallel|undertone|subtext|hidden[\s_-]*(?:line|plot)|an[\s_-]*tuyen|tuyen[\s_-]*(?:ngam|an)|song[\s_-]*song)\b[^>&＞]*?(?:>|&gt;|＞)/gi,
       (_m, slash: string) => (slash ? '</wave_parallel>' : '<wave_parallel>'),
     )
     .replace(
@@ -552,6 +660,44 @@ function parseProseBlocks(
     .replace(/(?:\s*<\/wave_parallel>){2,}/gi, '\n</wave_parallel>')
     .replace(/(?:<wave_mind>\s*){2,}/gi, '<wave_mind>\n')
     .replace(/(?:\s*<\/wave_mind>){2,}/gi, '\n</wave_mind>');
+
+  const SPECIAL_SEMANTIC_XML_TAG_RE_SRC =
+    'lk_[a-z0-9_-]+|extra|sidestory|side_story|side-story|omake|ngoai_truyen|ngoai-truyen|phien_ngoai|phien-ngoai|title|title_card|title-card|header_effect|header-effect|scene_title|chapter_title|banner';
+
+  if (
+    !showRawTags &&
+    new RegExp(`(?:<|&lt;)\\s*\\/?(?:${SPECIAL_SEMANTIC_XML_TAG_RE_SRC})\\b`, 'i').test(
+      normalizedInput,
+    )
+  ) {
+    normalizedInput = normalizedInput
+      .replace(/<!--\s*lk_[\s\S]*?-->/gi, '')
+      .replace(/<lk_review\b[^>]*>[\s\S]*?<\/lk_review\s*>/gi, '')
+      .replace(
+        new RegExp(
+          `(?:\`+|\\*\\*|__)[ \\t]*(<(\\/?)(${SPECIAL_SEMANTIC_XML_TAG_RE_SRC})\\b[^>]*>)[ \\t]*(?:\`+|\\*\\*|__)`,
+          'gi',
+        ),
+        (_m, fullTag: string, _slash: string, tagName: string) =>
+          LK_PROSE_CONTROL_OR_INLINE_TAGS.has(tagName.toLowerCase())
+            ? _m
+            : fullTag,
+      )
+      .replace(
+        new RegExp(
+          `&lt;(\\/?)(${SPECIAL_SEMANTIC_XML_TAG_RE_SRC})\\b((?:(?!&gt;).)*?)(\\/?)\\s*&gt;`,
+          'gi',
+        ),
+        (_m, slash: string, tagName: string, attrs: string, selfClose: string) => {
+          if (LK_PROSE_CONTROL_OR_INLINE_TAGS.has(tagName.toLowerCase())) return _m;
+          const decodedAttrs = attrs
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'")
+            .replace(/&amp;/g, '&');
+          return `<${slash}${tagName}${decodedAttrs}${selfClose}>`;
+        },
+      );
+  }
 
   if (!normalizedInput.trim()) return [];
 
@@ -568,6 +714,53 @@ function parseProseBlocks(
         blocks.push({ kind: 'hud_card', text: part });
         continue;
       }
+      if (!showRawTags) {
+        const partLines = part.split('\n');
+        let lineBuf: string[] = [];
+        const flushLineBuf = () => {
+          const joined = lineBuf.join('\n').trim();
+          lineBuf = [];
+          if (!joined) return;
+          const initialMetaDepth = depth;
+          for (const ln of joined.split('\n')) {
+            depth = updateMetaBlockDepth(ln, depth).nextDepth;
+          }
+          blocks.push({ kind: 'paragraph', text: joined, initialMetaDepth });
+        };
+
+        let li = 0;
+        while (li < partLines.length) {
+          const singleTitle = parseSpecialTitleEffectLine(partLines[li]);
+          if (singleTitle) {
+            flushLineBuf();
+            blocks.push({
+              kind: 'title_card',
+              meta: singleTitle.meta,
+              title: singleTitle.title,
+            });
+            li += 1;
+            continue;
+          }
+          const twoLineTitle = parseTwoLineTitleEffect(
+            partLines[li],
+            partLines[li + 1],
+          );
+          if (twoLineTitle) {
+            flushLineBuf();
+            blocks.push({
+              kind: 'title_card',
+              meta: twoLineTitle.meta,
+              title: twoLineTitle.title,
+            });
+            li += 2;
+            continue;
+          }
+          lineBuf.push(partLines[li]);
+          li += 1;
+        }
+        flushLineBuf();
+        continue;
+      }
       const initialMetaDepth = depth;
       const lines = part.split('\n');
       for (const ln of lines) {
@@ -578,19 +771,17 @@ function parseProseBlocks(
   };
 
   const pushPlainWithStandaloneContainers = (subChunk: string) => {
-    if (showRawTags || !useArkDefaultUI || !subChunk.includes(':::')) {
-      pushPlainParagraphChunk(subChunk);
+    const normalizedSub = normalizeTripleColonBoundaries(subChunk);
+    if (showRawTags || !normalizedSub.includes(':::')) {
+      pushPlainParagraphChunk(normalizedSub);
       return;
     }
 
-    const lines = subChunk.split('\n');
+    const lines = normalizedSub.split('\n');
     let plainBuf: string[] = [];
-    let containerType = '';
-    let containerLines: string[] = [];
-    let inContainer = false;
 
     const openRe =
-      /^[ \t]*(?:`+|\*\*|__)?:::([a-zA-Z0-9_-]+)(?:[ \t]+(.*?))?(?:`+|\*\*|__)?[ \t]*$/;
+      /^[ \t]*(?:`+|\*\*|__)?:::[ \t]*([a-zA-Z0-9_-]+)(?:[ \t]+(.*?))?(?:`+|\*\*|__)?[ \t]*$/;
     const closeRe = /^[ \t]*(?:`+|\*\*|__)?:::[ \t]*$/;
 
     const flushPlain = () => {
@@ -599,31 +790,18 @@ function parseProseBlocks(
       if (joined) pushPlainParagraphChunk(joined);
     };
 
-    const flushContainer = (unclosed: boolean) => {
-      if (!inContainer) return;
-      const body = containerLines.join('\n').trim();
-      const type = containerType || 'card';
-      inContainer = false;
-      containerType = '';
-      containerLines = [];
-      if (body || unclosed) {
-        blocks.push({
-          kind: 'fate_ui',
-          text: `:::${type}\n${body}${unclosed ? '' : '\n:::'}`,
-          unclosed,
-        });
-      }
-    };
-
-    for (const line of lines) {
+    let idx = 0;
+    while (idx < lines.length) {
+      const line = lines[idx];
       const openMatch = openRe.exec(line);
       if (openMatch) {
-        flushPlain();
-        if (inContainer) flushContainer(false);
         const type = openMatch[1];
+        flushPlain();
         const inlineRest = (openMatch[2] || '').trim();
         if (inlineRest && /[ \t]*:::[ \t]*$/.test(inlineRest)) {
-          const singleBody = inlineRest.replace(/[ \t]*:::[ \t]*$/, '').trim();
+          const singleBody = sanitizeTripleColonCardLine(
+            inlineRest.replace(/[ \t]*:::[ \t]*$/, '').trim(),
+          );
           if (singleBody) {
             blocks.push({
               kind: 'fate_ui',
@@ -631,34 +809,46 @@ function parseProseBlocks(
               unclosed: false,
             });
           }
+          idx += 1;
           continue;
         }
-        inContainer = true;
-        containerType = type;
-        if (inlineRest) containerLines.push(inlineRest);
+
+        const cardLines: string[] = [];
+        if (inlineRest) {
+          cardLines.push(sanitizeTripleColonCardLine(inlineRest));
+        }
+        const { endIndex, closedExplicitly } = findTripleColonBlockEnd(
+          lines,
+          idx + 1,
+          type,
+          (ln) => PROSE_PARALLEL_BOUNDARY_RE.test(ln),
+        );
+        for (let k = idx + 1; k < endIndex; k += 1) {
+          cardLines.push(sanitizeTripleColonCardLine(lines[k]));
+        }
+        const body = cardLines.join('\n').trim();
+        const isStreamingTail =
+          isStreaming && !closedExplicitly && endIndex >= lines.length;
+        if (body || isStreamingTail) {
+          blocks.push({
+            kind: 'fate_ui',
+            text: `:::${type}\n${body}${isStreamingTail ? '' : '\n:::'}`,
+            unclosed: isStreamingTail,
+          });
+        }
+        idx = closedExplicitly ? endIndex + 1 : endIndex;
         continue;
       }
 
-      if (inContainer) {
-        if (closeRe.test(line)) {
-          flushContainer(false);
-          continue;
-        }
-        if (PROSE_PARALLEL_BOUNDARY_RE.test(line)) {
-          flushContainer(false);
-          plainBuf.push(line);
-          continue;
-        }
-        containerLines.push(line);
+      if (closeRe.test(line)) {
+        idx += 1;
         continue;
       }
 
       plainBuf.push(line);
+      idx += 1;
     }
 
-    if (inContainer) {
-      flushContainer(isStreaming);
-    }
     flushPlain();
   };
 
@@ -666,13 +856,15 @@ function parseProseBlocks(
     const cleanedChunk = chunk.replace(STRAY_PARALLEL_OR_MIND_TAG_RE, '');
     if (
       !showRawTags &&
-      useArkDefaultUI &&
-      /(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn)/i.test(cleanedChunk)
+      /(?:Thế\s*giới\s*song\s*song|Sổ\s*tuyến\s*ẩn|Tuyến\s*ngầm|Tuyến\s*song\s*song|Ẩn\s*tuyến|Tuyến\s*ẩn|Ám\s*tuyến|Song\s*song|Parallel|Undertone|Ngoại\s*truyện|Phiên\s*ngoại|Side\s*Story|Extra|Omake)/i.test(
+        cleanedChunk,
+      )
     ) {
       const lines = cleanedChunk.split('\n');
       let plainBuf: string[] = [];
-      let parallelBuf: string[] = [];
-      let inParallel = false;
+      let sectionKind: 'parallel' | 'extra' | null = null;
+      let sectionTitle = '';
+      let sectionBuf: string[] = [];
 
       const flushPlainBuf = () => {
         const joined = plainBuf.join('\n').trim();
@@ -680,34 +872,70 @@ function parseProseBlocks(
         if (joined) pushPlainWithStandaloneContainers(joined);
       };
 
-      const flushParallelBuf = () => {
-        if (!inParallel) return;
-        const body = cleanProseParallelBody(parallelBuf.join('\n'));
-        inParallel = false;
-        parallelBuf = [];
+      const flushSectionBuf = () => {
+        if (!sectionKind) return;
+        const kind = sectionKind;
+        const title = sectionTitle;
+        const body = cleanProseParallelBody(sectionBuf.join('\n'));
+        sectionKind = null;
+        sectionTitle = '';
+        sectionBuf = [];
         if (body) {
-          blocks.push({
-            kind: 'wave_parallel',
-            text: body,
-            unclosed: isStreaming,
-          });
+          if (kind === 'parallel') {
+            blocks.push({
+              kind: 'wave_parallel',
+              text: body,
+              unclosed: isStreaming,
+            });
+          } else {
+            blocks.push({
+              kind: 'extra_story',
+              title: title || undefined,
+              text: body,
+              unclosed: isStreaming,
+            });
+          }
         }
       };
 
       for (let i = 0; i < lines.length; i += 1) {
         const line = lines[i];
-        const headerMatch = PROSE_PARALLEL_HEADER_RE.exec(line);
-        if (headerMatch) {
+        const parallelMatch = PROSE_PARALLEL_HEADER_RE.exec(line);
+        if (parallelMatch) {
           flushPlainBuf();
-          flushParallelBuf();
-          inParallel = true;
-          const inlineRest = (headerMatch[1] || '').trim();
-          if (inlineRest) parallelBuf.push(inlineRest);
+          flushSectionBuf();
+          sectionKind = 'parallel';
+          const inlineRest = (parallelMatch[1] || '').trim();
+          if (inlineRest) sectionBuf.push(inlineRest);
           continue;
         }
-        if (inParallel) {
-          if (PROSE_PARALLEL_BOUNDARY_RE.test(line) || /^[ \t]*:::[a-zA-Z0-9_-]+/.test(line)) {
-            flushParallelBuf();
+        const extraMatch = PROSE_EXTRA_HEADER_RE.exec(line);
+        if (extraMatch) {
+          flushPlainBuf();
+          flushSectionBuf();
+          sectionKind = 'extra';
+          sectionTitle = (
+            extraMatch[1] ||
+            extraMatch[2] ||
+            extraMatch[3] ||
+            ''
+          ).trim();
+          const inlineRest = (extraMatch[4] || '').trim();
+          if (inlineRest) {
+            if (!sectionTitle && inlineRest.length <= 70 && !/["“”]/.test(inlineRest)) {
+              sectionTitle = inlineRest;
+            } else {
+              sectionBuf.push(inlineRest);
+            }
+          }
+          continue;
+        }
+        if (sectionKind) {
+          if (
+            PROSE_PARALLEL_BOUNDARY_RE.test(line) ||
+            /^[ \t]*:::[ \t]*[a-zA-Z0-9_-]+/.test(line)
+          ) {
+            flushSectionBuf();
             plainBuf.push(line);
             continue;
           }
@@ -715,17 +943,23 @@ function parseProseBlocks(
             let probe = i + 1;
             while (probe < lines.length && !lines[probe].trim()) probe += 1;
             const nextLine = probe < lines.length ? lines[probe] : '';
-            if (!nextLine || PROSE_PARALLEL_BOUNDARY_RE.test(nextLine)) {
-              flushParallelBuf();
+            if (
+              !nextLine ||
+              PROSE_PARALLEL_BOUNDARY_RE.test(nextLine) ||
+              PROSE_PARALLEL_HEADER_RE.test(nextLine) ||
+              PROSE_EXTRA_HEADER_RE.test(nextLine) ||
+              /^[ \t]*:::[ \t]*[a-zA-Z0-9_-]+/.test(nextLine)
+            ) {
+              flushSectionBuf();
             }
             continue;
           }
-          parallelBuf.push(line);
+          sectionBuf.push(line);
           continue;
         }
         plainBuf.push(line);
       }
-      flushParallelBuf();
+      flushSectionBuf();
       flushPlainBuf();
       return;
     }
@@ -733,63 +967,99 @@ function parseProseBlocks(
     pushPlainWithStandaloneContainers(cleanedChunk);
   };
 
-  const openTagRe =
-    /<(wave_mind|wave_parallel|parallel_world|parallel-world|fate_ui)\b[^>]*>/gi;
-  const anyBoundaryOpenRe =
-    /<(?:wave_mind|wave_parallel|parallel_world|parallel-world|fate_ui|lk_choices|mvu_state|UpdateVariable|story_image_prompts|visual_memory)\b[^>]*>/gi;
+  // Always parse <fate_ui>, Kính Giới / LKP tags, and parallel / extra / title-effect XML tags when !showRawTags
+  const alwaysSemanticTagsSrc =
+    'fate_ui|lk_[a-z0-9_-]+|wave_parallel|parallel_world|parallel-world|parallel|undertone|subtext|hidden_line|hidden_plot|an_tuyen|tuyen_ngam|tuyen_an|song_song|extra|sidestory|side_story|side-story|omake|ngoai_truyen|ngoai-truyen|phien_ngoai|phien-ngoai|title|title_card|title-card|header_effect|header-effect|scene_title|chapter_title|banner';
+  const openTagRe = useArkDefaultUI
+    ? new RegExp(`<(wave_mind|${alwaysSemanticTagsSrc})\\b([^>]*)>`, 'gi')
+    : new RegExp(`<(${alwaysSemanticTagsSrc})\\b([^>]*)>`, 'gi');
+  const anyBoundaryOpenRe = new RegExp(
+    `<(?:wave_mind|fate_ui|${alwaysSemanticTagsSrc}|mvu_state|UpdateVariable|story_image_prompts|visual_memory)\\b[^>]*>`,
+    'gi',
+  );
 
   let cursor = 0;
   let openMatch: RegExpExecArray | null;
 
-  while (useArkDefaultUI && !showRawTags && cursor < normalizedInput.length) {
+  while (!showRawTags && cursor < normalizedInput.length) {
     openTagRe.lastIndex = cursor;
     openMatch = openTagRe.exec(normalizedInput);
     if (!openMatch) break;
+
+    const rawTag = openMatch[1].toLowerCase();
+    const rawAttrStr = openMatch[2] || '';
+    const openEnd = openMatch.index + openMatch[0].length;
+
+    // Skip control/inline lk_* tags (lk_cot, lk_review, lk_choices, lk_ruby, lk_beat, lk_wc)
+    if (LK_PROSE_CONTROL_OR_INLINE_TAGS.has(rawTag)) {
+      pushProseChunk(normalizedInput.slice(cursor, openEnd));
+      cursor = openEnd;
+      continue;
+    }
 
     if (openMatch.index > cursor) {
       pushProseChunk(normalizedInput.slice(cursor, openMatch.index));
     }
 
-    const rawTag = openMatch[1].toLowerCase();
-    const openEnd = openMatch.index + openMatch[0].length;
-    const blockKind: 'wave_mind' | 'wave_parallel' | 'fate_ui' =
-      rawTag === 'wave_mind'
+    const attrs = parseProseLkAttrs(rawAttrStr);
+    const isSelfClosing = /\/\s*$/.test(rawAttrStr);
+
+    const blockKind:
+      | 'wave_mind'
+      | 'wave_parallel'
+      | 'extra_story'
+      | 'title_card'
+      | 'fate_ui'
+      | 'lk_stamp'
+      | 'lk_card' =
+      rawTag === 'wave_mind' || rawTag === 'lk_mind'
         ? 'wave_mind'
         : rawTag === 'fate_ui'
           ? 'fate_ui'
-          : 'wave_parallel';
-
-    const closeRe = new RegExp(`</${rawTag}\\s*>`, 'gi');
-    closeRe.lastIndex = openEnd;
-    const closeMatch = closeRe.exec(normalizedInput);
-
-    anyBoundaryOpenRe.lastIndex = openEnd;
-    const nextOpenMatch = anyBoundaryOpenRe.exec(normalizedInput);
-
-    const hasValidCloseBeforeNextOpen =
-      Boolean(closeMatch) &&
-      (!nextOpenMatch || closeMatch!.index < nextOpenMatch.index);
+          : isParallelBlockType(rawTag)
+            ? 'wave_parallel'
+            : isExtraStoryBlockType(rawTag)
+              ? 'extra_story'
+              : isTitleEffectBlockType(rawTag)
+                ? 'title_card'
+                : rawTag === 'lk_stamp'
+                  ? 'lk_stamp'
+                  : 'lk_card';
 
     let rawInner = '';
     let unclosed = false;
     let nextCursor = openEnd;
 
-    if (hasValidCloseBeforeNextOpen && closeMatch) {
-      rawInner = normalizedInput.slice(openEnd, closeMatch.index);
-      nextCursor = closeMatch.index + closeMatch[0].length;
-    } else {
-      unclosed = true;
-      const boundaryEnd = nextOpenMatch
-        ? nextOpenMatch.index
-        : normalizedInput.length;
-      const candidateSlice = normalizedInput.slice(openEnd, boundaryEnd);
-      const boundedEnd = findUnclosedSpecialBlockEnd(
-        candidateSlice,
-        blockKind,
-        isStreaming && boundaryEnd === normalizedInput.length,
-      );
-      rawInner = candidateSlice.slice(0, boundedEnd);
-      nextCursor = openEnd + boundedEnd;
+    if (!isSelfClosing) {
+      const escapedTag = rawTag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const closeRe = new RegExp(`</${escapedTag}\\s*>`, 'gi');
+      closeRe.lastIndex = openEnd;
+      const closeMatch = closeRe.exec(normalizedInput);
+
+      anyBoundaryOpenRe.lastIndex = openEnd;
+      const nextOpenMatch = anyBoundaryOpenRe.exec(normalizedInput);
+
+      const hasValidCloseBeforeNextOpen =
+        Boolean(closeMatch) &&
+        (!nextOpenMatch || closeMatch!.index < nextOpenMatch.index);
+
+      if (hasValidCloseBeforeNextOpen && closeMatch) {
+        rawInner = normalizedInput.slice(openEnd, closeMatch.index);
+        nextCursor = closeMatch.index + closeMatch[0].length;
+      } else {
+        unclosed = true;
+        const boundaryEnd = nextOpenMatch
+          ? nextOpenMatch.index
+          : normalizedInput.length;
+        const candidateSlice = normalizedInput.slice(openEnd, boundaryEnd);
+        const boundedEnd = findUnclosedSpecialBlockEnd(
+          candidateSlice,
+          blockKind,
+          isStreaming && boundaryEnd === normalizedInput.length,
+        );
+        rawInner = candidateSlice.slice(0, boundedEnd);
+        nextCursor = openEnd + boundedEnd;
+      }
     }
 
     const rawInnerClean = rawInner
@@ -800,14 +1070,79 @@ function parseProseBlocks(
       )
       .trim();
     const inner =
-      blockKind === 'wave_parallel'
+      blockKind === 'wave_parallel' || blockKind === 'extra_story'
         ? cleanProseParallelBody(rawInnerClean)
         : rawInnerClean;
 
-    if (inner || unclosed) {
+    if (blockKind === 'lk_stamp') {
+      if (inner || Object.keys(attrs).length > 0 || unclosed) {
+        blocks.push({
+          kind: 'lk_stamp',
+          text: inner,
+          attrs,
+          unclosed,
+        });
+      }
+    } else if (blockKind === 'title_card') {
+      const special = parseSpecialTitleEffectLine(inner);
+      const innerLines = inner
+        .split('\n')
+        .map((ln) => ln.trim())
+        .filter(Boolean);
+      const meta =
+        attrs.meta ||
+        attrs.stamp ||
+        attrs.scene ||
+        attrs.time ||
+        attrs.loc ||
+        special?.meta ||
+        (innerLines.length >= 2 ? innerLines[0] : undefined);
+      const title =
+        attrs.title ||
+        attrs.name ||
+        special?.title ||
+        (innerLines.length >= 2 ? innerLines[1] : innerLines[0] || '');
+      const subtitle =
+        attrs.subtitle ||
+        attrs.sub ||
+        (innerLines.length >= 3 ? innerLines.slice(2).join(' · ') : undefined);
+      if (title || meta || unclosed) {
+        blocks.push({
+          kind: 'title_card',
+          meta,
+          title: title || meta || '',
+          subtitle,
+          unclosed,
+        });
+      }
+    } else if (blockKind === 'extra_story') {
+      if (inner || attrs.title || unclosed) {
+        blocks.push({
+          kind: 'extra_story',
+          title: (attrs.title || attrs.name || attrs.subtitle || '').trim() || undefined,
+          text: inner,
+          unclosed,
+        });
+      }
+    } else if (blockKind === 'lk_card') {
+      if (inner || Object.keys(attrs).length > 0 || unclosed) {
+        blocks.push({
+          kind: 'lk_card',
+          tagName: rawTag,
+          text: inner,
+          attrs,
+          unclosed,
+        });
+      }
+    } else if (inner || unclosed) {
+      const charPrefix =
+        rawTag === 'lk_mind' &&
+        (attrs.character || attrs.char || attrs.name)
+          ? `**${attrs.character || attrs.char || attrs.name}:**\n`
+          : '';
       blocks.push({
         kind: blockKind,
-        text: inner,
+        text: charPrefix ? `${charPrefix}${inner}` : inner,
         unclosed,
       });
     }
@@ -1314,6 +1649,386 @@ const HudStatusCard = memo(function HudStatusCard({
   );
 });
 
+const LkStampCard = memo(function LkStampCard({
+  content,
+  attrs,
+  highlightQuery,
+}: {
+  content: string;
+  attrs?: Record<string, string>;
+  highlightQuery?: string;
+}) {
+  const { chips, extraLines } = useMemo(() => {
+    const outChips: Array<{ icon: string; label?: string; value: string }> = [];
+    const outExtra: string[] = [];
+    const attrMap = attrs || {};
+    const order: Array<{ keys: string[]; icon: string }> = [
+      { keys: ['chapter', 'ch', 'act', 'arc'], icon: '📖' },
+      { keys: ['title', 'scene', 'name'], icon: '✦' },
+      { keys: ['date', 'day', 'era', 'year'], icon: '📅' },
+      { keys: ['time', 'hour', 'clock'], icon: '🕒' },
+      { keys: ['loc', 'location', 'place', 'area', 'addr', 'where'], icon: '📍' },
+      { keys: ['weather', 'climate', 'sky', 'temp'], icon: '🌤️' },
+      { keys: ['mood', 'tone', 'bgm'], icon: '🎵' },
+    ];
+    const used = new Set<string>();
+    for (const grp of order) {
+      for (const k of grp.keys) {
+        if (attrMap[k]) {
+          outChips.push({ icon: grp.icon, value: attrMap[k] });
+          used.add(k);
+          break;
+        }
+      }
+    }
+    for (const [k, v] of Object.entries(attrMap)) {
+      if (used.has(k) || k === 'class' || k === 'id' || k === 'style') continue;
+      outChips.push({ icon: '•', label: k, value: v });
+    }
+
+    const lines = content
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map((ln) => ln.trim())
+      .filter(Boolean);
+    if (lines.length === 1) {
+      const parts = lines[0]
+        .split(/\s*(?:\||｜|┃|·|•|—|–|\/{2,})\s*/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (parts.length >= 2 && parts.length <= 6) {
+        const icons = ['🕒', '📍', '🌤️', '✦', '📅', '•'];
+        parts.forEach((part, idx) => {
+          const kv = /^([^:：]{1,22})[:：]\s*(.+)$/.exec(part);
+          if (kv) {
+            outChips.push({
+              icon: icons[idx] || '✦',
+              label: kv[1].trim(),
+              value: kv[2].trim(),
+            });
+          } else {
+            outChips.push({ icon: icons[idx] || '•', value: part });
+          }
+        });
+      } else {
+        outChips.push({ icon: '📍', value: lines[0] });
+      }
+    } else {
+      for (const ln of lines) {
+        const kv = /^([^:：]{1,24})[:：]\s*(.+)$/.exec(ln);
+        if (kv && ln.length <= 90) {
+          outChips.push({ icon: '✦', label: kv[1].trim(), value: kv[2].trim() });
+        } else {
+          outExtra.push(ln);
+        }
+      }
+    }
+    return { chips: outChips, extraLines: outExtra };
+  }, [content, attrs]);
+
+  if (chips.length === 0 && extraLines.length === 0) return null;
+
+  return (
+    <div className="lkp-stamp ark-ui-island my-3.5 rounded-xl border border-amber-400/30 bg-gradient-to-r from-[#191611]/92 via-[#151824]/92 to-[#111726]/92 px-3.5 py-2.5 shadow-sm">
+      {chips.length > 0 && (
+        <div className="flex flex-wrap items-center gap-y-1">
+          {chips.map((chip, idx) => (
+            <React.Fragment key={idx}>
+              {idx > 0 && (
+                <span
+                  className="mx-1.5 select-none text-amber-400/35"
+                  aria-hidden="true"
+                >
+                  ·
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1 text-[12.5px] leading-snug text-amber-100/95">
+                <span className="text-[12px] opacity-85" aria-hidden="true">
+                  {chip.icon}
+                </span>
+                <span>
+                  {chip.label && (
+                    <span className="font-medium text-amber-300/80">
+                      {chip.label}:{' '}
+                    </span>
+                  )}
+                  {renderStyledRuns(
+                    chip.value,
+                    highlightQuery,
+                    false,
+                    'text-amber-100/95',
+                  )}
+                </span>
+              </span>
+            </React.Fragment>
+          ))}
+        </div>
+      )}
+      {extraLines.length > 0 && (
+        <div className="mt-2 space-y-1 border-t border-amber-400/15 pt-2 text-[13px] leading-relaxed text-slate-200/90">
+          {extraLines.map((ln, idx) => (
+            <p key={idx} className="mb-0">
+              {renderStyledRuns(ln, highlightQuery, false, 'text-slate-200/90')}
+            </p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+});
+
+const LK_PROSE_COLLAPSIBLE_TAGS = new Set([
+  'lk_status',
+  'lk_hud',
+  'lk_stat',
+  'lk_panel',
+  'lk_ccard',
+  'lk_sheet',
+]);
+
+const LK_PROSE_TAG_TITLES: Record<string, { icon: string; label: string }> = {
+  lk_status: { icon: '📊', label: 'Cục diện & Trạng thái' },
+  lk_hud: { icon: '📊', label: 'Bảng trạng thái' },
+  lk_stat: { icon: '📊', label: 'Chỉ số & Trạng thái' },
+  lk_panel: { icon: '🗂️', label: 'Bảng thông tin' },
+  lk_ccard: { icon: '🪪', label: 'Hồ sơ nhân vật' },
+  lk_sheet: { icon: '📋', label: 'Bảng dữ liệu' },
+  lk_note: { icon: '📝', label: 'Ghi chú' },
+  lk_memo: { icon: '📝', label: 'Ghi chép' },
+  lk_theater: { icon: '🎭', label: 'Tiểu kịch trường · Ngoại truyện' },
+  lk_choices: { icon: '🧭', label: 'Lựa chọn hành động' },
+  lk_scene: { icon: '🎬', label: 'Chuyển cảnh' },
+  lk_banner: { icon: '🚩', label: 'Tiêu đề cảnh' },
+  lk_chapter: { icon: '📖', label: 'Chương hồi' },
+  lk_letter: { icon: '✉️', label: 'Thư tín' },
+  lk_diary: { icon: '📓', label: 'Nhật ký' },
+  lk_msg: { icon: '💬', label: 'Tin nhắn' },
+  lk_chat: { icon: '💬', label: 'Hội thoại' },
+  lk_alert: { icon: '⚡', label: 'Thông báo' },
+  lk_notice: { icon: '🔔', label: 'Thông báo' },
+  lk_system: { icon: '⚙️', label: 'Hệ thống' },
+  lk_news: { icon: '📰', label: 'Tin tức' },
+  lk_quote: { icon: '❝', label: 'Trích dẫn' },
+  lk_card: { icon: '🗂️', label: 'Thẻ thông tin' },
+  lk_box: { icon: '▣', label: 'Khung nội dung' },
+};
+
+const LkFramedCard = memo(function LkFramedCard({
+  tagName,
+  content,
+  attrs,
+  highlightQuery,
+}: {
+  tagName: string;
+  content: string;
+  attrs?: Record<string, string>;
+  highlightQuery?: string;
+}) {
+  const lower = tagName.toLowerCase();
+  const isCollapsible = LK_PROSE_COLLAPSIBLE_TAGS.has(lower);
+  const [expanded, setExpanded] = useState(!isCollapsible);
+
+  const meta = LK_PROSE_TAG_TITLES[lower] || {
+    icon: '◈',
+    label: lower.replace(/^lk_/, '').replace(/[_-]+/g, ' ').trim() || 'Thẻ Kính Giới',
+  };
+  const customTitle = (
+    attrs?.title ||
+    attrs?.header ||
+    attrs?.label ||
+    attrs?.name ||
+    ''
+  ).trim();
+  const headerText = customTitle
+    ? `${meta.icon} ${meta.label} · ${customTitle}`
+    : `${meta.icon} ${meta.label}`;
+  const lines = useMemo(
+    () =>
+      content
+        .replace(/\r\n/g, '\n')
+        .split('\n')
+        .map((l) => l.trimEnd())
+        .filter((l) => l.trim().length > 0),
+    [content],
+  );
+  const extraAttrs = useMemo(
+    () =>
+      Object.entries(attrs || {}).filter(
+        ([k]) =>
+          !['title', 'header', 'label', 'name', 'class', 'id', 'style'].includes(k),
+      ),
+    [attrs],
+  );
+
+  return (
+    <div
+      className={`${isCollapsible ? 'lkp-status' : 'lkp-card'} ark-ui-island my-3.5 overflow-hidden rounded-xl border ${
+        isCollapsible
+          ? 'border-emerald-400/25 bg-[#0d1626]/90'
+          : 'border-sky-400/25 bg-[#10182b]/90'
+      } shadow-sm`}
+    >
+      {isCollapsible ? (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs font-semibold text-emerald-200 transition-colors hover:bg-white/[0.04]"
+        >
+          <span className="min-w-0 truncate">{headerText}</span>
+          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-normal text-slate-400">
+            <span>Chạm để mở / thu gọn</span>
+            {expanded ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+          </span>
+        </button>
+      ) : (
+        <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] bg-white/[0.03] px-3.5 py-1.5 text-xs font-semibold text-sky-200">
+          <span className="min-w-0 truncate">{headerText}</span>
+        </div>
+      )}
+      {expanded && (
+        <div className="space-y-1.5 border-t border-white/[0.07] px-3.5 py-2.5 text-[14px] leading-relaxed text-slate-200/95">
+          {extraAttrs.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {extraAttrs.map(([k, v]) => (
+                <span
+                  key={k}
+                  className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11.5px] text-slate-200"
+                >
+                  <span className="text-slate-400">{k}:</span> {v}
+                </span>
+              ))}
+            </div>
+          )}
+          {lines.map((ln, idx) => (
+            <p key={idx} className="mb-0">
+              {renderStyledRuns(ln.trim(), highlightQuery, false, 'text-slate-200/95')}
+            </p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+});
+
+const ExtraStoryProseCard = memo(function ExtraStoryProseCard({
+  title,
+  content,
+  unclosed = false,
+  highlightQuery,
+  isActiveStreaming = false,
+}: {
+  title?: string;
+  content: string;
+  unclosed?: boolean;
+  highlightQuery?: string;
+  isActiveStreaming?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const paragraphs = useMemo(
+    () =>
+      content
+        .split(/\n{1,}/)
+        .map((l) => l.trim())
+        .filter(Boolean),
+    [content],
+  );
+  return (
+    <div className="lkp-extra ark-ui-island my-3.5 overflow-hidden rounded-xl border border-indigo-400/30 bg-gradient-to-br from-[#16132a]/92 via-[#131729]/92 to-[#101424]/92 shadow-sm">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        aria-expanded={expanded}
+        className="flex min-h-[42px] w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-indigo-400/10"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <BookOpen className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+          <span className="text-xs font-bold tracking-wide text-amber-200 whitespace-nowrap">
+            Ngoại truyện
+          </span>
+          {title && (
+            <span className="truncate text-xs font-medium text-indigo-200/90">
+              · {title}
+            </span>
+          )}
+          {unclosed && isActiveStreaming && (
+            <span className="text-[11px] italic text-indigo-300/75 whitespace-nowrap">
+              (đang viết...)
+            </span>
+          )}
+        </div>
+        <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-indigo-300/80">
+          <span>{expanded ? 'Thu gọn' : 'Xem'}</span>
+          {expanded ? (
+            <ChevronUp className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5" />
+          )}
+        </span>
+      </button>
+      {expanded && (
+        <div className="space-y-2.5 border-t border-indigo-400/15 bg-[#0e1120]/70 px-4 py-3 text-[14.5px] leading-[1.8] text-slate-200/95">
+          {paragraphs.length > 0 ? (
+            paragraphs.map((line, i) => (
+              <p
+                key={i}
+                className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] min-w-0 max-w-full"
+              >
+                {renderStyledRuns(line, highlightQuery, false, 'text-slate-200/95')}
+              </p>
+            ))
+          ) : (
+            <p className="text-xs italic text-indigo-300/75">
+              Đang tải ngoại truyện...
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
+
+const TitleEffectProseCard = memo(function TitleEffectProseCard({
+  meta,
+  title,
+  subtitle,
+  highlightQuery,
+}: {
+  meta?: string;
+  title: string;
+  subtitle?: string;
+  highlightQuery?: string;
+}) {
+  if (!meta && !title && !subtitle) return null;
+  return (
+    <div className="lkp-title-card ark-ui-island my-4 overflow-hidden rounded-2xl border border-amber-400/30 bg-gradient-to-br from-[#1b1612]/95 via-[#151828]/95 to-[#101524]/95 px-4 py-3.5 text-center shadow-md">
+      {meta && (
+        <div className="mb-1.5 flex items-center justify-center gap-2 text-[11.5px] font-medium tracking-wide text-amber-200/85">
+          <span className="h-px w-6 bg-gradient-to-r from-transparent to-amber-400/50" />
+          <span className="italic">
+            {renderStyledRuns(meta, highlightQuery, false, 'text-amber-200/90')}
+          </span>
+          <span className="h-px w-6 bg-gradient-to-l from-transparent to-amber-400/50" />
+        </div>
+      )}
+      {title && (
+        <div className="text-[17px] font-bold tracking-tight text-amber-50 sm:text-[18.5px] break-words">
+          {renderStyledRuns(title, highlightQuery, false, 'text-amber-50')}
+        </div>
+      )}
+      {subtitle && (
+        <div className="mt-1 text-xs text-slate-300/85 break-words">
+          {renderStyledRuns(subtitle, highlightQuery, false, 'text-slate-300/85')}
+        </div>
+      )}
+    </div>
+  );
+});
+
 export const ProseRenderer = memo(function ProseRenderer({
   text,
   highlightQuery,
@@ -1358,17 +2073,18 @@ export const ProseRenderer = memo(function ProseRenderer({
     });
     if (proseIndices.length === 0) return 0;
     if (proseIndices.length <= 2) return proseIndices[0];
-    const totalLen = proseIndices.reduce(
-      (sum, idx) => sum + blocks[idx].text.length,
-      0,
-    );
+    const totalLen = proseIndices.reduce((sum, idx) => {
+      const blk = blocks[idx];
+      return sum + (blk.kind === 'paragraph' ? blk.text.length : 0);
+    }, 0);
     const halfLen = totalLen / 2;
     let acc = 0;
     let bestIdx = proseIndices[Math.max(0, Math.floor(proseIndices.length / 2) - 1)];
     let bestDiff = Number.POSITIVE_INFINITY;
     for (let k = 0; k < proseIndices.length - 1; k += 1) {
       const idx = proseIndices[k];
-      acc += blocks[idx].text.length;
+      const blk = blocks[idx];
+      acc += blk.kind === 'paragraph' ? blk.text.length : 0;
       const diff = Math.abs(acc - halfLen);
       if (diff < bestDiff) {
         bestDiff = diff;
@@ -1424,11 +2140,61 @@ export const ProseRenderer = memo(function ProseRenderer({
               highlightQuery={highlightQuery}
               isActiveStreaming={isStreaming && idx === blocks.length - 1}
             />
+          ) : block.kind === 'extra_story' ? (
+            <ExtraStoryProseCard
+              title={block.title}
+              content={block.text}
+              unclosed={block.unclosed}
+              highlightQuery={highlightQuery}
+              isActiveStreaming={isStreaming && idx === blocks.length - 1}
+            />
+          ) : block.kind === 'title_card' ? (
+            <TitleEffectProseCard
+              meta={block.meta}
+              title={block.title}
+              subtitle={block.subtitle}
+              highlightQuery={highlightQuery}
+            />
           ) : block.kind === 'fate_ui' ? (
-            <FateUiBlock content={block.text} unclosed={block.unclosed} />
+            (() => {
+              const normalizedFate = preprocessFateUiAndTripleColons(block.text);
+              const wrapped = /<fate_ui\b/i.test(normalizedFate)
+                ? normalizedFate
+                : `<fate_ui>\n${normalizedFate}\n</fate_ui>`;
+              const parsedSegs = splitStoryIntoFateUiSegments(wrapped);
+              const parsedBlocks = parsedSegs.flatMap((s) =>
+                s.kind === 'fate_ui' ? s.blocks : [],
+              );
+              if (parsedBlocks.length > 0) {
+                return (
+                  <div className="ark-ui-island">
+                    <FateUiRenderer blocks={parsedBlocks} />
+                  </div>
+                );
+              }
+              return (
+                <FateUiBlock
+                  content={normalizedFate}
+                  unclosed={block.unclosed}
+                />
+              );
+            })()
           ) : block.kind === 'hud_card' ? (
             <HudStatusCard
               content={block.text}
+              highlightQuery={highlightQuery}
+            />
+          ) : block.kind === 'lk_stamp' ? (
+            <LkStampCard
+              content={block.text}
+              attrs={block.attrs}
+              highlightQuery={highlightQuery}
+            />
+          ) : block.kind === 'lk_card' ? (
+            <LkFramedCard
+              tagName={block.tagName}
+              content={block.text}
+              attrs={block.attrs}
               highlightQuery={highlightQuery}
             />
           ) : (
