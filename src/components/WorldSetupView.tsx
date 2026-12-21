@@ -457,6 +457,499 @@ const TIME_PRESETS = [
   { label: 'Đêm', hour: 23, minute: 0 },
 ];
 
+// ============================================================================
+// Quick Setup Configs: Giang Hồ Hồng Kông (80–90), Cổ Đại · Kiếm Hiệp, Tu Tiên
+// ============================================================================
+
+interface HkTriadEraPreset {
+  id: string;
+  label: string;
+  year: number;
+  eraLabel: string;
+  settingNote: string;
+}
+
+const HK_TRIAD_ERA_PRESETS: HkTriadEraPreset[] = [
+  {
+    id: 'hk_84_89',
+    label: 'HK 1984–1989 · Thời kỳ hoàng kim neon',
+    year: 1987,
+    eraLabel: 'Năm 1987 · Hồng Kông thập niên 80',
+    settingNote:
+      'Hồng Kông cuối thập niên 1980 rực rỡ đèn neon, kinh tế bùng nổ, xã hội đen phân chia địa bàn khốc liệt từ Cửu Long sang đảo Hồng Kông.',
+  },
+  {
+    id: 'hk_90_97',
+    label: 'HK 1990–1997 · Đếm ngược ngày trao trả',
+    year: 1994,
+    eraLabel: 'Năm 1994 · Hồng Kông trước 1997',
+    settingNote:
+      'Hồng Kông thập niên 1990 trước cột mốc 1997: sóng ngầm tài phiệt, cảnh sát O记 & ICAC siết chặt, các xã đoàn vừa tranh địa bàn vừa tẩy trắng làm ăn.',
+  },
+  {
+    id: 'macau_casino',
+    label: 'Ma Cao 1988–1995 · Sòng bạc & Hào môn',
+    year: 1992,
+    eraLabel: 'Năm 1992 · Ma Cao · Đế chế sòng bạc',
+    settingNote:
+      'Ma Cao rực lửa bàn cược, phòng VIP sòng bạc, đại ca sang cảng tranh giành sảnh bài, rửa tiền và liên minh xuyên biên giới Hồng Kông – Ma Cao.',
+  },
+  {
+    id: 'kowloon_walled',
+    label: 'Cửu Long 1985 · Trại Thành vô luật',
+    year: 1985,
+    eraLabel: 'Năm 1985 · Cửu Long Trại Thành',
+    settingNote:
+      'Cửu Long Trại Thành mê cung bê tông dày đặc không bóng cảnh sát, nơi ẩn náu của phòng khám chui, sòng bạc ngầm và những cuộc thanh trừng đẫm máu.',
+  },
+];
+
+const HK_TRIAD_FACTION_OPTIONS = [
+  'Hồng Hưng',
+  'Đông Tinh',
+  'Hòa Liên Thắng',
+  'Tân Nghĩa An',
+  '14K',
+  'Thủy Phòng',
+  'Đại Quyển Bang',
+  'Cảnh sát (O记 / ICAC / Nội gián)',
+  'Dân làm ăn độc lập',
+];
+
+const HK_TRIAD_RANK_OPTIONS = [
+  'Tân binh Tứ Cửu',
+  'Bạch Chỉ Phiến (Quân sư)',
+  'Hồng Côn (Song Hoa Hồng Côn)',
+  'Thảo Hài (Liên lạc)',
+  'Đường chủ khu vực',
+  'Cảnh sát chìm (Nội gián)',
+  'Con trai đại ca',
+  'Chủ trà lâu / Hộp đêm',
+];
+
+const HK_TRIAD_DISTRICT_OPTIONS = [
+  'Vượng Giác',
+  'Đồng La Loan',
+  'Tiêm Sa Chủy',
+  'Cửu Long Trại Thành',
+  'Trung Hoàn',
+  'Ma Cao',
+];
+
+const HK_TRIAD_RESOURCE_OPTIONS = [
+  'HK$ 50,000 tiền mặt · 2 đàn em thân tín',
+  'HK$ 200,000 · Xe độ · 1 quán bi-a / bar nhỏ',
+  'HK$ 600,000 · Cổ phần trà lâu & hộp đêm',
+  'Tay trắng đường phố · Uy tín nghĩa khí & nắm đấm',
+  'Quỹ mật nội gián · Giấy tờ sạch & đầu mối O记',
+];
+
+interface HkTriadQuickConfig {
+  eraPresetId: string;
+  customEra: string;
+  factionPreset: string;
+  customFaction: string;
+  rankPreset: string;
+  customRank: string;
+  districtPreset: string;
+  customDistrict: string;
+  resourcesPreset: string;
+  customResources: string;
+}
+
+const DEFAULT_HK_TRIAD_QUICK_CONFIG: HkTriadQuickConfig = {
+  eraPresetId: 'hk_84_89',
+  customEra: '',
+  factionPreset: 'Hồng Hưng',
+  customFaction: '',
+  rankPreset: 'Tân binh Tứ Cửu',
+  customRank: '',
+  districtPreset: 'Vượng Giác',
+  customDistrict: '',
+  resourcesPreset: HK_TRIAD_RESOURCE_OPTIONS[0],
+  customResources: '',
+};
+
+function resolveHkTriadEra(cfg: HkTriadQuickConfig): {
+  label: string;
+  year: number;
+  eraLabel: string;
+  settingNote: string;
+} {
+  const preset =
+    HK_TRIAD_ERA_PRESETS.find((e) => e.id === cfg.eraPresetId) ||
+    HK_TRIAD_ERA_PRESETS[0];
+  const custom = cfg.customEra.trim();
+  if (!custom) return preset;
+  const yearMatch = custom.match(/\b(19[5-9]\d|200\d)\b/);
+  const parsedYear = yearMatch ? Number(yearMatch[1]) : preset.year;
+  return {
+    label: custom,
+    year: parsedYear,
+    eraLabel: custom,
+    settingNote: `Bối cảnh giang hồ ${custom} với ánh đèn neon, trà lâu, hộp đêm, sòng bài và các thế lực ngầm giao tranh khốc liệt.`,
+  };
+}
+
+function resolveHkTriadValues(cfg: HkTriadQuickConfig) {
+  const era = resolveHkTriadEra(cfg);
+  const faction = cfg.customFaction.trim() || cfg.factionPreset;
+  const rank = cfg.customRank.trim() || cfg.rankPreset;
+  const district = cfg.customDistrict.trim() || cfg.districtPreset;
+  const resources = cfg.customResources.trim() || cfg.resourcesPreset;
+  return { era, faction, rank, district, resources };
+}
+
+function buildHkTriadWorldName(cfg: HkTriadQuickConfig): string {
+  const { district, era } = resolveHkTriadValues(cfg);
+  return `Giang Hồ ${district} · ${era.year}`;
+}
+
+function buildHkTriadWorldSetting(cfg: HkTriadQuickConfig): string {
+  const { era, faction, district } = resolveHkTriadValues(cfg);
+  return `${era.settingNote} Điểm nóng mở màn tại khu ${district}, nơi thế lực ${faction} đang tranh giành ảnh hưởng với các xã đoàn khác, giới tài phiệt và lực lượng O记 / ICAC.`;
+}
+
+function buildHkTriadWorldRules(cfg: HkTriadQuickConfig): string {
+  const { faction, rank, resources } = resolveHkTriadValues(cfg);
+  return `Quy tắc giang hồ Hồng Kông thập niên 80–90: trọng nghĩa khí nhưng tiền bạc và địa bàn quyết định sinh tử; gia pháp xã đoàn nghiêm ngặt, đụng độ ngoài phố luôn có rủi ro bị O记 / ICAC truy quét. Thân phận khởi đầu: ${rank} thuộc ${faction}. Tài lực & hậu thuẫn ban đầu: ${resources}.`;
+}
+
+function buildHkTriadAtmosphere(cfg: HkTriadQuickConfig): string {
+  const { district, era } = resolveHkTriadValues(cfg);
+  return `Điện ảnh Hồng Kông thập niên 80–90 (${era.label}): mưa đêm hắt ánh đèn neon đỏ-xanh tại ${district}, mùi thuốc lá, tiếng nhạc Quảng Đông vang ra từ quán bar, kịch tính nghĩa khí xen lẫn mưu toán lạnh lùng.`;
+}
+
+function buildHkTriadMcRole(cfg: HkTriadQuickConfig): string {
+  const { faction, rank, district } = resolveHkTriadValues(cfg);
+  return `${rank} · ${faction} (${district})`;
+}
+
+function buildHkTriadMcDescription(cfg: HkTriadQuickConfig): string {
+  const { era, faction, rank, district, resources } = resolveHkTriadValues(cfg);
+  return `Thời điểm: ${era.label} · Thế lực: ${faction} · Vai vế: ${rank} · Địa bàn khởi đầu: ${district} · Tài lực / Hậu thuẫn: ${resources}`;
+}
+
+function buildHkTriadMcBackstory(cfg: HkTriadQuickConfig): string {
+  const { era, faction, rank, district, resources } = resolveHkTriadValues(cfg);
+  return `Khởi bước giữa giang hồ ${era.label} tại địa bàn ${district} với thân phận ${rank} thuộc ${faction}. Trong tay hiện có: ${resources}.`;
+}
+
+function buildHkTriadOpeningScenario(cfg: HkTriadQuickConfig): string {
+  const { era, faction, rank, district, resources } = resolveHkTriadValues(cfg);
+  return `Đêm xuống ở ${district} (${era.label}), bảng hiệu neon hắt xuống mặt đường ướt mưa. Với vai vế ${rank} thuộc ${faction}, trong tay đang nắm ${resources}, bạn bước vào một quán trà lâu / hộp đêm đông khách ngay lúc tin đồn về vụ chia lại địa bàn và một món hời lớn vừa rò rỉ trong giới giang hồ.`;
+}
+
+function isDefaultHkTriadOpeningText(
+  text: string,
+  prev: HkTriadQuickConfig,
+): boolean {
+  const t = text.trim();
+  if (!t) return true;
+  if (t === buildHkTriadOpeningScenario(prev).trim()) return true;
+  return (
+    t.startsWith('Đêm xuống ở ') &&
+    t.includes('bảng hiệu neon hắt xuống mặt đường ướt mưa')
+  );
+}
+
+// --- 2. Cổ Đại · Kiếm Hiệp (Cửu Âm Chân Kinh) ---
+
+const WUXIA_CACK_ORIGIN_OPTIONS = [
+  'Tán nhân giang hồ',
+  'Thiếu Lâm',
+  'Võ Đang',
+  'Nga Mi',
+  'Cái Bang',
+  'Đường Môn',
+  'Quân Tử Đường',
+  'Cẩm Y Vệ',
+  'Cực Lạc Cốc',
+  'Ẩn Thế Môn Phái',
+  'Thế gia vọng tộc',
+  'Triều đình / Đông Xưởng',
+];
+
+const WUXIA_CACK_NEIGONG_OPTIONS = [
+  'Nội công môn phái (Tầng 1–3)',
+  'Tử Hà Công',
+  'Vô Vọng Thần Công',
+  'Thiên Long Kình',
+  'Lăng Vân Tâm Kinh',
+  'Nghịch Thiên Tà Công',
+  'Cửu Âm Chân Kinh (Tàn thiên)',
+];
+
+const WUXIA_CACK_MARTIAL_OPTIONS = [
+  'Kiếm pháp môn phái',
+  'Đao pháp giang hồ',
+  'Quyền cước / Chưởng pháp',
+  'Ám khí & Cơ quan Đường Môn',
+  'Độc Cô Cửu Kiếm (Cổ phổ)',
+  'Thiên Ma Bát Âm (Cổ phổ)',
+  'Mị Ảnh Kiếm Pháp (Cổ phổ)',
+  'Thái Cực Quyền (Cổ phổ)',
+];
+
+const WUXIA_CACK_REALM_OPTIONS = [
+  'Mới nhập môn (Sơ Học Sạ Luyện)',
+  'Sơ khuy môn kính',
+  'Đăng đường nhập thất',
+  'Lô hỏa thuần thanh',
+  'Đỉnh phong cao thủ (Tông Sư)',
+];
+
+const WUXIA_CACK_LOCATION_OPTIONS = [
+  'Lạc Dương',
+  'Tô Châu',
+  'Thành Đô',
+  'Yên Vũ Trang',
+  'Thiên Đăng Trấn',
+  'Kim Lăng',
+];
+
+interface WuxiaCackQuickConfig {
+  originPreset: string;
+  customOrigin: string;
+  neigongPreset: string;
+  customNeigong: string;
+  martialArtPreset: string;
+  customMartialArt: string;
+  realmPreset: string;
+  customRealm: string;
+  locationPreset: string;
+  customLocation: string;
+}
+
+const DEFAULT_WUXIA_CACK_QUICK_CONFIG: WuxiaCackQuickConfig = {
+  originPreset: 'Tán nhân giang hồ',
+  customOrigin: '',
+  neigongPreset: WUXIA_CACK_NEIGONG_OPTIONS[0],
+  customNeigong: '',
+  martialArtPreset: WUXIA_CACK_MARTIAL_OPTIONS[0],
+  customMartialArt: '',
+  realmPreset: WUXIA_CACK_REALM_OPTIONS[1],
+  customRealm: '',
+  locationPreset: 'Tô Châu',
+  customLocation: '',
+};
+
+function resolveWuxiaCackValues(cfg: WuxiaCackQuickConfig) {
+  return {
+    origin: cfg.customOrigin.trim() || cfg.originPreset,
+    neigong: cfg.customNeigong.trim() || cfg.neigongPreset,
+    martialArt: cfg.customMartialArt.trim() || cfg.martialArtPreset,
+    realm: cfg.customRealm.trim() || cfg.realmPreset,
+    location: cfg.customLocation.trim() || cfg.locationPreset,
+  };
+}
+
+function buildWuxiaCackWorldName(cfg: WuxiaCackQuickConfig): string {
+  const { location } = resolveWuxiaCackValues(cfg);
+  return `Cửu Âm Giang Hồ · ${location}`;
+}
+
+function buildWuxiaCackWorldSetting(cfg: WuxiaCackQuickConfig): string {
+  const { origin, location } = resolveWuxiaCackValues(cfg);
+  return `Giang hồ Đại Minh phong vân biến ảo theo phong vị Cửu Âm Chân Kinh: Bát Đại Môn Phái (Thiếu Lâm, Võ Đang, Nga Mi, Cái Bang, Đường Môn, Quân Tử Đường, Cẩm Y Vệ, Cực Lạc Cốc), Ẩn Thế Môn Phái, Thế gia võ lâm và Triều đình / Đông Xưởng cùng tranh đoạt bí kíp cổ phổ. Hành trình mở ra tại ${location}, gắn với thân phận ${origin}.`;
+}
+
+function buildWuxiaCackWorldRules(cfg: WuxiaCackQuickConfig): string {
+  const { neigong, martialArt, realm } = resolveWuxiaCackValues(cfg);
+  return `Hệ thống võ học Cửu Âm Chân Kinh: thực lực chia theo Nội công (tâm pháp kinh mạch) và Chiêu thức (Thực chiêu / Hư chiêu / Giá chiêu khắc chế nhau), chú trọng khinh công, kỳ ngộ giang hồ và danh vọng chính – tà. Khởi đầu: Nội công ${neigong}, Võ học ${martialArt}, Cảnh giới ${realm}.`;
+}
+
+function buildWuxiaCackAtmosphere(cfg: WuxiaCackQuickConfig): string {
+  const { location } = resolveWuxiaCackValues(cfg);
+  return `Cổ phong kiếm hiệp hào sảng và uẩn khúc tại ${location}: tửu lâu khách điếm, mưa phùn mái ngói, kiếm khí ẩn tàng, ân oán giang hồ và những cuộc kỳ ngộ bất ngờ.`;
+}
+
+function buildWuxiaCackMcRole(cfg: WuxiaCackQuickConfig): string {
+  const { origin, realm } = resolveWuxiaCackValues(cfg);
+  return `${origin} · ${realm}`;
+}
+
+function buildWuxiaCackMcDescription(cfg: WuxiaCackQuickConfig): string {
+  const { origin, neigong, martialArt, realm, location } =
+    resolveWuxiaCackValues(cfg);
+  return `Xuất thân: ${origin} · Cảnh giới: ${realm} · Nội công: ${neigong} · Võ học / Cổ phổ: ${martialArt} · Địa điểm mở màn: ${location}`;
+}
+
+function buildWuxiaCackMcBackstory(cfg: WuxiaCackQuickConfig): string {
+  const { origin, neigong, martialArt, realm, location } =
+    resolveWuxiaCackValues(cfg);
+  return `Xuất thân từ ${origin}, hiện đạt cảnh giới ${realm}, tu luyện ${neigong} kết hợp ${martialArt}. Lần này đặt chân tới ${location} giữa lúc tin đồn về mảnh tàn phổ võ học vừa khuấy động giang hồ.`;
+}
+
+function buildWuxiaCackOpeningScenario(cfg: WuxiaCackQuickConfig): string {
+  const { origin, neigong, martialArt, realm, location } =
+    resolveWuxiaCackValues(cfg);
+  return `Chiều muộn tại ${location}, sương khói giăng nhẹ trên phố cổ và tửu lâu đông kín hiệp khách tứ phương. Với thân phận ${origin} (cảnh giới ${realm}, tu luyện ${neigong} cùng ${martialArt}), bạn vừa dừng chân nghe khách giang hồ xì xào về một vụ kỳ ngộ và mảnh cổ phổ sắp xuất hiện quanh vùng.`;
+}
+
+function isDefaultWuxiaCackOpeningText(
+  text: string,
+  prev: WuxiaCackQuickConfig,
+): boolean {
+  const t = text.trim();
+  if (!t) return true;
+  if (t === buildWuxiaCackOpeningScenario(prev).trim()) return true;
+  return (
+    t.startsWith('Chiều muộn tại ') &&
+    t.includes('tửu lâu đông kín hiệp khách tứ phương')
+  );
+}
+
+// --- 3. Tu Tiên / Huyền Huyễn (Thường) ---
+
+const XIANXIA_QUICK_ORIGIN_OPTIONS = [
+  'Phàm nhân nhập đạo',
+  'Tán tu sơn dã',
+  'Đệ tử Ngoại môn Tông môn',
+  'Đệ tử Nội môn Tông môn',
+  'Đệ tử Chân truyền Tông môn',
+  'Thiếu chủ Tu chân thế gia',
+  'Yêu tộc hóa hình',
+  'Người xuyên không mang Hệ thống',
+];
+
+const XIANXIA_QUICK_SPIRIT_ROOTS: string[] = Array.from(
+  new Set([
+    'Ngũ Hành Phế Linh Căn (Kiên Nghị Nghịch Thiên)',
+    ...IMMORTAL_COURT_SPIRIT_ROOTS,
+  ]),
+);
+
+const XIANXIA_QUICK_DAO_BODIES: string[] = Array.from(
+  new Set([
+    ...IMMORTAL_COURT_DAO_BODIES,
+    'Tiên Thiên Kiếm Cốt',
+    'Tiên Thiên Đan Thể',
+  ]),
+);
+
+const XIANXIA_QUICK_REALM_OPTIONS = [
+  'Phàm Nhân (Sơ Dẫn Linh Khí)',
+  'Luyện Khí Tầng 1–3 (Sơ Kỳ)',
+  'Luyện Khí Tầng 4–6 (Trung Kỳ)',
+  'Luyện Khí Tầng 7–9 (Hậu Kỳ)',
+  'Trúc Cơ Kỳ',
+  'Kim Đan Kỳ',
+  'Nguyên Anh Kỳ',
+];
+
+const XIANXIA_QUICK_GOLDEN_FINGER_OPTIONS = [
+  'Không có (Thuần phàm nhân tu tiên)',
+  'Hệ thống xuyên không',
+  'Nhẫn lão gia gia (Tàn hồn đại năng)',
+  'Bình ngọc / Dị bảo thúc dược',
+  'Trùng sinh mang ký ức kiếp trước',
+  'Dị Hỏa bản mệnh',
+];
+
+interface XianxiaQuickConfig {
+  originPreset: string;
+  customOrigin: string;
+  spiritRootPreset: string;
+  customSpiritRoot: string;
+  daoBodyPreset: string;
+  customDaoBody: string;
+  realmPreset: string;
+  customRealm: string;
+  goldenFingerPreset: string;
+  customGoldenFinger: string;
+}
+
+const DEFAULT_XIANXIA_QUICK_CONFIG: XianxiaQuickConfig = {
+  originPreset: 'Đệ tử Ngoại môn Tông môn',
+  customOrigin: '',
+  spiritRootPreset: IMMORTAL_COURT_SPIRIT_ROOTS[0] || XIANXIA_QUICK_SPIRIT_ROOTS[0],
+  customSpiritRoot: '',
+  daoBodyPreset: IMMORTAL_COURT_DAO_BODIES[0] || XIANXIA_QUICK_DAO_BODIES[0],
+  customDaoBody: '',
+  realmPreset: 'Luyện Khí Tầng 1–3 (Sơ Kỳ)',
+  customRealm: '',
+  goldenFingerPreset: XIANXIA_QUICK_GOLDEN_FINGER_OPTIONS[0],
+  customGoldenFinger: '',
+};
+
+function resolveXianxiaQuickValues(cfg: XianxiaQuickConfig) {
+  const origin = cfg.customOrigin.trim() || cfg.originPreset;
+  const spiritRoot = cfg.customSpiritRoot.trim() || cfg.spiritRootPreset;
+  const daoBody = cfg.customDaoBody.trim() || cfg.daoBodyPreset;
+  const realm = cfg.customRealm.trim() || cfg.realmPreset;
+  const goldenFinger = cfg.customGoldenFinger.trim() || cfg.goldenFingerPreset;
+  const hasGoldenFinger =
+    Boolean(goldenFinger) && !/^không\s*có/i.test(goldenFinger);
+  return { origin, spiritRoot, daoBody, realm, goldenFinger, hasGoldenFinger };
+}
+
+function buildXianxiaQuickWorldName(cfg: XianxiaQuickConfig): string {
+  const { origin } = resolveXianxiaQuickValues(cfg);
+  if (/tông môn/i.test(origin)) return 'Thương Lam Tiên Vực · Vấn Đạo Tông Môn';
+  if (/thế gia/i.test(origin)) return 'Cửu Châu Tu Chân Giới · Tiên Tộc Tranh Phong';
+  if (/yêu tộc/i.test(origin)) return 'Vạn Yêu Sơn Mạch · Yêu Tu Vấn Đạo';
+  return 'Cửu Thiên Tu Chân Giới · Trường Sinh Đạo Lộ';
+}
+
+function buildXianxiaQuickWorldSetting(cfg: XianxiaQuickConfig): string {
+  const { origin, realm } = resolveXianxiaQuickValues(cfg);
+  return `Tu Chân Giới rộng lớn phân chia Cửu Đại Cảnh Giới (Luyện Khí → Trúc Cơ → Kim Đan → Nguyên Anh → Hóa Thần → Luyện Hư → Hợp Thể → Đại Thừa → Độ Kiếp / Phi Thăng), với tông môn tiên đạo, tu chân thế gia, phường thị tán tu, bí cảnh thượng cổ, đan dược, luyện khí và yêu thú hoành hành. Nhân vật chính khởi đầu với thân phận ${origin}, tu vi ${realm}.`;
+}
+
+function buildXianxiaQuickWorldRules(cfg: XianxiaQuickConfig): string {
+  const { spiritRoot, daoBody, realm, goldenFinger, hasGoldenFinger } =
+    resolveXianxiaQuickValues(cfg);
+  return `Đạo đồ tu tiên chú trọng linh khí, tài nguyên (linh thạch, đan dược, công pháp, pháp bảo), thọ nguyên và thiên kiếp; cảnh giới chênh lệch có uy áp rõ rệt. Tư chất khởi đầu: Linh căn ${spiritRoot} · Thể chất / Đạo cốt ${daoBody} · Cảnh giới ${realm}.${hasGoldenFinger ? ` Kỳ ngộ / Bàn tay vàng: ${goldenFinger} (phát triển có chừng mực, không phá vỡ logic tu chân).` : ' Thuần túy phàm nhân tu tiên, dựa vào mưu trí, đạo tâm và cơ duyên thực tế.'}`;
+}
+
+function buildXianxiaQuickAtmosphere(): string {
+  return 'Tiên hiệp huyền huyễn sâu lắng và rộng lớn: mây mù tiên sơn, linh khí lượn lờ, đan hương cổ điện, xen lẫn tâm cơ tu sĩ, cơ duyên bí cảnh và khát vọng trường sinh.';
+}
+
+function buildXianxiaQuickMcRole(cfg: XianxiaQuickConfig): string {
+  const { origin, realm } = resolveXianxiaQuickValues(cfg);
+  return `${origin} · ${realm}`;
+}
+
+function buildXianxiaQuickMcDescription(cfg: XianxiaQuickConfig): string {
+  const { origin, spiritRoot, daoBody, realm, goldenFinger } =
+    resolveXianxiaQuickValues(cfg);
+  return `Xuất thân: ${origin} · Cảnh giới: ${realm} · Linh căn: ${spiritRoot} · Thể chất / Đạo cốt: ${daoBody} · Bàn tay vàng / Kỳ ngộ: ${goldenFinger}`;
+}
+
+function buildXianxiaQuickMcBackstory(cfg: XianxiaQuickConfig): string {
+  const { origin, spiritRoot, daoBody, realm, goldenFinger, hasGoldenFinger } =
+    resolveXianxiaQuickValues(cfg);
+  return `Khởi bước trên con đường trường sinh với thân phận ${origin}, sở hữu ${spiritRoot} và ${daoBody}, hiện đang ở cảnh giới ${realm}.${hasGoldenFinger ? ` Cơ duyên đặc biệt đi kèm: ${goldenFinger}.` : ' Không có bàn tay vàng, từng bước tích lũy linh thạch, công pháp và đạo tâm để nghịch thiên cải mệnh.'}`;
+}
+
+function buildXianxiaQuickPersonalRules(cfg: XianxiaQuickConfig): string {
+  const { goldenFinger, hasGoldenFinger } = resolveXianxiaQuickValues(cfg);
+  return hasGoldenFinger
+    ? `Bàn tay vàng / Kỳ ngộ khởi đầu: ${goldenFinger}. Hãy để kỳ ngộ này vận hành tự nhiên, có điều kiện kích hoạt rõ ràng và giữ nguyên cảm giác tu tiên chân thực.`
+    : '';
+}
+
+function buildXianxiaQuickOpeningScenario(cfg: XianxiaQuickConfig): string {
+  const { origin, spiritRoot, daoBody, realm, goldenFinger, hasGoldenFinger } =
+    resolveXianxiaQuickValues(cfg);
+  return `Sương sớm còn đọng trên bậc đá thanh lam, linh khí thiên địa từ từ lưu chuyển. Với thân phận ${origin}, mang ${spiritRoot} và ${daoBody} ở cảnh giới ${realm}, bạn vừa kết thúc một lượt thổ nạp buổi sáng${hasGoldenFinger ? ` và cảm nhận dấu hiệu dị động từ kỳ ngộ "${goldenFinger}"` : ''} ngay trước khi một cơ duyên mới của Tu Chân Giới mở ra trước mắt.`;
+}
+
+function isDefaultXianxiaQuickOpeningText(
+  text: string,
+  prev: XianxiaQuickConfig,
+): boolean {
+  const t = text.trim();
+  if (!t) return true;
+  if (t === buildXianxiaQuickOpeningScenario(prev).trim()) return true;
+  return (
+    t.startsWith('Sương sớm còn đọng trên bậc đá thanh lam') &&
+    t.includes('kết thúc một lượt thổ nạp buổi sáng')
+  );
+}
+
 export function WorldSetupView({
   state,
   hasProxyConfigured,
@@ -770,6 +1263,21 @@ export function WorldSetupView({
       ...DEFAULT_IMMORTAL_COURT_QUICK_CONFIG,
     }));
 
+  // Dedicated Giang Hồ Hồng Kông (80–90) Quick Setup Profile
+  const [hkTriadConfig, setHkTriadConfig] = useState<HkTriadQuickConfig>(
+    () => ({ ...DEFAULT_HK_TRIAD_QUICK_CONFIG }),
+  );
+
+  // Dedicated Cổ Đại · Kiếm Hiệp (Cửu Âm Chân Kinh) Quick Setup Profile
+  const [wuxiaConfig, setWuxiaConfig] = useState<WuxiaCackQuickConfig>(() => ({
+    ...DEFAULT_WUXIA_CACK_QUICK_CONFIG,
+  }));
+
+  // Dedicated Tu Tiên / Huyền Huyễn (Thường) Quick Setup Profile
+  const [xianxiaConfig, setXianxiaConfig] = useState<XianxiaQuickConfig>(
+    () => ({ ...DEFAULT_XIANXIA_QUICK_CONFIG }),
+  );
+
   // World Lorebook entries (keyword-activated / SillyTavern compatible)
   const [lorebookEntries, setLorebookEntries] = useState<WorldLorebookEntry[]>(
     () =>
@@ -907,6 +1415,170 @@ export function WorldSetupView({
 
       if (isDefaultImmortalCourtOpeningText(openingScenario, prev)) {
         setOpeningScenario(buildImmortalCourtOpeningScenario(next));
+      }
+
+      return next;
+    });
+  };
+
+  const updateHkTriadConfig = (
+    updater: (prev: HkTriadQuickConfig) => HkTriadQuickConfig,
+  ) => {
+    setHkTriadConfig((prev) => {
+      const next = updater(prev);
+      const prevEra = resolveHkTriadEra(prev);
+      const nextEra = resolveHkTriadEra(next);
+
+      const prevWorldName = buildHkTriadWorldName(prev);
+      if (!worldName.trim() || worldName.trim() === prevWorldName) {
+        setWorldName(buildHkTriadWorldName(next));
+      }
+
+      const prevSetting = buildHkTriadWorldSetting(prev);
+      if (!setting.trim() || setting.trim() === prevSetting) {
+        setSetting(buildHkTriadWorldSetting(next));
+      }
+
+      const prevRules = buildHkTriadWorldRules(prev);
+      if (!rules.trim() || rules.trim() === prevRules) {
+        setRules(buildHkTriadWorldRules(next));
+      }
+
+      const prevAtmosphere = buildHkTriadAtmosphere(prev);
+      if (!atmosphere.trim() || atmosphere.trim() === prevAtmosphere) {
+        setAtmosphere(buildHkTriadAtmosphere(next));
+      }
+
+      const prevRole = buildHkTriadMcRole(prev);
+      if (!mcRole.trim() || mcRole.trim() === prevRole) {
+        setMcRole(buildHkTriadMcRole(next));
+      }
+
+      const prevDesc = buildHkTriadMcDescription(prev);
+      if (!mcDescription.trim() || mcDescription.trim() === prevDesc) {
+        setMcDescription(buildHkTriadMcDescription(next));
+      }
+
+      if (!mcBackstoryTouchedRef.current) {
+        setMcBackstory(buildHkTriadMcBackstory(next));
+      }
+
+      if (isDefaultHkTriadOpeningText(openingScenario, prev)) {
+        setOpeningScenario(buildHkTriadOpeningScenario(next));
+      }
+
+      if (!clockTouched && prevEra.year !== nextEra.year) {
+        setClockYear(nextEra.year);
+      }
+      if (!clockTouched) {
+        setEraLabel(nextEra.eraLabel);
+      }
+
+      return next;
+    });
+  };
+
+  const updateWuxiaConfig = (
+    updater: (prev: WuxiaCackQuickConfig) => WuxiaCackQuickConfig,
+  ) => {
+    if (!enableMartialSystem) {
+      setEnableMartialSystem(true);
+      onSyncGenreProseStyle?.({
+        genre: 'ancient',
+        enableMartialSystem: true,
+      });
+    }
+    setWuxiaConfig((prev) => {
+      const next = updater(prev);
+
+      const prevWorldName = buildWuxiaCackWorldName(prev);
+      if (!worldName.trim() || worldName.trim() === prevWorldName) {
+        setWorldName(buildWuxiaCackWorldName(next));
+      }
+
+      const prevSetting = buildWuxiaCackWorldSetting(prev);
+      if (!setting.trim() || setting.trim() === prevSetting) {
+        setSetting(buildWuxiaCackWorldSetting(next));
+      }
+
+      const prevRules = buildWuxiaCackWorldRules(prev);
+      if (!rules.trim() || rules.trim() === prevRules) {
+        setRules(buildWuxiaCackWorldRules(next));
+      }
+
+      const prevAtmosphere = buildWuxiaCackAtmosphere(prev);
+      if (!atmosphere.trim() || atmosphere.trim() === prevAtmosphere) {
+        setAtmosphere(buildWuxiaCackAtmosphere(next));
+      }
+
+      const prevRole = buildWuxiaCackMcRole(prev);
+      if (!mcRole.trim() || mcRole.trim() === prevRole) {
+        setMcRole(buildWuxiaCackMcRole(next));
+      }
+
+      const prevDesc = buildWuxiaCackMcDescription(prev);
+      if (!mcDescription.trim() || mcDescription.trim() === prevDesc) {
+        setMcDescription(buildWuxiaCackMcDescription(next));
+      }
+
+      if (!mcBackstoryTouchedRef.current) {
+        setMcBackstory(buildWuxiaCackMcBackstory(next));
+      }
+
+      if (isDefaultWuxiaCackOpeningText(openingScenario, prev)) {
+        setOpeningScenario(buildWuxiaCackOpeningScenario(next));
+      }
+
+      return next;
+    });
+  };
+
+  const updateXianxiaConfig = (
+    updater: (prev: XianxiaQuickConfig) => XianxiaQuickConfig,
+  ) => {
+    setXianxiaConfig((prev) => {
+      const next = updater(prev);
+
+      const prevWorldName = buildXianxiaQuickWorldName(prev);
+      if (!worldName.trim() || worldName.trim() === prevWorldName) {
+        setWorldName(buildXianxiaQuickWorldName(next));
+      }
+
+      const prevSetting = buildXianxiaQuickWorldSetting(prev);
+      if (!setting.trim() || setting.trim() === prevSetting) {
+        setSetting(buildXianxiaQuickWorldSetting(next));
+      }
+
+      const prevRules = buildXianxiaQuickWorldRules(prev);
+      if (!rules.trim() || rules.trim() === prevRules) {
+        setRules(buildXianxiaQuickWorldRules(next));
+      }
+
+      const prevAtmosphere = buildXianxiaQuickAtmosphere();
+      if (!atmosphere.trim() || atmosphere.trim() === prevAtmosphere) {
+        setAtmosphere(buildXianxiaQuickAtmosphere());
+      }
+
+      const prevRole = buildXianxiaQuickMcRole(prev);
+      if (!mcRole.trim() || mcRole.trim() === prevRole) {
+        setMcRole(buildXianxiaQuickMcRole(next));
+      }
+
+      const prevDesc = buildXianxiaQuickMcDescription(prev);
+      if (!mcDescription.trim() || mcDescription.trim() === prevDesc) {
+        setMcDescription(buildXianxiaQuickMcDescription(next));
+      }
+
+      if (!mcBackstoryTouchedRef.current) {
+        setMcBackstory(buildXianxiaQuickMcBackstory(next));
+      }
+
+      if (!mcPersonalRulesTouchedRef.current) {
+        setMcPersonalRules(buildXianxiaQuickPersonalRules(next));
+      }
+
+      if (isDefaultXianxiaQuickOpeningText(openingScenario, prev)) {
+        setOpeningScenario(buildXianxiaQuickOpeningScenario(next));
       }
 
       return next;
@@ -1283,14 +1955,26 @@ export function WorldSetupView({
         ? buildTycoonCashbackMcRole(tycoonCashbackProfile)
         : nextGenre === IMMORTAL_COURT_GENRE_ID
           ? buildImmortalCourtMcRole(immortalCourtConfig)
-          : tpl.mc.role,
+          : nextGenre === 'hong_kong'
+            ? buildHkTriadMcRole(hkTriadConfig)
+            : nextGenre === 'ancient'
+              ? buildWuxiaCackMcRole(wuxiaConfig)
+              : nextGenre === 'xianxia'
+                ? buildXianxiaQuickMcRole(xianxiaConfig)
+                : tpl.mc.role,
     );
     setMcDescription(
       nextGenre === 'tycoon_cashback'
         ? buildTycoonCashbackMcDescription(tycoonCashbackProfile)
         : nextGenre === IMMORTAL_COURT_GENRE_ID
           ? buildImmortalCourtMcDescription(immortalCourtConfig)
-          : tpl.mc.description,
+          : nextGenre === 'hong_kong'
+            ? buildHkTriadMcDescription(hkTriadConfig)
+            : nextGenre === 'ancient'
+              ? buildWuxiaCackMcDescription(wuxiaConfig)
+              : nextGenre === 'xianxia'
+                ? buildXianxiaQuickMcDescription(xianxiaConfig)
+                : tpl.mc.description,
     );
     setMcAbsentAtStart(tpl.mc.absentAtStart);
     setMcGender(nextGenre === 'tycoon_cashback' ? 'Nam' : '');
@@ -1302,14 +1986,22 @@ export function WorldSetupView({
     setMcPersonalRules(
       nextGenre === 'tycoon_cashback'
         ? buildTycoonCashbackGoldenFingerRule(tycoonCashbackProfile)
-        : '',
+        : nextGenre === 'xianxia'
+          ? buildXianxiaQuickPersonalRules(xianxiaConfig)
+          : '',
     );
     setMcBackstory(
       nextGenre === 'tycoon_cashback'
         ? buildTycoonCashbackMcBackstory(tycoonCashbackProfile)
         : nextGenre === IMMORTAL_COURT_GENRE_ID
           ? buildImmortalCourtMcBackstory(immortalCourtConfig)
-          : '',
+          : nextGenre === 'hong_kong'
+            ? buildHkTriadMcBackstory(hkTriadConfig)
+            : nextGenre === 'ancient'
+              ? buildWuxiaCackMcBackstory(wuxiaConfig)
+              : nextGenre === 'xianxia'
+                ? buildXianxiaQuickMcBackstory(xianxiaConfig)
+                : '',
     );
     setMcInitialRelationships('');
     setMcAvatarData('');
@@ -1323,7 +2015,13 @@ export function WorldSetupView({
         ? buildTycoonCashbackOpeningScenario(tycoonCashbackProfile)
         : nextGenre === IMMORTAL_COURT_GENRE_ID
           ? buildImmortalCourtOpeningScenario(immortalCourtConfig)
-          : tpl.openingScenario,
+          : nextGenre === 'hong_kong'
+            ? buildHkTriadOpeningScenario(hkTriadConfig)
+            : nextGenre === 'ancient'
+              ? buildWuxiaCackOpeningScenario(wuxiaConfig)
+              : nextGenre === 'xianxia'
+                ? buildXianxiaQuickOpeningScenario(xianxiaConfig)
+                : tpl.openingScenario,
     );
 
     if (nextGenre === 'tycoon_cashback') {
@@ -1338,6 +2036,29 @@ export function WorldSetupView({
       setRules(buildImmortalCourtWorldRules(immortalCourtConfig));
       setAtmosphere(buildImmortalCourtAtmosphere(immortalCourtConfig));
       setNpcs([]);
+    } else if (nextGenre === 'hong_kong') {
+      setWorldName(buildHkTriadWorldName(hkTriadConfig));
+      setSetting(buildHkTriadWorldSetting(hkTriadConfig));
+      setRules(buildHkTriadWorldRules(hkTriadConfig));
+      setAtmosphere(buildHkTriadAtmosphere(hkTriadConfig));
+      setNpcs([]);
+    } else if (nextGenre === 'ancient') {
+      setEnableMartialSystem(true);
+      onSyncGenreProseStyle?.({
+        genre: 'ancient',
+        enableMartialSystem: true,
+      });
+      setWorldName(buildWuxiaCackWorldName(wuxiaConfig));
+      setSetting(buildWuxiaCackWorldSetting(wuxiaConfig));
+      setRules(buildWuxiaCackWorldRules(wuxiaConfig));
+      setAtmosphere(buildWuxiaCackAtmosphere(wuxiaConfig));
+      setNpcs([]);
+    } else if (nextGenre === 'xianxia') {
+      setWorldName(buildXianxiaQuickWorldName(xianxiaConfig));
+      setSetting(buildXianxiaQuickWorldSetting(xianxiaConfig));
+      setRules(buildXianxiaQuickWorldRules(xianxiaConfig));
+      setAtmosphere(buildXianxiaQuickAtmosphere());
+      setNpcs([]);
     } else if (genreChanged) {
       setWorldName('');
       setSetting('');
@@ -1346,7 +2067,12 @@ export function WorldSetupView({
       setNpcs([]);
     }
 
-    setClockYear(preset.defaultClock.year);
+    const hkEraForSelect = resolveHkTriadEra(hkTriadConfig);
+    setClockYear(
+      nextGenre === 'hong_kong'
+        ? hkEraForSelect.year
+        : preset.defaultClock.year,
+    );
     setClockMonth(preset.defaultClock.month);
     setClockDay(preset.defaultClock.day);
     setClockHour(preset.defaultClock.hour);
@@ -1354,7 +2080,9 @@ export function WorldSetupView({
     setEraLabel(
       nextGenre === 'tycoon_cashback'
         ? `Thứ Ba · Năm 2026 · ${tycoonCashbackProfile.city}`
-        : preset.defaultClock.eraLabel,
+        : nextGenre === 'hong_kong'
+          ? hkEraForSelect.eraLabel
+          : preset.defaultClock.eraLabel,
     );
     setClockTouched(false);
     setDramaLevel(
@@ -1395,35 +2123,62 @@ export function WorldSetupView({
     setWorldName(
       genre === IMMORTAL_COURT_GENRE_ID
         ? buildImmortalCourtWorldName(immortalCourtConfig)
-        : tpl.worldName,
+        : genre === 'hong_kong'
+          ? buildHkTriadWorldName(hkTriadConfig)
+          : genre === 'ancient'
+            ? buildWuxiaCackWorldName(wuxiaConfig)
+            : genre === 'xianxia'
+              ? buildXianxiaQuickWorldName(xianxiaConfig)
+              : tpl.worldName,
     );
     setSetting(
       genre === 'tycoon_cashback'
         ? buildTycoonCashbackWorldSetting(tycoonCashbackProfile)
         : genre === IMMORTAL_COURT_GENRE_ID
           ? buildImmortalCourtWorldSetting(immortalCourtConfig)
-          : tpl.setting,
+          : genre === 'hong_kong'
+            ? buildHkTriadWorldSetting(hkTriadConfig)
+            : genre === 'ancient'
+              ? buildWuxiaCackWorldSetting(wuxiaConfig)
+              : genre === 'xianxia'
+                ? buildXianxiaQuickWorldSetting(xianxiaConfig)
+                : tpl.setting,
     );
     setRules(
       genre === 'tycoon_cashback'
         ? buildTycoonCashbackWorldRules(tycoonCashbackProfile)
         : genre === IMMORTAL_COURT_GENRE_ID
           ? buildImmortalCourtWorldRules(immortalCourtConfig)
-          : tpl.rules,
+          : genre === 'hong_kong'
+            ? buildHkTriadWorldRules(hkTriadConfig)
+            : genre === 'ancient'
+              ? buildWuxiaCackWorldRules(wuxiaConfig)
+              : genre === 'xianxia'
+                ? buildXianxiaQuickWorldRules(xianxiaConfig)
+                : tpl.rules,
     );
     setAtmosphere(
       genre === 'tycoon_cashback'
         ? buildTycoonCashbackAtmosphere(tycoonCashbackProfile)
         : genre === IMMORTAL_COURT_GENRE_ID
           ? buildImmortalCourtAtmosphere(immortalCourtConfig)
-          : tpl.atmosphere,
+          : genre === 'hong_kong'
+            ? buildHkTriadAtmosphere(hkTriadConfig)
+            : genre === 'ancient'
+              ? buildWuxiaCackAtmosphere(wuxiaConfig)
+              : genre === 'xianxia'
+                ? buildXianxiaQuickAtmosphere()
+                : tpl.atmosphere,
     );
     setDramaLevel(
       genre === 'tycoon_cashback'
         ? resolveTycoonCashbackDramaLevel(tycoonCashbackProfile.dramaMode)
         : tpl.dramaLevel,
     );
-    setClockYear(currentPreset.defaultClock.year);
+    const hkEraForTpl = resolveHkTriadEra(hkTriadConfig);
+    setClockYear(
+      genre === 'hong_kong' ? hkEraForTpl.year : currentPreset.defaultClock.year,
+    );
     setClockMonth(currentPreset.defaultClock.month);
     setClockDay(currentPreset.defaultClock.day);
     setClockHour(currentPreset.defaultClock.hour);
@@ -1431,7 +2186,9 @@ export function WorldSetupView({
     setEraLabel(
       genre === 'tycoon_cashback'
         ? `Thứ Ba · Năm 2026 · ${tycoonCashbackProfile.city}`
-        : currentPreset.defaultClock.eraLabel,
+        : genre === 'hong_kong'
+          ? hkEraForTpl.eraLabel
+          : currentPreset.defaultClock.eraLabel,
     );
     setClockTouched(true);
     setMcName(tpl.mc.name);
@@ -1441,14 +2198,26 @@ export function WorldSetupView({
         ? buildTycoonCashbackMcRole(tycoonCashbackProfile)
         : genre === IMMORTAL_COURT_GENRE_ID
           ? buildImmortalCourtMcRole(immortalCourtConfig)
-          : tpl.mc.role,
+          : genre === 'hong_kong'
+            ? buildHkTriadMcRole(hkTriadConfig)
+            : genre === 'ancient'
+              ? buildWuxiaCackMcRole(wuxiaConfig)
+              : genre === 'xianxia'
+                ? buildXianxiaQuickMcRole(xianxiaConfig)
+                : tpl.mc.role,
     );
     setMcDescription(
       genre === 'tycoon_cashback'
         ? buildTycoonCashbackMcDescription(tycoonCashbackProfile)
         : genre === IMMORTAL_COURT_GENRE_ID
           ? buildImmortalCourtMcDescription(immortalCourtConfig)
-          : tpl.mc.description,
+          : genre === 'hong_kong'
+            ? buildHkTriadMcDescription(hkTriadConfig)
+            : genre === 'ancient'
+              ? buildWuxiaCackMcDescription(wuxiaConfig)
+              : genre === 'xianxia'
+                ? buildXianxiaQuickMcDescription(xianxiaConfig)
+                : tpl.mc.description,
     );
     setMcAbsentAtStart(tpl.mc.absentAtStart);
     if (genre === 'tycoon_cashback') {
@@ -1466,6 +2235,32 @@ export function WorldSetupView({
       mcRelationsTouchedRef.current = false;
     } else if (genre === IMMORTAL_COURT_GENRE_ID) {
       setMcBackstory(buildImmortalCourtMcBackstory(immortalCourtConfig));
+      setMcInitialRelationships('');
+      setMcAvatarData('');
+      mcAvatarPickedInSessionRef.current = false;
+      mcPersonalRulesTouchedRef.current = false;
+      mcBackstoryTouchedRef.current = false;
+      mcRelationsTouchedRef.current = false;
+    } else if (genre === 'hong_kong') {
+      setMcBackstory(buildHkTriadMcBackstory(hkTriadConfig));
+      setMcInitialRelationships('');
+      setMcAvatarData('');
+      mcAvatarPickedInSessionRef.current = false;
+      mcPersonalRulesTouchedRef.current = false;
+      mcBackstoryTouchedRef.current = false;
+      mcRelationsTouchedRef.current = false;
+    } else if (genre === 'ancient') {
+      setEnableMartialSystem(true);
+      setMcBackstory(buildWuxiaCackMcBackstory(wuxiaConfig));
+      setMcInitialRelationships('');
+      setMcAvatarData('');
+      mcAvatarPickedInSessionRef.current = false;
+      mcPersonalRulesTouchedRef.current = false;
+      mcBackstoryTouchedRef.current = false;
+      mcRelationsTouchedRef.current = false;
+    } else if (genre === 'xianxia') {
+      setMcPersonalRules(buildXianxiaQuickPersonalRules(xianxiaConfig));
+      setMcBackstory(buildXianxiaQuickMcBackstory(xianxiaConfig));
       setMcInitialRelationships('');
       setMcAvatarData('');
       mcAvatarPickedInSessionRef.current = false;
@@ -1490,7 +2285,13 @@ export function WorldSetupView({
         ? buildTycoonCashbackOpeningScenario(tycoonCashbackProfile)
         : genre === IMMORTAL_COURT_GENRE_ID
           ? buildImmortalCourtOpeningScenario(immortalCourtConfig)
-          : tpl.openingScenario,
+          : genre === 'hong_kong'
+            ? buildHkTriadOpeningScenario(hkTriadConfig)
+            : genre === 'ancient'
+              ? buildWuxiaCackOpeningScenario(wuxiaConfig)
+              : genre === 'xianxia'
+                ? buildXianxiaQuickOpeningScenario(xianxiaConfig)
+                : tpl.openingScenario,
     );
     setOpenSections((prev) => ({ ...prev, npcs: true, opening: true }));
     setAiStatusNote({
@@ -1941,7 +2742,13 @@ export function WorldSetupView({
       worldName.trim() ||
       (genre === IMMORTAL_COURT_GENRE_ID
         ? buildImmortalCourtWorldName(immortalCourtConfig)
-        : '') ||
+        : genre === 'hong_kong'
+          ? buildHkTriadWorldName(hkTriadConfig)
+          : genre === 'ancient'
+            ? buildWuxiaCackWorldName(wuxiaConfig)
+            : genre === 'xianxia'
+              ? buildXianxiaQuickWorldName(xianxiaConfig)
+              : '') ||
       ideaInput.trim().slice(0, 48) ||
       `Thế giới ${currentPreset.label}`;
     const includeShowbizData = isShowbizGenre || hasExplicitShowbizPreset;
@@ -2275,6 +3082,15 @@ export function WorldSetupView({
                           : genre === IMMORTAL_COURT_GENRE_ID
                             ? mcRole.trim() ||
                               buildImmortalCourtMcRole(immortalCourtConfig)
+                          : genre === 'hong_kong'
+                            ? mcRole.trim() ||
+                              buildHkTriadMcRole(hkTriadConfig)
+                          : genre === 'ancient'
+                            ? mcRole.trim() ||
+                              buildWuxiaCackMcRole(wuxiaConfig)
+                          : genre === 'xianxia'
+                            ? mcRole.trim() ||
+                              buildXianxiaQuickMcRole(xianxiaConfig)
                           : genre === 'scifi' && normalizedCyberpunkProfile
                 ? mcRole.trim()
                   ? `${mcRole.trim()} · ${normalizedCyberpunkProfile.originLabel} (${normalizedCyberpunkProfile.districtTier})`
@@ -2374,6 +3190,21 @@ export function WorldSetupView({
                               mcDescription.includes('Đạo cốt:')
                               ? ''
                               : buildImmortalCourtMcDescription(immortalCourtConfig)
+                          : genre === 'hong_kong'
+                            ? mcDescription.includes('Thế lực:') &&
+                              mcDescription.includes('Địa bàn khởi đầu:')
+                              ? ''
+                              : buildHkTriadMcDescription(hkTriadConfig)
+                          : genre === 'ancient'
+                            ? mcDescription.includes('Nội công:') &&
+                              mcDescription.includes('Võ học / Cổ phổ:')
+                              ? ''
+                              : buildWuxiaCackMcDescription(wuxiaConfig)
+                          : genre === 'xianxia'
+                            ? mcDescription.includes('Linh căn:') &&
+                              mcDescription.includes('Thể chất / Đạo cốt:')
+                              ? ''
+                              : buildXianxiaQuickMcDescription(xianxiaConfig)
                           : genre === 'scifi' && normalizedCyberpunkProfile
                 ? `${normalizedCyberpunkProfile.gender} · Xuất thân: ${normalizedCyberpunkProfile.originLabel} · Tầng: ${normalizedCyberpunkProfile.districtTier} · Cấy ghép khởi đầu: ${normalizedCyberpunkProfile.starterCyberwareName} · ${normalizedCyberpunkProfile.appearance}`
                 : genre === 'apocalypse' && normalizedApocalypseProfile
@@ -2414,6 +3245,12 @@ export function WorldSetupView({
         ? buildTycoonCashbackOpeningScenario(normalizedTycoonCashbackProfile)
         : genre === IMMORTAL_COURT_GENRE_ID && !openingScenario.trim()
           ? buildImmortalCourtOpeningScenario(immortalCourtConfig)
+        : genre === 'hong_kong' && !openingScenario.trim()
+          ? buildHkTriadOpeningScenario(hkTriadConfig)
+        : genre === 'ancient' && !openingScenario.trim()
+          ? buildWuxiaCackOpeningScenario(wuxiaConfig)
+        : genre === 'xianxia' && !openingScenario.trim()
+          ? buildXianxiaQuickOpeningScenario(xianxiaConfig)
         : genre === 'scifi' &&
       normalizedCyberpunkProfile &&
       !openingScenario.trim()
@@ -2442,7 +3279,9 @@ export function WorldSetupView({
           ? normalizedTycoonProfile.startYear
           : genre === 'real_world_sim' && normalizedRealWorldSimProfile
             ? normalizedRealWorldSimProfile.eraYear
-            : clockYear;
+            : genre === 'hong_kong' && !clockTouched
+              ? resolveHkTriadEra(hkTriadConfig).year
+              : clockYear;
     const effectiveClockMonth = clockMonth;
     const effectiveClockDay = clockDay;
 
@@ -2453,6 +3292,12 @@ export function WorldSetupView({
         ? buildTycoonCashbackWorldSetting(normalizedTycoonCashbackProfile)
         : genre === IMMORTAL_COURT_GENRE_ID && !xianxiaAutoSetting
           ? buildImmortalCourtWorldSetting(immortalCourtConfig)
+        : genre === 'hong_kong' && !xianxiaAutoSetting
+          ? buildHkTriadWorldSetting(hkTriadConfig)
+        : genre === 'ancient' && !xianxiaAutoSetting
+          ? buildWuxiaCackWorldSetting(wuxiaConfig)
+        : genre === 'xianxia' && !xianxiaAutoSetting
+          ? buildXianxiaQuickWorldSetting(xianxiaConfig)
         : xianxiaAutoSetting;
 
     const effectiveRulesRaw =
@@ -2462,13 +3307,21 @@ export function WorldSetupView({
         ? buildTycoonCashbackWorldRules(normalizedTycoonCashbackProfile)
         : genre === IMMORTAL_COURT_GENRE_ID && !rules.trim()
           ? buildImmortalCourtWorldRules(immortalCourtConfig)
+        : genre === 'hong_kong' && !rules.trim()
+          ? buildHkTriadWorldRules(hkTriadConfig)
+        : genre === 'ancient' && !rules.trim()
+          ? buildWuxiaCackWorldRules(wuxiaConfig)
+        : genre === 'xianxia' && !rules.trim()
+          ? buildXianxiaQuickWorldRules(xianxiaConfig)
         : rules.trim();
 
     const effectiveMcPersonalRules =
       mcPersonalRules.trim() ||
       (genre === 'tycoon_cashback' && normalizedTycoonCashbackProfile
         ? buildTycoonCashbackGoldenFingerRule(normalizedTycoonCashbackProfile)
-        : '');
+        : genre === 'xianxia'
+          ? buildXianxiaQuickPersonalRules(xianxiaConfig)
+          : '');
 
     const effectiveMcBackstory =
       pokemonAutoBackstory ||
@@ -2476,6 +3329,12 @@ export function WorldSetupView({
         ? buildTycoonCashbackMcBackstory(normalizedTycoonCashbackProfile)
         : genre === IMMORTAL_COURT_GENRE_ID
           ? buildImmortalCourtMcBackstory(immortalCourtConfig)
+        : genre === 'hong_kong'
+          ? buildHkTriadMcBackstory(hkTriadConfig)
+        : genre === 'ancient'
+          ? buildWuxiaCackMcBackstory(wuxiaConfig)
+        : genre === 'xianxia'
+          ? buildXianxiaQuickMcBackstory(xianxiaConfig)
         : '');
 
     const payload: WorldSetupPayload = {
@@ -2495,6 +3354,12 @@ export function WorldSetupView({
           ? buildTycoonCashbackAtmosphere(normalizedTycoonCashbackProfile)
           : genre === IMMORTAL_COURT_GENRE_ID
             ? buildImmortalCourtAtmosphere(immortalCourtConfig)
+          : genre === 'hong_kong'
+            ? buildHkTriadAtmosphere(hkTriadConfig)
+          : genre === 'ancient'
+            ? buildWuxiaCackAtmosphere(wuxiaConfig)
+          : genre === 'xianxia'
+            ? buildXianxiaQuickAtmosphere()
           : ''),
       dramaLevel,
       startClock: {
@@ -2503,7 +3368,9 @@ export function WorldSetupView({
         day: effectiveClockDay,
         hour: clockHour,
         minute: clockMinute,
-        eraLabel: eraLabel.trim(),
+        eraLabel:
+          eraLabel.trim() ||
+          (genre === 'hong_kong' ? resolveHkTriadEra(hkTriadConfig).eraLabel : ''),
         autoAdvance: clockAutoAdvance,
       },
       mc: {
@@ -2989,29 +3856,584 @@ export function WorldSetupView({
             </div>
           )}
 
-          {/* Built-in Tu Tiên / Huyền Huyễn Lorebook + Ngọc Giản Tu Chân MVU notice */}
-          {genre === 'xianxia' && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#0d1f1d]/90 px-3.5 py-2.5 text-xs ring-1 ring-inset ring-teal-400/35">
-              <div className="min-w-0">
-                <div className="font-semibold text-teal-200">
-                  Đã nhúng sẵn Từ điển Tu Tiên / Huyền Huyễn ({TU_TIEN_BUILTIN_LOREBOOK_META.entryCount} mục) &amp; MVU Ngọc Giản Tu Chân
+          {/* Cấu Hình Nhanh · Cổ Đại · Kiếm Hiệp (Cửu Âm Chân Kinh) */}
+          {genre === 'ancient' && (() => {
+            const activeWuxia = resolveWuxiaCackValues(wuxiaConfig);
+            return (
+              <div className="mt-3 space-y-3.5 rounded-2xl bg-[#15130f]/95 p-3.5 sm:p-4 text-xs ring-1 ring-inset ring-amber-400/32">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-amber-200 text-[13px]">
+                        Cấu Hình Nhanh · Cổ Đại · Kiếm Hiệp (Cửu Âm Chân Kinh)
+                      </span>
+                      <span className="rounded bg-amber-500/18 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 ring-1 ring-inset ring-amber-400/30">
+                        Bát Đại Môn Phái · Nội Công · Cổ Phổ
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-stone-300/90">
+                      Chọn nhanh hoặc tự nhập Xuất thân, Nội công, Võ học / Cổ phổ, Cảnh giới &amp; Địa điểm mở màn — tự động đồng bộ vào Nhân vật chính, Bối cảnh và Lượt mở màn.
+                    </p>
+                  </div>
                 </div>
-                <div className="mt-0.5 text-[11px] leading-relaxed text-slate-300/90">
-                  Tự kích hoạt Cửu Đại Cảnh Giới Phàm → Tiên Đế, Linh Căn, Thể Chất, Dị Hỏa, Thọ Nguyên, Thiên Cơ Bảng, 16 Linh Khí Bí Thuật &amp; Hệ Thống Xuyên Không. Bạn vẫn có thể nạp thêm file JSON Lorebook ngoài bên dưới.
+
+                {/* 1. Xuất thân / Thế lực */}
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-amber-200/90">
+                    1. Xuất thân / Thế lực
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {WUXIA_CACK_ORIGIN_OPTIONS.map((opt) => {
+                      const active =
+                        !wuxiaConfig.customOrigin.trim() &&
+                        wuxiaConfig.originPreset === opt;
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() =>
+                            updateWuxiaConfig((prev) => ({
+                              ...prev,
+                              originPreset: opt,
+                              customOrigin: '',
+                            }))
+                          }
+                          className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors ring-1 ring-inset ${
+                            active
+                              ? 'bg-amber-500/22 text-amber-100 ring-amber-400/65'
+                              : 'bg-black/30 text-stone-300 ring-white/10 hover:bg-white/5 hover:text-stone-100'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <input
+                    type="text"
+                    value={wuxiaConfig.customOrigin}
+                    onChange={(e) =>
+                      updateWuxiaConfig((prev) => ({
+                        ...prev,
+                        customOrigin: e.target.value,
+                      }))
+                    }
+                    placeholder="Hoặc tự nhập Xuất thân / Môn phái riêng (VD: Di Hoa Cung, Mộ Dung Thế Gia, Thanh Long Hội...)"
+                    className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-stone-100 placeholder-stone-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-amber-400/60"
+                  />
+                </div>
+
+                {/* 2. Nội Công khởi đầu & 3. Võ Học / Cổ Phổ */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-amber-200/90">
+                      2. Nội Công khởi đầu
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {WUXIA_CACK_NEIGONG_OPTIONS.map((opt) => {
+                        const active =
+                          !wuxiaConfig.customNeigong.trim() &&
+                          wuxiaConfig.neigongPreset === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() =>
+                              updateWuxiaConfig((prev) => ({
+                                ...prev,
+                                neigongPreset: opt,
+                                customNeigong: '',
+                              }))
+                            }
+                            className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ring-1 ring-inset ${
+                              active
+                                ? 'bg-amber-500/22 text-amber-100 ring-amber-400/65'
+                                : 'bg-black/30 text-stone-300 ring-white/10 hover:bg-white/5 hover:text-stone-100'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      value={wuxiaConfig.customNeigong}
+                      onChange={(e) =>
+                        updateWuxiaConfig((prev) => ({
+                          ...prev,
+                          customNeigong: e.target.value,
+                        }))
+                      }
+                      placeholder="Hoặc tự nhập Nội công riêng (VD: Quỳ Hoa Tâm Pháp, Cửu Dương Thần Công...)"
+                      className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-stone-100 placeholder-stone-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-amber-400/60"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-amber-200/90">
+                      3. Võ Học / Cổ Phổ
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {WUXIA_CACK_MARTIAL_OPTIONS.map((opt) => {
+                        const active =
+                          !wuxiaConfig.customMartialArt.trim() &&
+                          wuxiaConfig.martialArtPreset === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() =>
+                              updateWuxiaConfig((prev) => ({
+                                ...prev,
+                                martialArtPreset: opt,
+                                customMartialArt: '',
+                              }))
+                            }
+                            className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ring-1 ring-inset ${
+                              active
+                                ? 'bg-amber-500/22 text-amber-100 ring-amber-400/65'
+                                : 'bg-black/30 text-stone-300 ring-white/10 hover:bg-white/5 hover:text-stone-100'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      value={wuxiaConfig.customMartialArt}
+                      onChange={(e) =>
+                        updateWuxiaConfig((prev) => ({
+                          ...prev,
+                          customMartialArt: e.target.value,
+                        }))
+                      }
+                      placeholder="Hoặc tự nhập Bộ võ học / Cổ phổ riêng..."
+                      className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-stone-100 placeholder-stone-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-amber-400/60"
+                    />
+                  </div>
+                </div>
+
+                {/* 4. Cảnh giới & 5. Địa điểm mở màn */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-amber-200/90">
+                      4. Cảnh giới / Thực lực ban đầu
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {WUXIA_CACK_REALM_OPTIONS.map((opt) => {
+                        const active =
+                          !wuxiaConfig.customRealm.trim() &&
+                          wuxiaConfig.realmPreset === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() =>
+                              updateWuxiaConfig((prev) => ({
+                                ...prev,
+                                realmPreset: opt,
+                                customRealm: '',
+                              }))
+                            }
+                            className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ring-1 ring-inset ${
+                              active
+                                ? 'bg-amber-500/22 text-amber-100 ring-amber-400/65'
+                                : 'bg-black/30 text-stone-300 ring-white/10 hover:bg-white/5 hover:text-stone-100'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      value={wuxiaConfig.customRealm}
+                      onChange={(e) =>
+                        updateWuxiaConfig((prev) => ({
+                          ...prev,
+                          customRealm: e.target.value,
+                        }))
+                      }
+                      placeholder="Hoặc tự nhập Cảnh giới riêng..."
+                      className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-stone-100 placeholder-stone-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-amber-400/60"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-amber-200/90">
+                      5. Địa điểm mở màn
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {WUXIA_CACK_LOCATION_OPTIONS.map((opt) => {
+                        const active =
+                          !wuxiaConfig.customLocation.trim() &&
+                          wuxiaConfig.locationPreset === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() =>
+                              updateWuxiaConfig((prev) => ({
+                                ...prev,
+                                locationPreset: opt,
+                                customLocation: '',
+                              }))
+                            }
+                            className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ring-1 ring-inset ${
+                              active
+                                ? 'bg-amber-500/22 text-amber-100 ring-amber-400/65'
+                                : 'bg-black/30 text-stone-300 ring-white/10 hover:bg-white/5 hover:text-stone-100'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      value={wuxiaConfig.customLocation}
+                      onChange={(e) =>
+                        updateWuxiaConfig((prev) => ({
+                          ...prev,
+                          customLocation: e.target.value,
+                        }))
+                      }
+                      placeholder="Hoặc tự nhập Địa điểm mở màn (VD: Ác Nhân Cốc, Hắc Mộc Nhai, Bắc Kinh...)"
+                      className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-stone-100 placeholder-stone-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-amber-400/60"
+                    />
+                  </div>
+                </div>
+
+                {/* Live Sync Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-500/8 px-3 py-2 text-[11px] text-stone-200 ring-1 ring-inset ring-amber-400/25">
+                  <div className="min-w-0 leading-relaxed">
+                    <span className="font-semibold text-amber-200">
+                      Đồng bộ giang hồ:
+                    </span>{' '}
+                    {activeWuxia.origin} · {activeWuxia.realm} ·{' '}
+                    {activeWuxia.neigong} · {activeWuxia.martialArt} ·{' '}
+                    {activeWuxia.location}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEnableMartialSystem(true);
+                      onSyncGenreProseStyle?.({
+                        genre: 'ancient',
+                        enableMartialSystem: true,
+                      });
+                      setWorldName(buildWuxiaCackWorldName(wuxiaConfig));
+                      setSetting(buildWuxiaCackWorldSetting(wuxiaConfig));
+                      setRules(buildWuxiaCackWorldRules(wuxiaConfig));
+                      setAtmosphere(buildWuxiaCackAtmosphere(wuxiaConfig));
+                      setMcRole(buildWuxiaCackMcRole(wuxiaConfig));
+                      setMcDescription(buildWuxiaCackMcDescription(wuxiaConfig));
+                      setMcBackstory(buildWuxiaCackMcBackstory(wuxiaConfig));
+                      mcBackstoryTouchedRef.current = false;
+                      setOpeningScenario(
+                        buildWuxiaCackOpeningScenario(wuxiaConfig),
+                      );
+                    }}
+                    className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-lg bg-amber-500/20 px-2.5 text-[11px] font-semibold text-amber-100 ring-1 ring-inset ring-amber-400/35 transition-colors hover:bg-amber-500/30 whitespace-nowrap"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>Đồng bộ mở màn</span>
+                  </button>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  setOpenSections((prev) => ({ ...prev, lorebook: true }))
-                }
-                className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg bg-teal-500/18 px-2.5 text-[11px] font-semibold text-teal-100 ring-1 ring-inset ring-teal-400/40 transition-colors hover:bg-teal-500/28 whitespace-nowrap"
-              >
-                <BookMarked className="h-3.5 w-3.5" />
-                <span>Xem Lorebook</span>
-              </button>
-            </div>
-          )}
+            );
+          })()}
+
+          {/* Cấu Hình Nhanh · Tu Tiên / Huyền Huyễn (Thường) */}
+          {genre === 'xianxia' && (() => {
+            const activeXianxia = resolveXianxiaQuickValues(xianxiaConfig);
+            return (
+              <div className="mt-3 space-y-3.5 rounded-2xl bg-[#0b1b1a]/95 p-3.5 sm:p-4 text-xs ring-1 ring-inset ring-teal-400/35">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-teal-200 text-[13px]">
+                        Cấu Hình Nhanh · Tu Tiên / Huyền Huyễn
+                      </span>
+                      <span className="rounded bg-teal-500/18 px-1.5 py-0.5 text-[10px] font-semibold text-teal-200 ring-1 ring-inset ring-teal-400/30">
+                        {TU_TIEN_BUILTIN_LOREBOOK_META.entryCount} mục Lorebook · MVU Ngọc Giản
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-300/90">
+                      Tự kích hoạt Cửu Đại Cảnh Giới, Linh Căn, Thể Chất, Dị Hỏa, Đan Dược &amp; Bí Cảnh. Chọn nhanh hoặc tự nhập từng mục để đồng bộ thẳng vào Nhân vật chính và Mở màn.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenSections((prev) => ({ ...prev, lorebook: true }))
+                    }
+                    className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg bg-teal-500/18 px-2.5 text-[11px] font-semibold text-teal-100 ring-1 ring-inset ring-teal-400/40 transition-colors hover:bg-teal-500/28 whitespace-nowrap"
+                  >
+                    <BookMarked className="h-3.5 w-3.5" />
+                    <span>Xem Lorebook</span>
+                  </button>
+                </div>
+
+                {/* 1. Xuất thân */}
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-teal-200/90">
+                    1. Xuất thân
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {XIANXIA_QUICK_ORIGIN_OPTIONS.map((opt) => {
+                      const active =
+                        !xianxiaConfig.customOrigin.trim() &&
+                        xianxiaConfig.originPreset === opt;
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() =>
+                            updateXianxiaConfig((prev) => ({
+                              ...prev,
+                              originPreset: opt,
+                              customOrigin: '',
+                            }))
+                          }
+                          className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors ring-1 ring-inset ${
+                            active
+                              ? 'bg-teal-500/22 text-teal-100 ring-teal-400/65'
+                              : 'bg-black/30 text-slate-300 ring-white/10 hover:bg-white/5 hover:text-slate-100'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <input
+                    type="text"
+                    value={xianxiaConfig.customOrigin}
+                    onChange={(e) =>
+                      updateXianxiaConfig((prev) => ({
+                        ...prev,
+                        customOrigin: e.target.value,
+                      }))
+                    }
+                    placeholder="Hoặc tự nhập Xuất thân riêng (VD: Đệ tử Ma Đạo, Tạp dịch Dược Viên, Cổ Tiên đoạt xá...)"
+                    className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-teal-400/60"
+                  />
+                </div>
+
+                {/* 2. Linh Căn & 3. Thể Chất / Đạo Cốt */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-teal-200/90">
+                      2. Linh Căn
+                    </label>
+                    <select
+                      value={xianxiaConfig.spiritRootPreset}
+                      onChange={(e) =>
+                        updateXianxiaConfig((prev) => ({
+                          ...prev,
+                          spiritRootPreset: e.target.value,
+                          customSpiritRoot: '',
+                        }))
+                      }
+                      className="w-full rounded-lg bg-black/45 px-2.5 py-2 text-xs text-slate-100 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-teal-400/60"
+                    >
+                      {XIANXIA_QUICK_SPIRIT_ROOTS.map((root) => (
+                        <option key={root} value={root} className="bg-[#0e1b1a]">
+                          {root}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={xianxiaConfig.customSpiritRoot}
+                      onChange={(e) =>
+                        updateXianxiaConfig((prev) => ({
+                          ...prev,
+                          customSpiritRoot: e.target.value,
+                        }))
+                      }
+                      placeholder="Hoặc tự nhập Linh Căn riêng..."
+                      className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-teal-400/60"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-teal-200/90">
+                      3. Thể Chất / Đạo Cốt
+                    </label>
+                    <select
+                      value={xianxiaConfig.daoBodyPreset}
+                      onChange={(e) =>
+                        updateXianxiaConfig((prev) => ({
+                          ...prev,
+                          daoBodyPreset: e.target.value,
+                          customDaoBody: '',
+                        }))
+                      }
+                      className="w-full rounded-lg bg-black/45 px-2.5 py-2 text-xs text-slate-100 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-teal-400/60"
+                    >
+                      {XIANXIA_QUICK_DAO_BODIES.map((body) => (
+                        <option key={body} value={body} className="bg-[#0e1b1a]">
+                          {body}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={xianxiaConfig.customDaoBody}
+                      onChange={(e) =>
+                        updateXianxiaConfig((prev) => ({
+                          ...prev,
+                          customDaoBody: e.target.value,
+                        }))
+                      }
+                      placeholder="Hoặc tự nhập Thể Chất / Đạo Cốt riêng..."
+                      className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-teal-400/60"
+                    />
+                  </div>
+                </div>
+
+                {/* 4. Cảnh giới khởi đầu & 5. Bàn Tay Vàng / Kỳ ngộ */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-teal-200/90">
+                      4. Cảnh giới khởi đầu
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {XIANXIA_QUICK_REALM_OPTIONS.map((opt) => {
+                        const active =
+                          !xianxiaConfig.customRealm.trim() &&
+                          xianxiaConfig.realmPreset === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() =>
+                              updateXianxiaConfig((prev) => ({
+                                ...prev,
+                                realmPreset: opt,
+                                customRealm: '',
+                              }))
+                            }
+                            className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ring-1 ring-inset ${
+                              active
+                                ? 'bg-teal-500/22 text-teal-100 ring-teal-400/65'
+                                : 'bg-black/30 text-slate-300 ring-white/10 hover:bg-white/5 hover:text-slate-100'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      value={xianxiaConfig.customRealm}
+                      onChange={(e) =>
+                        updateXianxiaConfig((prev) => ({
+                          ...prev,
+                          customRealm: e.target.value,
+                        }))
+                      }
+                      placeholder="Hoặc tự nhập Cảnh giới (VD: Hóa Thần Sơ Kỳ, Phàm nhân chưa nhập đạo...)"
+                      className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-teal-400/60"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-teal-200/90">
+                      5. Bàn Tay Vàng / Kỳ ngộ (tùy chọn)
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {XIANXIA_QUICK_GOLDEN_FINGER_OPTIONS.map((opt) => {
+                        const active =
+                          !xianxiaConfig.customGoldenFinger.trim() &&
+                          xianxiaConfig.goldenFingerPreset === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() =>
+                              updateXianxiaConfig((prev) => ({
+                                ...prev,
+                                goldenFingerPreset: opt,
+                                customGoldenFinger: '',
+                              }))
+                            }
+                            className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ring-1 ring-inset ${
+                              active
+                                ? 'bg-teal-500/22 text-teal-100 ring-teal-400/65'
+                                : 'bg-black/30 text-slate-300 ring-white/10 hover:bg-white/5 hover:text-slate-100'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      value={xianxiaConfig.customGoldenFinger}
+                      onChange={(e) =>
+                        updateXianxiaConfig((prev) => ({
+                          ...prev,
+                          customGoldenFinger: e.target.value,
+                        }))
+                      }
+                      placeholder="Hoặc tự nhập Bàn Tay Vàng / Kỳ ngộ riêng..."
+                      className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-teal-400/60"
+                    />
+                  </div>
+                </div>
+
+                {/* Live Sync Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-teal-500/8 px-3 py-2 text-[11px] text-slate-200 ring-1 ring-inset ring-teal-400/25">
+                  <div className="min-w-0 leading-relaxed">
+                    <span className="font-semibold text-teal-200">
+                      Đồng bộ Tu Chân:
+                    </span>{' '}
+                    {activeXianxia.origin} · {activeXianxia.realm} ·{' '}
+                    {activeXianxia.spiritRoot} · {activeXianxia.daoBody} ·{' '}
+                    {activeXianxia.goldenFinger}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWorldName(buildXianxiaQuickWorldName(xianxiaConfig));
+                      setSetting(buildXianxiaQuickWorldSetting(xianxiaConfig));
+                      setRules(buildXianxiaQuickWorldRules(xianxiaConfig));
+                      setAtmosphere(buildXianxiaQuickAtmosphere());
+                      setMcRole(buildXianxiaQuickMcRole(xianxiaConfig));
+                      setMcDescription(
+                        buildXianxiaQuickMcDescription(xianxiaConfig),
+                      );
+                      setMcBackstory(
+                        buildXianxiaQuickMcBackstory(xianxiaConfig),
+                      );
+                      setMcPersonalRules(
+                        buildXianxiaQuickPersonalRules(xianxiaConfig),
+                      );
+                      mcBackstoryTouchedRef.current = false;
+                      mcPersonalRulesTouchedRef.current = false;
+                      setOpeningScenario(
+                        buildXianxiaQuickOpeningScenario(xianxiaConfig),
+                      );
+                    }}
+                    className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-lg bg-teal-500/20 px-2.5 text-[11px] font-semibold text-teal-100 ring-1 ring-inset ring-teal-400/35 transition-colors hover:bg-teal-500/30 whitespace-nowrap"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>Đồng bộ mở màn</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Built-in One Piece Lorebook + World Economic Journal MVU notice */}
           {genre === 'one_piece' && (
@@ -3037,29 +4459,308 @@ export function WorldSetupView({
             </div>
           )}
 
-          {/* Built-in HK Triad 80-90 Lorebook + Hong Kong Triad MVU notice */}
-          {genre === 'hong_kong' && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#1a1118]/85 px-3.5 py-2.5 text-xs ring-1 ring-inset ring-rose-400/30">
-              <div className="min-w-0">
-                <div className="font-semibold text-rose-200">
-                  Đã nhúng sẵn Lorebook Giang Hồ Hồng Kông 80–90 ({HK_TRIAD_BUILTIN_LOREBOOK_META.entryCount} mục) &amp; MVU Cổ Hoặc Tử
+          {/* Cấu Hình Nhanh · Giang Hồ Hồng Kông (80–90) */}
+          {genre === 'hong_kong' && (() => {
+            const activeHk = resolveHkTriadValues(hkTriadConfig);
+            return (
+              <div className="mt-3 space-y-3.5 rounded-2xl bg-[#1a1016]/95 p-3.5 sm:p-4 text-xs ring-1 ring-inset ring-rose-400/35">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-rose-200 text-[13px]">
+                        Cấu Hình Nhanh · Giang Hồ Hồng Kông (80–90)
+                      </span>
+                      <span className="rounded bg-rose-500/18 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200 ring-1 ring-inset ring-rose-400/30">
+                        {HK_TRIAD_BUILTIN_LOREBOOK_META.entryCount} mục Lorebook · MVU Cổ Hoặc Tử
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-300/90">
+                      Thiết lập nhanh Thời điểm, Bang phái, Vai vế, Địa bàn &amp; Tài lực ban đầu — tự đồng bộ vào Nhân vật chính, Bối cảnh và Lượt mở màn.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenSections((prev) => ({ ...prev, lorebook: true }))
+                    }
+                    className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg bg-rose-500/18 px-2.5 text-[11px] font-semibold text-rose-100 ring-1 ring-inset ring-rose-400/35 transition-colors hover:bg-rose-500/28 whitespace-nowrap"
+                  >
+                    <BookMarked className="h-3.5 w-3.5" />
+                    <span>Xem Lorebook</span>
+                  </button>
                 </div>
-                <div className="mt-0.5 text-[11px] leading-relaxed text-slate-300/90">
-                  Tự kích hoạt Hội Tam Hoàng (Tân Nghĩa An, 14K, Hòa Thắng Hòa, Thủy Phòng, Đại Quyển Bang), địa bàn HK–Ma Cao, vũ khí, xe cộ &amp; dàn mỹ nhân thập niên 80–90. Bạn vẫn có thể nhập thêm file JSON Lorebook riêng ở mục bên dưới.
+
+                {/* 1. Thời điểm & Bối cảnh */}
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-rose-200/90">
+                    1. Thời điểm &amp; Bối cảnh
+                  </label>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    {HK_TRIAD_ERA_PRESETS.map((era) => {
+                      const active =
+                        !hkTriadConfig.customEra.trim() &&
+                        hkTriadConfig.eraPresetId === era.id;
+                      return (
+                        <button
+                          key={era.id}
+                          type="button"
+                          onClick={() =>
+                            updateHkTriadConfig((prev) => ({
+                              ...prev,
+                              eraPresetId: era.id,
+                              customEra: '',
+                            }))
+                          }
+                          className={`rounded-xl px-2.5 py-2 text-left transition-colors ring-1 ring-inset ${
+                            active
+                              ? 'bg-rose-500/22 text-rose-100 ring-rose-400/70'
+                              : 'bg-black/30 text-slate-300 ring-white/10 hover:bg-white/5 hover:text-slate-100'
+                          }`}
+                        >
+                          <div className="text-[11px] font-semibold">
+                            {era.label}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <input
+                    type="text"
+                    value={hkTriadConfig.customEra}
+                    onChange={(e) =>
+                      updateHkTriadConfig((prev) => ({
+                        ...prev,
+                        customEra: e.target.value,
+                      }))
+                    }
+                    placeholder="Hoặc tự nhập Thời điểm & Bối cảnh (VD: Hồng Kông 1986 · Khủng hoảng chứng khoán, Đài Bắc – Ma Cao...)"
+                    className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-rose-400/60"
+                  />
+                </div>
+
+                {/* 2. Bang phái / Thế lực & 3. Vai vế / Xuất thân */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-rose-200/90">
+                      2. Bang phái / Thế lực
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {HK_TRIAD_FACTION_OPTIONS.map((opt) => {
+                        const active =
+                          !hkTriadConfig.customFaction.trim() &&
+                          hkTriadConfig.factionPreset === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() =>
+                              updateHkTriadConfig((prev) => ({
+                                ...prev,
+                                factionPreset: opt,
+                                customFaction: '',
+                              }))
+                            }
+                            className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ring-1 ring-inset ${
+                              active
+                                ? 'bg-rose-500/22 text-rose-100 ring-rose-400/65'
+                                : 'bg-black/30 text-slate-300 ring-white/10 hover:bg-white/5 hover:text-slate-100'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      value={hkTriadConfig.customFaction}
+                      onChange={(e) =>
+                        updateHkTriadConfig((prev) => ({
+                          ...prev,
+                          customFaction: e.target.value,
+                        }))
+                      }
+                      placeholder="Hoặc tự nhập Bang phái / Thế lực riêng..."
+                      className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-rose-400/60"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-rose-200/90">
+                      3. Vai vế / Xuất thân
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {HK_TRIAD_RANK_OPTIONS.map((opt) => {
+                        const active =
+                          !hkTriadConfig.customRank.trim() &&
+                          hkTriadConfig.rankPreset === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() =>
+                              updateHkTriadConfig((prev) => ({
+                                ...prev,
+                                rankPreset: opt,
+                                customRank: '',
+                              }))
+                            }
+                            className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ring-1 ring-inset ${
+                              active
+                                ? 'bg-rose-500/22 text-rose-100 ring-rose-400/65'
+                                : 'bg-black/30 text-slate-300 ring-white/10 hover:bg-white/5 hover:text-slate-100'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      value={hkTriadConfig.customRank}
+                      onChange={(e) =>
+                        updateHkTriadConfig((prev) => ({
+                          ...prev,
+                          customRank: e.target.value,
+                        }))
+                      }
+                      placeholder="Hoặc tự nhập Vai vế / Xuất thân riêng..."
+                      className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-rose-400/60"
+                    />
+                  </div>
+                </div>
+
+                {/* 4. Địa bàn khởi đầu & 5. Tài lực / Hậu thuẫn ban đầu */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-rose-200/90">
+                      4. Địa bàn khởi đầu
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {HK_TRIAD_DISTRICT_OPTIONS.map((opt) => {
+                        const active =
+                          !hkTriadConfig.customDistrict.trim() &&
+                          hkTriadConfig.districtPreset === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() =>
+                              updateHkTriadConfig((prev) => ({
+                                ...prev,
+                                districtPreset: opt,
+                                customDistrict: '',
+                              }))
+                            }
+                            className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ring-1 ring-inset ${
+                              active
+                                ? 'bg-rose-500/22 text-rose-100 ring-rose-400/65'
+                                : 'bg-black/30 text-slate-300 ring-white/10 hover:bg-white/5 hover:text-slate-100'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      value={hkTriadConfig.customDistrict}
+                      onChange={(e) =>
+                        updateHkTriadConfig((prev) => ({
+                          ...prev,
+                          customDistrict: e.target.value,
+                        }))
+                      }
+                      placeholder="Hoặc tự nhập Địa bàn (VD: Du Ma Địa, Loan Tử, Thâm Thủy Bộ...)"
+                      className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-rose-400/60"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-rose-200/90">
+                      5. Tài lực / Hậu thuẫn ban đầu
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {HK_TRIAD_RESOURCE_OPTIONS.map((opt) => {
+                        const active =
+                          !hkTriadConfig.customResources.trim() &&
+                          hkTriadConfig.resourcesPreset === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() =>
+                              updateHkTriadConfig((prev) => ({
+                                ...prev,
+                                resourcesPreset: opt,
+                                customResources: '',
+                              }))
+                            }
+                            className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ring-1 ring-inset ${
+                              active
+                                ? 'bg-rose-500/22 text-rose-100 ring-rose-400/65'
+                                : 'bg-black/30 text-slate-300 ring-white/10 hover:bg-white/5 hover:text-slate-100'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      value={hkTriadConfig.customResources}
+                      onChange={(e) =>
+                        updateHkTriadConfig((prev) => ({
+                          ...prev,
+                          customResources: e.target.value,
+                        }))
+                      }
+                      placeholder="Hoặc tự nhập Tiền vốn HK$, xe, anh em thân tín, địa bàn nhỏ..."
+                      className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-rose-400/60"
+                    />
+                  </div>
+                </div>
+
+                {/* Live Sync Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-rose-500/8 px-3 py-2 text-[11px] text-slate-200 ring-1 ring-inset ring-rose-400/25">
+                  <div className="min-w-0 leading-relaxed">
+                    <span className="font-semibold text-rose-200">
+                      Đồng bộ giang hồ:
+                    </span>{' '}
+                    {activeHk.era.label} · {activeHk.faction} · {activeHk.rank}{' '}
+                    · {activeHk.district} · {activeHk.resources}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWorldName(buildHkTriadWorldName(hkTriadConfig));
+                      setSetting(buildHkTriadWorldSetting(hkTriadConfig));
+                      setRules(buildHkTriadWorldRules(hkTriadConfig));
+                      setAtmosphere(buildHkTriadAtmosphere(hkTriadConfig));
+                      setMcRole(buildHkTriadMcRole(hkTriadConfig));
+                      setMcDescription(
+                        buildHkTriadMcDescription(hkTriadConfig),
+                      );
+                      setMcBackstory(buildHkTriadMcBackstory(hkTriadConfig));
+                      mcBackstoryTouchedRef.current = false;
+                      setClockYear(activeHk.era.year);
+                      setEraLabel(activeHk.era.eraLabel);
+                      setOpeningScenario(
+                        buildHkTriadOpeningScenario(hkTriadConfig),
+                      );
+                    }}
+                    className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-lg bg-rose-500/20 px-2.5 text-[11px] font-semibold text-rose-100 ring-1 ring-inset ring-rose-400/35 transition-colors hover:bg-rose-500/30 whitespace-nowrap"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>Đồng bộ mở màn</span>
+                  </button>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  setOpenSections((prev) => ({ ...prev, lorebook: true }))
-                }
-                className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg bg-rose-500/18 px-2.5 text-[11px] font-semibold text-rose-100 ring-1 ring-inset ring-rose-400/35 transition-colors hover:bg-rose-500/28 whitespace-nowrap"
-              >
-                <BookMarked className="h-3.5 w-3.5" />
-                <span>Xem Lorebook</span>
-              </button>
-            </div>
-          )}
+            );
+          })()}
 
           {/* Built-in LoL Esports 2026 Lorebook (Player & Head Coach) notice */}
           {genre === 'esports' && (
