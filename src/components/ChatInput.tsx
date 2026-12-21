@@ -399,7 +399,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, ChatInputProps>(
 
     return (
       <div
-        className={`${storyPanelSurfaceClass} [backdrop-filter:none] [-webkit-backdrop-filter:none] [transform:translateZ(0)] [contain:layout_style] space-y-3 rounded-[22px] p-3.5 sm:p-4.5`}
+        className={`${storyPanelSurfaceClass} [backdrop-filter:none] [-webkit-backdrop-filter:none] [transform:translateZ(0)] [contain:layout_style] space-y-3 rounded-[22px] p-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:p-4.5`}
       >
         {/* Composer Header Row */}
         <div className="flex items-center justify-between gap-2.5">
@@ -648,7 +648,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, ChatInputProps>(
             }}
             placeholder="Nhập hành động hoặc lời thoại..."
             rows={2}
-            className="block h-[66px] w-full resize-none overflow-y-auto bg-transparent px-3.5 pt-2.5 pb-2 text-[15px] leading-relaxed text-slate-100 placeholder:text-slate-400/65 focus:outline-none sm:text-sm"
+            className="block h-[66px] w-full resize-none overflow-y-auto overscroll-contain bg-transparent px-3.5 pt-2.5 pb-2 text-[16px] leading-relaxed text-slate-100 placeholder:text-slate-400/65 focus:outline-none [touch-action:pan-y] sm:text-sm"
           />
 
           {pendingImages.length > 0 && (
@@ -880,7 +880,7 @@ const ChatInputInner = forwardRef<ChatInputHandle, ChatInputProps>(
                     ? `Chú thích ngắn cho loạt ${pendingImages.length} ảnh để NPC chú ý (tùy chọn)...`
                     : 'Chú thích ngắn để NPC chú ý chi tiết ảnh (tùy chọn)...'
                 }
-                className="w-full rounded-lg border border-white/[0.10] bg-[#0c1423] px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-400/70 focus:border-sky-400/70 focus:outline-none focus:ring-2 focus:ring-sky-400/20"
+                className="w-full rounded-lg border border-white/[0.10] bg-[#0c1423] px-2.5 py-1.5 text-[16px] text-slate-100 placeholder:text-slate-400/70 focus:border-sky-400/70 focus:outline-none focus:ring-2 focus:ring-sky-400/20 sm:text-xs"
               />
             </div>
           )}

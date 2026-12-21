@@ -25,6 +25,7 @@ import {
   getSillyTavernRegexVersion,
   hasActiveLkpDisplayRegexRules,
   hasLkpHtmlMarkup,
+  sanitizeMalformedLkFxTags,
   subscribeSillyTavernRegexRules,
   type KinhGioiSkinId,
 } from '../utils/sillyTavernPreset';
@@ -130,8 +131,18 @@ function renderWithHighlights(
   return parts;
 }
 
+const STRAY_INLINE_HTML_TAG_RE =
+  /<\/?(?:span|lk_fx|lk_ruby|em|strong|b|i|u|s|mark|small|sub|sup|ruby|rt|rp|br)\b[^>]*>/gi;
+
+function stripStrayInlineHtmlTags(text: string): string {
+  if (!text || !text.includes('<')) return text;
+  return text.replace(STRAY_INLINE_HTML_TAG_RE, '');
+}
+
 /**
- * Renders inline Markdown (**bold**, *italic*) + quoted dialogue ("...", “...”, ‘...’).
+ * Renders inline Markdown (**bold**, *italic*), Kính Giới inline spans (`<span class="lkp-dlg">`,
+ * `<span class="lkp-fx">`, valid short `<lk_fx>`), `<lk_ruby>`, and quoted dialogue ("...", “...”, ‘...’).
+ * Strips any stray/unclosed inline HTML tags so raw HTML never leaks onto the screen.
  */
 function renderStyledRuns(
   segment: string,
@@ -139,26 +150,49 @@ function renderStyledRuns(
   softenTrailing = false,
   baseTextClass = 'text-[#e8eff8]',
 ): React.ReactNode[] {
+  let cleanSegment = sanitizeMalformedLkFxTags(segment);
+  if (cleanSegment.includes('&lt;')) {
+    cleanSegment = cleanSegment.replace(
+      /&lt;span\b(?:(?!&gt;).)*?\bclass=(?:&quot;([a-zA-Z0-9_\s-]+)&quot;|&#0*39;([a-zA-Z0-9_\s-]+)&#0*39;|&#x0*27;([a-zA-Z0-9_\s-]+)&#x0*27;)(?:(?!&gt;).)*?&gt;((?:(?!&lt;\/?span\b)[\s\S])*?)&lt;\/span\s*&gt;/gi,
+      (
+        full,
+        clsDq?: string,
+        clsSq?: string,
+        clsHex?: string,
+        inner?: string,
+      ) => {
+        const cls = (clsDq ?? clsSq ?? clsHex ?? '').trim();
+        if (!cls || !/\blkp-[a-z0-9_-]+\b/i.test(cls)) return full;
+        return `<span class="${cls}">${inner ?? ''}</span>`;
+      },
+    );
+  }
+
   const tokenRe =
-    /(<lk_ruby\b[^>]*>[^<\n]*<\/lk_ruby\s*>|"[^"\n]+"|“[^”\n]+”|‘[^’\n]+’|\*\*[^*\n]+\*\*|\*(?!\s)[^*\n]+?(?<!\s)\*)/gi;
+    /(<lk_ruby\b[^>]*>[^<\n]*<\/lk_ruby\s*>|<lk_fx\b[^>]*>[^<\n]{1,200}<\/lk_fx\s*>|<span\b[^>]*class=(?:"[^"]*\blkp-dlg\b[^"]*"|'[^']*\blkp-dlg\b[^']*')[^>]*>[^<\n]*<\/span\s*>|<span\b[^>]*class=(?:"[^"]*\blkp-fx\b[^"]*"|'[^']*\blkp-fx\b[^']*')[^>]*>[^<\n]*<\/span\s*>|<(?:strong|b)\b[^>]*>[^<\n]*<\/(?:strong|b)\s*>|<(?:em|i)\b[^>]*>[^<\n]*<\/(?:em|i)\s*>|"[^"\n]+"|“[^”\n]+”|‘[^’\n]+’|\*\*[^*\n]+\*\*|\*(?!\s)[^*\n]+?(?<!\s)\*)/gi;
   const nodes: React.ReactNode[] = [];
   let lastIdx = 0;
   let match: RegExpExecArray | null;
   let keyIdx = 0;
 
-  while ((match = tokenRe.exec(segment)) !== null) {
+  while ((match = tokenRe.exec(cleanSegment)) !== null) {
     if (match.index > lastIdx) {
-      nodes.push(
-        <React.Fragment key={`a-${keyIdx}`}>
-          {renderWithHighlights(
-            segment.slice(lastIdx, match.index),
-            highlightQuery,
-            baseTextClass,
-            `a-${keyIdx}`,
-          )}
-        </React.Fragment>,
+      const plainBefore = stripStrayInlineHtmlTags(
+        cleanSegment.slice(lastIdx, match.index),
       );
-      keyIdx++;
+      if (plainBefore) {
+        nodes.push(
+          <React.Fragment key={`a-${keyIdx}`}>
+            {renderWithHighlights(
+              plainBefore,
+              highlightQuery,
+              baseTextClass,
+              `a-${keyIdx}`,
+            )}
+          </React.Fragment>,
+        );
+        keyIdx++;
+      }
     }
     const tok = match[0];
     if (/^<lk_ruby\b/i.test(tok)) {
@@ -190,6 +224,70 @@ function renderStyledRuns(
             ),
           );
         }
+      }
+    } else if (/^<span\b[^>]*\blkp-dlg\b/i.test(tok)) {
+      const innerText = tok.replace(/^<span\b[^>]*>|<\/span\s*>$/gi, '');
+      if (innerText) {
+        nodes.push(
+          <span key={`dlg-${keyIdx}`} className="lkp-dlg font-medium text-emerald-300">
+            {renderWithHighlights(
+              innerText,
+              highlightQuery,
+              'font-medium text-emerald-300',
+              `dlg-${keyIdx}`,
+            )}
+          </span>,
+        );
+      }
+    } else if (/^<(?:lk_fx\b|span\b[^>]*\blkp-fx\b)/i.test(tok)) {
+      const innerText = tok
+        .replace(/^<(?:lk_fx|span)\b[^>]*>|<\/(?:lk_fx|span)\s*>$/gi, '')
+        .trim();
+      if (innerText) {
+        nodes.push(
+          <span key={`fx-${keyIdx}`} className="lkp-fx font-semibold text-amber-200">
+            {renderWithHighlights(
+              innerText,
+              highlightQuery,
+              'font-semibold text-amber-200',
+              `fx-${keyIdx}`,
+            )}
+          </span>,
+        );
+      }
+    } else if (/^<(?:strong|b)\b/i.test(tok)) {
+      const innerText = tok.replace(
+        /^<(?:strong|b)\b[^>]*>|<\/(?:strong|b)\s*>$/gi,
+        '',
+      );
+      if (innerText) {
+        nodes.push(
+          <React.Fragment key={`sb-${keyIdx}`}>
+            {renderWithHighlights(
+              innerText,
+              highlightQuery,
+              'font-semibold text-slate-100',
+              `sb-${keyIdx}`,
+            )}
+          </React.Fragment>,
+        );
+      }
+    } else if (/^<(?:em|i)\b/i.test(tok)) {
+      const innerText = tok.replace(
+        /^<(?:em|i)\b[^>]*>|<\/(?:em|i)\s*>$/gi,
+        '',
+      );
+      if (innerText) {
+        nodes.push(
+          <React.Fragment key={`se-${keyIdx}`}>
+            {renderWithHighlights(
+              innerText,
+              highlightQuery,
+              'italic text-sky-200/90',
+              `se-${keyIdx}`,
+            )}
+          </React.Fragment>,
+        );
       }
     } else if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
       nodes.push(
@@ -229,8 +327,9 @@ function renderStyledRuns(
     lastIdx = tokenRe.lastIndex;
   }
 
-  if (lastIdx < segment.length) {
-    const rest = segment.slice(lastIdx);
+  if (lastIdx < cleanSegment.length) {
+    const rest = stripStrayInlineHtmlTags(cleanSegment.slice(lastIdx));
+    if (!rest) return nodes;
     if (softenTrailing && !highlightQuery && rest.length > 4) {
       const tipLen = Math.min(6, rest.length);
       const midLen = Math.min(8, Math.max(0, rest.length - tipLen));
@@ -350,6 +449,7 @@ const LK_PROSE_CONTROL_OR_INLINE_TAGS: ReadonlySet<string> = new Set([
   'lk_cot',
   'lk_review',
   'lk_ruby',
+  'lk_fx',
   'lk_beat',
   'lk_wc',
 ]);
@@ -661,8 +761,10 @@ function parseProseBlocks(
   const unfencedInput = stripResidualFenceWrappers(hudSafeInput, isStreaming);
   const fateCleanInput = showRawTags
     ? unfencedInput
-    : preprocessFateUiAndTripleColons(
-        sanitizeFateUiSpeakerTokens(unfencedInput, { isStreaming }),
+    : sanitizeMalformedLkFxTags(
+        preprocessFateUiAndTripleColons(
+          sanitizeFateUiSpeakerTokens(unfencedInput, { isStreaming }),
+        ),
       );
   let normalizedInput = fateCleanInput
     .replace(

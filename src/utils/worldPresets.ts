@@ -17,7 +17,12 @@ export interface WorldRulePresetDefinition {
 export const SLOW_CULTIVATION_PRESET_ID: WorldRulePresetId = 'slow_cultivation';
 
 export const SLOW_CULTIVATION_DEFAULT_GENRES: ReadonlySet<WorldGenreId> =
-  new Set<WorldGenreId>(['xianxia', 'huang_tian_hou_thu', 'xuanhuan']);
+  new Set<WorldGenreId>([
+    'xianxia',
+    'huang_tian_hou_thu',
+    'xuanhuan',
+    'immortal_court' as WorldGenreId,
+  ]);
 
 export const SLOW_CULTIVATION_RULE_LINES: string[] = [
   'Nhịp điệu ưu tiên sự tĩnh lặng, tích lũy, tu luyện, khảo cứu công pháp, quản lý tài nguyên và sinh hoạt thường nhật của tu sĩ; không liên tục tạo ra khiêu khích, tranh chấp, cướp đoạt hay giao chiến.',
@@ -1134,6 +1139,66 @@ export const WORLD_GENRE_PRESETS: WorldGenrePreset[] = [
       ],
       openingScenario:
         'Giờ Mão tiết Xuân Phân tại Đông Hoang, sương sớm còn đọng trắng xóa trên những luống linh thảo ngoại môn Thanh Vân Tông. Tiếng chuông triệu tập từ đỉnh chính chợt vang ba hồi dài báo hiệu kỳ thí luyện và phân phát linh thạch mới, đúng lúc một vệt sáng lam nhạt lóe lên trong thức hải.',
+    },
+  },
+  {
+    id: 'immortal_court' as WorldGenreId,
+    label: 'Triều Đình Tu Tiên · Hoàng Triều · Tiên Triều · Đế Triều',
+    shortDesc:
+      'Vận triều quyền mưu, Khí Vận Quốc Gia, Long Mạch, Hộ Quốc Đại Trận, Bách Quan · Trấn Ma Ti & Linh Căn – Đạo Cốt',
+    usesEraLabel: true,
+    timeHint:
+      'Gợi ý niên hiệu Hoàng Triều / Tiên Triều · tiết khí · giờ canh triều hội',
+    defaultClock: {
+      year: 1286,
+      month: 2,
+      day: 16,
+      hour: 5,
+      minute: 30,
+      eraLabel: 'Thiên Khải năm thứ 18 · Tiết Kinh Trập · Giờ Mão Triều Hội',
+    },
+    defaultDramaLevel: 'balanced',
+    placeholders: {
+      worldName: 'VD: Đại Thương Hoàng Triều — Triều Đình Tu Tiên',
+      setting:
+        'VD: Hoàng Triều / Tiên Triều lấy Long Mạch và Nhân Đạo Khí Vận làm gốc, Hộ Quốc Đại Trận che chở kinh thành; trong triều có Bách Quan, Nội Các, Quốc Sư, Trấn Ma Ti, Thiên Giám Đài, Quân Đoàn Tu Sĩ; ngoài triều là chư đại Tông Môn và Cổ Thế Gia...',
+      rules:
+        'VD: Phân cấp Vương Triều → Hoàng Triều → Tiên Triều → Đế Triều; đồng bộ Khí Vận Quốc Gia, Long Mạch, Cửu Đại Cảnh Giới, Linh Căn – Đạo Cốt; ưu tiên tuyệt đối nhân vật/thế lực từ Lorebook người chơi nạp vào, không spam tên rập khuôn.',
+      atmosphere:
+        'VD: Cổ phong uy nghiêm, tiên khí hòa lẫn long khí triều đường, quyền mưu thâm trầm và chính kịch tu đạo',
+      eraLabel: 'VD: Thiên Khải năm thứ 18 · Thần Đô · Giờ Mão Triều Hội',
+      mcRole:
+        'VD: Lục Hoàng Tử thất sủng / Tân khoa Trạng nguyên / Thế tử Vương phủ / Bách Hộ Trấn Ma Ti / Đặc sứ Tông môn',
+      mcDesc:
+        'VD: Xuất thân, quan hàm, cảnh giới, Linh Căn và Đạo Cốt / Thể Chất được đồng bộ trực tiếp vào bảng MVU Triều Đình Tu Tiên.',
+      openingScenario:
+        'VD: Giờ Mão sáng sớm tại kinh đô, tiếng chuông triều hội ngân dài xuyên qua màn sương linh khí khi hư ảnh Long Mạch và ánh kim Hộ Quốc Đại Trận hiện lên phía trên hoàng thành...',
+    },
+    quickIdeas: [
+      'Lục Hoàng Tử thất sủng mang Chân Long Đạo Cốt âm thầm tụ khí vận đoạt đích tại Hoàng Triều',
+      'Tân khoa Trạng nguyên bước vào Nội Các và Trấn Ma Ti, phá giải bí án trộm Long Mạch kinh thành',
+      'Đệ tử đại tông môn phụng mệnh nhập triều Tiên Triều làm Khách Khanh, giằng co giữa tiên môn và hoàng quyền',
+    ],
+    starterTemplate: {
+      worldName: 'Đại Thương Hoàng Triều — Triều Đình Tu Tiên',
+      setting:
+        'Đại Thương Hoàng Triều đóng đô tại Thần Đô Lạc Kinh, vận hành theo chế độ Vận Triều Tu Tiên: lấy Địa Giai Kim Long Mạch và Nhân Đạo Khí Vận làm gốc, Hộ Quốc Đại Trận bao phủ cửu trọng hoàng thành. Trong triều thiết lập Bách Quan, Nội Các, Quốc Sư, Trấn Ma Ti, Thiên Giám Đài và các Quân Đoàn Tu Sĩ; ngoài triều là chư đại Tông Môn, Cổ Thế Gia và biên ải yêu ma luôn dòm ngó.',
+      rules:
+        'Bám sát Từ điển Triều Đình Tu Tiên tích hợp sẵn: thang tiến hóa Vương Triều → Hoàng Triều → Tiên Triều → Đế Triều, cơ chế Khí Vận Quốc Gia – Long Mạch – Hộ Quốc Đại Trận, Cửu Đại Cảnh Giới kèm Thọ Nguyên, Linh Căn và Đạo Cốt / Thể Chất. Ưu tiên tuyệt đối nhân vật & thế lực trong Lorebook người chơi nạp vào; tuyệt đối không spam tên NPC rập khuôn.',
+      atmosphere:
+        'Cổ phong uy nghiêm, tiên khí hòa lẫn long khí triều đường, quyền mưu sâu sắc và chính kịch tu đạo',
+      dramaLevel: 'balanced',
+      mc: {
+        name: 'Tạ Vân Tịch',
+        pronoun: 'ta',
+        role: 'Lục Hoàng Tử (Thất sủng, chờ cơ hội lập công)',
+        description:
+          'Quốc độ: Đại Thương Hoàng Triều (Hoàng Triều) · Xuất thân: Hoàng tử thất sủng · Quan hàm: Lục Hoàng Tử · Cảnh giới: Luyện Khí Tầng 7 (Hậu Kỳ) · Linh căn: Song Linh Căn (Chân Linh Căn · Thượng Phẩm) · Đạo cốt: Chân Long Đạo Cốt (Cộng hưởng Long Mạch & Khí Vận) · Thọ nguyên: 21 / 130 năm',
+        absentAtStart: false,
+      },
+      npcs: [],
+      openingScenario:
+        'Giờ Mão sáng sớm tại Thần Đô Lạc Kinh, kinh đô của Đại Thương Hoàng Triều (Hoàng Triều). Tiếng chuông triều hội ngân dài xuyên qua màn sương linh khí, phía trên hoàng thành mơ hồ hiện ra hư ảnh Long Mạch và ánh kim của Hộ Quốc Đại Trận. Mang xuất thân Hoàng tử thất sủng, hiện giữ thân phận Lục Hoàng Tử với tu vi Luyện Khí Tầng 7 (Hậu Kỳ), bạn vừa nhận thánh chỉ điều chuyển trước kỳ Triều Hội lớn giữa lúc Bách Quan, Nội Các, Trấn Ma Ti và các đại Tông Môn đều đang âm thầm dò xét động tĩnh.',
     },
   },
   {

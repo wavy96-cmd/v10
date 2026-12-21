@@ -123,6 +123,34 @@ import {
   TU_TIEN_BUILTIN_LOREBOOK_META,
 } from '../data/tuTienBuiltInLorebook';
 import {
+  buildImmortalCourtAtmosphere,
+  buildImmortalCourtMcBackstory,
+  buildImmortalCourtMcDescription,
+  buildImmortalCourtMcRole,
+  buildImmortalCourtOpeningScenario,
+  buildImmortalCourtWorldName,
+  buildImmortalCourtWorldRules,
+  buildImmortalCourtWorldSetting,
+  DEFAULT_IMMORTAL_COURT_QUICK_CONFIG,
+  getImmortalCourtBuiltInLorebookEntries,
+  IMMORTAL_COURT_BUILTIN_LOREBOOK_META,
+  IMMORTAL_COURT_DAO_BODIES,
+  IMMORTAL_COURT_DYNASTY_TIERS,
+  IMMORTAL_COURT_GENRE_ID,
+  IMMORTAL_COURT_ORIGINS,
+  IMMORTAL_COURT_SPIRIT_ROOTS,
+  IMMORTAL_COURT_STARTING_REALMS,
+  isDefaultImmortalCourtOpeningText,
+  mergeWithImmortalCourtBuiltInLorebook,
+  resolveImmortalCourtDaoBody,
+  resolveImmortalCourtDynastyTier,
+  resolveImmortalCourtOrigin,
+  resolveImmortalCourtRealmMeta,
+  resolveImmortalCourtSpiritRoot,
+  stripImmortalCourtBuiltInLorebook,
+  type ImmortalCourtQuickConfig,
+} from '../data/immortalCourtBuiltInLorebook';
+import {
   getPokemonBuiltInLorebookEntries,
   mergeWithPokemonBuiltInLorebook,
   stripPokemonBuiltInLorebook,
@@ -736,6 +764,12 @@ export function WorldSetupView({
       normalizeHunterJjkWorldProfile(resolveHunterJjkProfile(state.world)),
     );
 
+  // Dedicated Triều Đình Tu Tiên (immortal_court) Quick Setup Profile
+  const [immortalCourtConfig, setImmortalCourtConfig] =
+    useState<ImmortalCourtQuickConfig>(() => ({
+      ...DEFAULT_IMMORTAL_COURT_QUICK_CONFIG,
+    }));
+
   // World Lorebook entries (keyword-activated / SillyTavern compatible)
   const [lorebookEntries, setLorebookEntries] = useState<WorldLorebookEntry[]>(
     () =>
@@ -743,6 +777,10 @@ export function WorldSetupView({
         ? getOnePieceBuiltInLorebookEntries()
         : initialGenre === 'xianxia'
           ? getTuTienBuiltInLorebookEntries()
+          : initialGenre === IMMORTAL_COURT_GENRE_ID
+            ? getImmortalCourtBuiltInLorebookEntries(
+                DEFAULT_IMMORTAL_COURT_QUICK_CONFIG,
+              )
           : initialGenre === 'pokemon'
             ? getPokemonBuiltInLorebookEntries()
             : initialGenre === 'hong_kong'
@@ -819,6 +857,61 @@ export function WorldSetupView({
       mergeWithTycoonCashbackBuiltInLorebook(prev, tycoonCashbackProfile),
     );
   }, [genre, tycoonCashbackProfile]);
+
+  useEffect(() => {
+    if (genre !== IMMORTAL_COURT_GENRE_ID) return;
+    setLorebookEntries((prev) =>
+      mergeWithImmortalCourtBuiltInLorebook(prev, immortalCourtConfig),
+    );
+  }, [genre, immortalCourtConfig]);
+
+  const updateImmortalCourtConfig = (
+    updater: (prev: ImmortalCourtQuickConfig) => ImmortalCourtQuickConfig,
+  ) => {
+    setImmortalCourtConfig((prev) => {
+      const next = updater(prev);
+
+      const prevWorldName = buildImmortalCourtWorldName(prev);
+      if (!worldName.trim() || worldName.trim() === prevWorldName) {
+        setWorldName(buildImmortalCourtWorldName(next));
+      }
+
+      const prevSetting = buildImmortalCourtWorldSetting(prev);
+      if (!setting.trim() || setting.trim() === prevSetting) {
+        setSetting(buildImmortalCourtWorldSetting(next));
+      }
+
+      const prevRules = buildImmortalCourtWorldRules(prev);
+      if (!rules.trim() || rules.trim() === prevRules) {
+        setRules(buildImmortalCourtWorldRules(next));
+      }
+
+      const prevAtmosphere = buildImmortalCourtAtmosphere(prev);
+      if (!atmosphere.trim() || atmosphere.trim() === prevAtmosphere) {
+        setAtmosphere(buildImmortalCourtAtmosphere(next));
+      }
+
+      const prevRole = buildImmortalCourtMcRole(prev);
+      if (!mcRole.trim() || mcRole.trim() === prevRole) {
+        setMcRole(buildImmortalCourtMcRole(next));
+      }
+
+      const prevDesc = buildImmortalCourtMcDescription(prev);
+      if (!mcDescription.trim() || mcDescription.trim() === prevDesc) {
+        setMcDescription(buildImmortalCourtMcDescription(next));
+      }
+
+      if (!mcBackstoryTouchedRef.current) {
+        setMcBackstory(buildImmortalCourtMcBackstory(next));
+      }
+
+      if (isDefaultImmortalCourtOpeningText(openingScenario, prev)) {
+        setOpeningScenario(buildImmortalCourtOpeningScenario(next));
+      }
+
+      return next;
+    });
+  };
 
   // Opening scenario & launch mode
   const [openingScenario, setOpeningScenario] = useState('');
@@ -1018,7 +1111,8 @@ export function WorldSetupView({
       enableMartialSystem: nextMartial,
     });
     const stripOtherBuiltIns = (entries: WorldLorebookEntry[]) =>
-      stripTycoonCashbackBuiltInLorebook(
+      stripImmortalCourtBuiltInLorebook(
+        stripTycoonCashbackBuiltInLorebook(
         stripKairoStudioBuiltInLorebook(
           stripXianxiaVrmmoBuiltInLorebook(
             stripEidolonVrmmoBuiltInLorebook(
@@ -1064,6 +1158,7 @@ export function WorldSetupView({
             ),
           ),
         ),
+        ),
       );
     if (nextGenre === 'one_piece') {
       setLorebookEntries((prev) =>
@@ -1072,6 +1167,13 @@ export function WorldSetupView({
     } else if (nextGenre === 'xianxia') {
       setLorebookEntries((prev) =>
         mergeWithTuTienBuiltInLorebook(stripOtherBuiltIns(prev)),
+      );
+    } else if (nextGenre === IMMORTAL_COURT_GENRE_ID) {
+      setLorebookEntries((prev) =>
+        mergeWithImmortalCourtBuiltInLorebook(
+          stripOtherBuiltIns(prev),
+          immortalCourtConfig,
+        ),
       );
     } else if (nextGenre === 'pokemon') {
       setLorebookEntries((prev) =>
@@ -1179,12 +1281,16 @@ export function WorldSetupView({
     setMcRole(
       nextGenre === 'tycoon_cashback'
         ? buildTycoonCashbackMcRole(tycoonCashbackProfile)
-        : tpl.mc.role,
+        : nextGenre === IMMORTAL_COURT_GENRE_ID
+          ? buildImmortalCourtMcRole(immortalCourtConfig)
+          : tpl.mc.role,
     );
     setMcDescription(
       nextGenre === 'tycoon_cashback'
         ? buildTycoonCashbackMcDescription(tycoonCashbackProfile)
-        : tpl.mc.description,
+        : nextGenre === IMMORTAL_COURT_GENRE_ID
+          ? buildImmortalCourtMcDescription(immortalCourtConfig)
+          : tpl.mc.description,
     );
     setMcAbsentAtStart(tpl.mc.absentAtStart);
     setMcGender(nextGenre === 'tycoon_cashback' ? 'Nam' : '');
@@ -1201,7 +1307,9 @@ export function WorldSetupView({
     setMcBackstory(
       nextGenre === 'tycoon_cashback'
         ? buildTycoonCashbackMcBackstory(tycoonCashbackProfile)
-        : '',
+        : nextGenre === IMMORTAL_COURT_GENRE_ID
+          ? buildImmortalCourtMcBackstory(immortalCourtConfig)
+          : '',
     );
     setMcInitialRelationships('');
     setMcAvatarData('');
@@ -1213,7 +1321,9 @@ export function WorldSetupView({
     setOpeningScenario(
       nextGenre === 'tycoon_cashback'
         ? buildTycoonCashbackOpeningScenario(tycoonCashbackProfile)
-        : tpl.openingScenario,
+        : nextGenre === IMMORTAL_COURT_GENRE_ID
+          ? buildImmortalCourtOpeningScenario(immortalCourtConfig)
+          : tpl.openingScenario,
     );
 
     if (nextGenre === 'tycoon_cashback') {
@@ -1221,6 +1331,12 @@ export function WorldSetupView({
       setSetting(buildTycoonCashbackWorldSetting(tycoonCashbackProfile));
       setRules(buildTycoonCashbackWorldRules(tycoonCashbackProfile));
       setAtmosphere(buildTycoonCashbackAtmosphere(tycoonCashbackProfile));
+      setNpcs([]);
+    } else if (nextGenre === IMMORTAL_COURT_GENRE_ID) {
+      setWorldName(buildImmortalCourtWorldName(immortalCourtConfig));
+      setSetting(buildImmortalCourtWorldSetting(immortalCourtConfig));
+      setRules(buildImmortalCourtWorldRules(immortalCourtConfig));
+      setAtmosphere(buildImmortalCourtAtmosphere(immortalCourtConfig));
       setNpcs([]);
     } else if (genreChanged) {
       setWorldName('');
@@ -1276,21 +1392,31 @@ export function WorldSetupView({
 
   const handleApplyStarterTemplate = () => {
     const tpl = currentPreset.starterTemplate;
-    setWorldName(tpl.worldName);
+    setWorldName(
+      genre === IMMORTAL_COURT_GENRE_ID
+        ? buildImmortalCourtWorldName(immortalCourtConfig)
+        : tpl.worldName,
+    );
     setSetting(
       genre === 'tycoon_cashback'
         ? buildTycoonCashbackWorldSetting(tycoonCashbackProfile)
-        : tpl.setting,
+        : genre === IMMORTAL_COURT_GENRE_ID
+          ? buildImmortalCourtWorldSetting(immortalCourtConfig)
+          : tpl.setting,
     );
     setRules(
       genre === 'tycoon_cashback'
         ? buildTycoonCashbackWorldRules(tycoonCashbackProfile)
-        : tpl.rules,
+        : genre === IMMORTAL_COURT_GENRE_ID
+          ? buildImmortalCourtWorldRules(immortalCourtConfig)
+          : tpl.rules,
     );
     setAtmosphere(
       genre === 'tycoon_cashback'
         ? buildTycoonCashbackAtmosphere(tycoonCashbackProfile)
-        : tpl.atmosphere,
+        : genre === IMMORTAL_COURT_GENRE_ID
+          ? buildImmortalCourtAtmosphere(immortalCourtConfig)
+          : tpl.atmosphere,
     );
     setDramaLevel(
       genre === 'tycoon_cashback'
@@ -1313,12 +1439,16 @@ export function WorldSetupView({
     setMcRole(
       genre === 'tycoon_cashback'
         ? buildTycoonCashbackMcRole(tycoonCashbackProfile)
-        : tpl.mc.role,
+        : genre === IMMORTAL_COURT_GENRE_ID
+          ? buildImmortalCourtMcRole(immortalCourtConfig)
+          : tpl.mc.role,
     );
     setMcDescription(
       genre === 'tycoon_cashback'
         ? buildTycoonCashbackMcDescription(tycoonCashbackProfile)
-        : tpl.mc.description,
+        : genre === IMMORTAL_COURT_GENRE_ID
+          ? buildImmortalCourtMcDescription(immortalCourtConfig)
+          : tpl.mc.description,
     );
     setMcAbsentAtStart(tpl.mc.absentAtStart);
     if (genre === 'tycoon_cashback') {
@@ -1328,6 +1458,14 @@ export function WorldSetupView({
         buildTycoonCashbackGoldenFingerRule(tycoonCashbackProfile),
       );
       setMcBackstory(buildTycoonCashbackMcBackstory(tycoonCashbackProfile));
+      setMcInitialRelationships('');
+      setMcAvatarData('');
+      mcAvatarPickedInSessionRef.current = false;
+      mcPersonalRulesTouchedRef.current = false;
+      mcBackstoryTouchedRef.current = false;
+      mcRelationsTouchedRef.current = false;
+    } else if (genre === IMMORTAL_COURT_GENRE_ID) {
+      setMcBackstory(buildImmortalCourtMcBackstory(immortalCourtConfig));
       setMcInitialRelationships('');
       setMcAvatarData('');
       mcAvatarPickedInSessionRef.current = false;
@@ -1350,7 +1488,9 @@ export function WorldSetupView({
     setOpeningScenario(
       genre === 'tycoon_cashback'
         ? buildTycoonCashbackOpeningScenario(tycoonCashbackProfile)
-        : tpl.openingScenario,
+        : genre === IMMORTAL_COURT_GENRE_ID
+          ? buildImmortalCourtOpeningScenario(immortalCourtConfig)
+          : tpl.openingScenario,
     );
     setOpenSections((prev) => ({ ...prev, npcs: true, opening: true }));
     setAiStatusNote({
@@ -1603,6 +1743,7 @@ export function WorldSetupView({
     setKhacBietVanTuongProfile(
       normalizeKhacBietVanTuongProfile(DEFAULT_KHAC_BIET_VAN_TUONG_PROFILE),
     );
+    setImmortalCourtConfig({ ...DEFAULT_IMMORTAL_COURT_QUICK_CONFIG });
     setLorebookEntries(
       genre === 'tycoon'
         ? getTycoonBuiltInLorebookEntries(DEFAULT_TYCOON_PROFILE)
@@ -1610,6 +1751,10 @@ export function WorldSetupView({
           ? getTycoonCashbackBuiltInLorebookEntries(
               DEFAULT_TYCOON_CASHBACK_PROFILE,
             )
+          : genre === IMMORTAL_COURT_GENRE_ID
+            ? getImmortalCourtBuiltInLorebookEntries(
+                DEFAULT_IMMORTAL_COURT_QUICK_CONFIG,
+              )
           : genre === 'sandbox_god'
             ? getSandboxCreatorBuiltInLorebookEntries()
             : genre === 'beast_tamer'
@@ -1794,6 +1939,9 @@ export function WorldSetupView({
   const handleSubmitWorld = () => {
     const cleanWorldName =
       worldName.trim() ||
+      (genre === IMMORTAL_COURT_GENRE_ID
+        ? buildImmortalCourtWorldName(immortalCourtConfig)
+        : '') ||
       ideaInput.trim().slice(0, 48) ||
       `Thế giới ${currentPreset.label}`;
     const includeShowbizData = isShowbizGenre || hasExplicitShowbizPreset;
@@ -2124,6 +2272,9 @@ export function WorldSetupView({
                           : genre === 'kairo_studio' && normalizedKairoStudioProfile
                           ? mcRole.trim() ||
                             `Sáng lập viên & Giám đốc sáng tạo · ${normalizedKairoStudioProfile.studioName}`
+                          : genre === IMMORTAL_COURT_GENRE_ID
+                            ? mcRole.trim() ||
+                              buildImmortalCourtMcRole(immortalCourtConfig)
                           : genre === 'scifi' && normalizedCyberpunkProfile
                 ? mcRole.trim()
                   ? `${mcRole.trim()} · ${normalizedCyberpunkProfile.originLabel} (${normalizedCyberpunkProfile.districtTier})`
@@ -2218,6 +2369,11 @@ export function WorldSetupView({
                             })()
                           : genre === 'kairo_studio' && normalizedKairoStudioProfile
                           ? `Studio: ${normalizedKairoStudioProfile.studioName} · Lĩnh vực: ${normalizedKairoStudioProfile.trackLabel} · Trụ sở: ${normalizedKairoStudioProfile.headquarters} · Quy mô khởi điểm: ${normalizedKairoStudioProfile.scaleLabel} (Quỹ: ${formatKairoUsd(normalizedKairoStudioProfile.startingFundsUsd)})`
+                          : genre === IMMORTAL_COURT_GENRE_ID
+                            ? mcDescription.includes('Linh căn:') &&
+                              mcDescription.includes('Đạo cốt:')
+                              ? ''
+                              : buildImmortalCourtMcDescription(immortalCourtConfig)
                           : genre === 'scifi' && normalizedCyberpunkProfile
                 ? `${normalizedCyberpunkProfile.gender} · Xuất thân: ${normalizedCyberpunkProfile.originLabel} · Tầng: ${normalizedCyberpunkProfile.districtTier} · Cấy ghép khởi đầu: ${normalizedCyberpunkProfile.starterCyberwareName} · ${normalizedCyberpunkProfile.appearance}`
                 : genre === 'apocalypse' && normalizedApocalypseProfile
@@ -2256,6 +2412,8 @@ export function WorldSetupView({
       normalizedTycoonCashbackProfile &&
       !openingScenario.trim()
         ? buildTycoonCashbackOpeningScenario(normalizedTycoonCashbackProfile)
+        : genre === IMMORTAL_COURT_GENRE_ID && !openingScenario.trim()
+          ? buildImmortalCourtOpeningScenario(immortalCourtConfig)
         : genre === 'scifi' &&
       normalizedCyberpunkProfile &&
       !openingScenario.trim()
@@ -2293,6 +2451,8 @@ export function WorldSetupView({
       normalizedTycoonCashbackProfile &&
       !xianxiaAutoSetting
         ? buildTycoonCashbackWorldSetting(normalizedTycoonCashbackProfile)
+        : genre === IMMORTAL_COURT_GENRE_ID && !xianxiaAutoSetting
+          ? buildImmortalCourtWorldSetting(immortalCourtConfig)
         : xianxiaAutoSetting;
 
     const effectiveRulesRaw =
@@ -2300,6 +2460,8 @@ export function WorldSetupView({
       normalizedTycoonCashbackProfile &&
       !rules.trim()
         ? buildTycoonCashbackWorldRules(normalizedTycoonCashbackProfile)
+        : genre === IMMORTAL_COURT_GENRE_ID && !rules.trim()
+          ? buildImmortalCourtWorldRules(immortalCourtConfig)
         : rules.trim();
 
     const effectiveMcPersonalRules =
@@ -2312,6 +2474,8 @@ export function WorldSetupView({
       pokemonAutoBackstory ||
       (genre === 'tycoon_cashback' && normalizedTycoonCashbackProfile
         ? buildTycoonCashbackMcBackstory(normalizedTycoonCashbackProfile)
+        : genre === IMMORTAL_COURT_GENRE_ID
+          ? buildImmortalCourtMcBackstory(immortalCourtConfig)
         : '');
 
     const payload: WorldSetupPayload = {
@@ -2329,6 +2493,8 @@ export function WorldSetupView({
         atmosphere.trim() ||
         (genre === 'tycoon_cashback' && normalizedTycoonCashbackProfile
           ? buildTycoonCashbackAtmosphere(normalizedTycoonCashbackProfile)
+          : genre === IMMORTAL_COURT_GENRE_ID
+            ? buildImmortalCourtAtmosphere(immortalCourtConfig)
           : ''),
       dramaLevel,
       startClock: {
@@ -2942,6 +3108,349 @@ export function WorldSetupView({
               </button>
             </div>
           )}
+
+          {/* Cấu Hình Nhanh · Triều Đình Tu Tiên */}
+          {genre === IMMORTAL_COURT_GENRE_ID && (() => {
+            const activeTier = resolveImmortalCourtDynastyTier(
+              immortalCourtConfig.dynastyTierId,
+            );
+            const activeOrigin = resolveImmortalCourtOrigin(immortalCourtConfig);
+            const activeSpiritRoot =
+              resolveImmortalCourtSpiritRoot(immortalCourtConfig);
+            const activeDaoBody =
+              resolveImmortalCourtDaoBody(immortalCourtConfig);
+            const activeRealm = resolveImmortalCourtRealmMeta(
+              immortalCourtConfig.startingRealm,
+            );
+
+            return (
+              <div className="mt-3 space-y-3.5 rounded-2xl bg-[#16120e]/95 p-3.5 sm:p-4 text-xs ring-1 ring-inset ring-amber-400/35">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-amber-200 text-[13px]">
+                        Cấu Hình Nhanh · Triều Đình Tu Tiên
+                      </span>
+                      <span className="rounded bg-amber-500/18 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 ring-1 ring-inset ring-amber-400/30">
+                        {IMMORTAL_COURT_BUILTIN_LOREBOOK_META.entryCount} mục Lorebook · MVU Vận Triều
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-stone-300/90">
+                      Đồng bộ trực tiếp Quốc độ, Xuất thân, Quan hàm, Cảnh giới, Linh Căn &amp; Đạo Cốt vào mở màn và bảng MVU Triều Đình Tu Tiên. Ưu tiên tuyệt đối nhân vật / thế lực từ Lorebook bạn nhập thêm bên dưới.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenSections((prev) => ({ ...prev, lorebook: true }))
+                    }
+                    className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg bg-amber-500/18 px-2.5 text-[11px] font-semibold text-amber-100 ring-1 ring-inset ring-amber-400/35 transition-colors hover:bg-amber-500/28 whitespace-nowrap"
+                  >
+                    <BookMarked className="h-3.5 w-3.5" />
+                    <span>Xem Lorebook</span>
+                  </button>
+                </div>
+
+                {/* 1. Cấp bậc thế lực mở màn */}
+                <div className="space-y-2">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-amber-200/90">
+                    1. Cấp bậc thế lực mở màn
+                  </label>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {IMMORTAL_COURT_DYNASTY_TIERS.map((tier) => {
+                      const active =
+                        immortalCourtConfig.dynastyTierId === tier.id;
+                      return (
+                        <button
+                          key={tier.id}
+                          type="button"
+                          onClick={() =>
+                            updateImmortalCourtConfig((prev) => {
+                              const prevTier = resolveImmortalCourtDynastyTier(
+                                prev.dynastyTierId,
+                              );
+                              const shouldSwapName =
+                                !prev.dynastyName.trim() ||
+                                prev.dynastyName.trim() ===
+                                  prevTier.defaultDynastyName;
+                              return {
+                                ...prev,
+                                dynastyTierId: tier.id,
+                                dynastyName: shouldSwapName
+                                  ? tier.defaultDynastyName
+                                  : prev.dynastyName,
+                              };
+                            })
+                          }
+                          className={`rounded-xl px-2.5 py-2 text-left transition-all ring-1 ring-inset ${
+                            active
+                              ? 'bg-amber-500/20 text-amber-100 ring-amber-400/70'
+                              : 'bg-black/30 text-stone-300 ring-white/10 hover:bg-white/5 hover:text-stone-100'
+                          }`}
+                        >
+                          <div className="text-xs font-semibold">
+                            {tier.label}
+                          </div>
+                          <div className="mt-0.5 text-[10px] leading-snug text-stone-400">
+                            {tier.guardianRealm}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-stone-300">
+                        Tên Quốc Độ / Triều Đại (tùy chỉnh)
+                      </label>
+                      <input
+                        type="text"
+                        value={immortalCourtConfig.dynastyName}
+                        onChange={(e) =>
+                          updateImmortalCourtConfig((prev) => ({
+                            ...prev,
+                            dynastyName: e.target.value,
+                          }))
+                        }
+                        placeholder={activeTier.defaultDynastyName}
+                        className="w-full rounded-lg bg-black/40 px-3 py-2 text-xs text-stone-100 placeholder-stone-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-amber-400/60"
+                      />
+                    </div>
+                    <div className="rounded-lg bg-black/25 px-3 py-2 text-[11px] leading-relaxed text-stone-300 ring-1 ring-inset ring-white/8">
+                      <span className="font-semibold text-amber-200/95">
+                        {activeTier.label}:
+                      </span>{' '}
+                      {activeTier.summary}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2. Xuất thân & Quan hàm */}
+                <div className="space-y-2">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-amber-200/90">
+                    2. Xuất thân &amp; Quan hàm khởi đầu
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {IMMORTAL_COURT_ORIGINS.map((origin) => {
+                      const active =
+                        !immortalCourtConfig.customOrigin.trim() &&
+                        immortalCourtConfig.originPresetId === origin.id;
+                      return (
+                        <button
+                          key={origin.id}
+                          type="button"
+                          onClick={() =>
+                            updateImmortalCourtConfig((prev) => ({
+                              ...prev,
+                              originPresetId: origin.id,
+                              customOrigin: '',
+                              officialTitle: origin.defaultTitle,
+                            }))
+                          }
+                          className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors ring-1 ring-inset ${
+                            active
+                              ? 'bg-amber-500/22 text-amber-100 ring-amber-400/65'
+                              : 'bg-black/30 text-stone-300 ring-white/10 hover:bg-white/5 hover:text-stone-100'
+                          }`}
+                        >
+                          {origin.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-stone-300">
+                        Hoặc tự nhập Xuất thân riêng
+                      </label>
+                      <input
+                        type="text"
+                        value={immortalCourtConfig.customOrigin}
+                        onChange={(e) =>
+                          updateImmortalCourtConfig((prev) => ({
+                            ...prev,
+                            customOrigin: e.target.value,
+                          }))
+                        }
+                        placeholder="VD: Công chúa lưu lạc / Hậu duệ Quốc Sư tiền triều..."
+                        className="w-full rounded-lg bg-black/40 px-3 py-2 text-xs text-stone-100 placeholder-stone-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-amber-400/60"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-stone-300">
+                        Quan hàm / Tước vị mở màn
+                      </label>
+                      <input
+                        type="text"
+                        value={immortalCourtConfig.officialTitle}
+                        onChange={(e) =>
+                          updateImmortalCourtConfig((prev) => ({
+                            ...prev,
+                            officialTitle: e.target.value,
+                          }))
+                        }
+                        placeholder="VD: Lục Hoàng Tử / Hàn Lâm Tu Soạn / Huyền Y Bách Hộ..."
+                        className="w-full rounded-lg bg-black/40 px-3 py-2 text-xs text-stone-100 placeholder-stone-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-amber-400/60"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. Linh Căn & Đạo Cốt / Thể Chất */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-amber-200/90">
+                      3. Linh Căn
+                    </label>
+                    <select
+                      value={immortalCourtConfig.spiritRootPreset}
+                      onChange={(e) =>
+                        updateImmortalCourtConfig((prev) => ({
+                          ...prev,
+                          spiritRootPreset: e.target.value,
+                          customSpiritRoot: '',
+                        }))
+                      }
+                      className="w-full rounded-lg bg-black/45 px-2.5 py-2 text-xs text-stone-100 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-amber-400/60"
+                    >
+                      {IMMORTAL_COURT_SPIRIT_ROOTS.map((root) => (
+                        <option key={root} value={root} className="bg-[#181410]">
+                          {root}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={immortalCourtConfig.customSpiritRoot}
+                      onChange={(e) =>
+                        updateImmortalCourtConfig((prev) => ({
+                          ...prev,
+                          customSpiritRoot: e.target.value,
+                        }))
+                      }
+                      placeholder="Hoặc tự nhập Linh Căn riêng..."
+                      className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-stone-100 placeholder-stone-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-amber-400/60"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-amber-200/90">
+                      4. Đạo Cốt / Thể Chất
+                    </label>
+                    <select
+                      value={immortalCourtConfig.daoBodyPreset}
+                      onChange={(e) =>
+                        updateImmortalCourtConfig((prev) => ({
+                          ...prev,
+                          daoBodyPreset: e.target.value,
+                          customDaoBody: '',
+                        }))
+                      }
+                      className="w-full rounded-lg bg-black/45 px-2.5 py-2 text-xs text-stone-100 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-amber-400/60"
+                    >
+                      {IMMORTAL_COURT_DAO_BODIES.map((body) => (
+                        <option key={body} value={body} className="bg-[#181410]">
+                          {body}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={immortalCourtConfig.customDaoBody}
+                      onChange={(e) =>
+                        updateImmortalCourtConfig((prev) => ({
+                          ...prev,
+                          customDaoBody: e.target.value,
+                        }))
+                      }
+                      placeholder="Hoặc tự nhập Đạo Cốt / Thể Chất riêng..."
+                      className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-stone-100 placeholder-stone-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-amber-400/60"
+                    />
+                  </div>
+                </div>
+
+                {/* 5. Cảnh giới khởi đầu */}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-amber-200/90">
+                      5. Cảnh giới khởi đầu
+                    </label>
+                    <select
+                      value={immortalCourtConfig.startingRealm}
+                      onChange={(e) =>
+                        updateImmortalCourtConfig((prev) => ({
+                          ...prev,
+                          startingRealm: e.target.value,
+                        }))
+                      }
+                      className="w-full rounded-lg bg-black/45 px-2.5 py-2 text-xs text-stone-100 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-amber-400/60"
+                    >
+                      {IMMORTAL_COURT_STARTING_REALMS.map((realm) => (
+                        <option
+                          key={realm.label}
+                          value={realm.label}
+                          className="bg-[#181410]"
+                        >
+                          {realm.label} (Thọ nguyên {realm.lifespan})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="rounded-lg bg-black/25 px-3 py-2 text-[11px] leading-relaxed text-stone-300 ring-1 ring-inset ring-white/8 self-end">
+                    <span className="font-semibold text-amber-200/95">
+                      Thọ nguyên {activeRealm.lifespan}:
+                    </span>{' '}
+                    {activeRealm.note}
+                  </div>
+                </div>
+
+                {/* Xem trước đồng bộ MVU */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-500/8 px-3 py-2.5 text-[11px] text-stone-200 ring-1 ring-inset ring-amber-400/25">
+                  <div className="min-w-0 leading-relaxed">
+                    <span className="font-semibold text-amber-200">
+                      Đồng bộ MVU lượt 1:
+                    </span>{' '}
+                    {immortalCourtConfig.dynastyName.trim() ||
+                      activeTier.defaultDynastyName}{' '}
+                    ({activeTier.label}) · {activeOrigin.label} ·{' '}
+                    {activeRealm.label} · {activeSpiritRoot} · {activeDaoBody}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWorldName(
+                        buildImmortalCourtWorldName(immortalCourtConfig),
+                      );
+                      setSetting(
+                        buildImmortalCourtWorldSetting(immortalCourtConfig),
+                      );
+                      setRules(
+                        buildImmortalCourtWorldRules(immortalCourtConfig),
+                      );
+                      setAtmosphere(
+                        buildImmortalCourtAtmosphere(immortalCourtConfig),
+                      );
+                      setMcRole(buildImmortalCourtMcRole(immortalCourtConfig));
+                      setMcDescription(
+                        buildImmortalCourtMcDescription(immortalCourtConfig),
+                      );
+                      setMcBackstory(
+                        buildImmortalCourtMcBackstory(immortalCourtConfig),
+                      );
+                      mcBackstoryTouchedRef.current = false;
+                      setOpeningScenario(
+                        buildImmortalCourtOpeningScenario(immortalCourtConfig),
+                      );
+                    }}
+                    className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-lg bg-amber-500/20 px-2.5 text-[11px] font-semibold text-amber-100 ring-1 ring-inset ring-amber-400/35 transition-colors hover:bg-amber-500/30 whitespace-nowrap"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>Đồng bộ mở màn</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Built-in Đông Kinh Mộng Hoa Lục (Bắc Tống 1124) Lorebook & Sổ Hành Tung notice */}
           {genre === 'dong_kinh' && (

@@ -31,6 +31,7 @@ import {
   FileText,
   Image as ImageIcon,
   ImageOff,
+  Landmark,
   LayoutGrid,
   Loader2,
   Lock,
@@ -117,6 +118,11 @@ import {
 import { formatDongKinhCurrencyLabel } from '../utils/dongKinhMvuHelper';
 import { formatDifferentLifeMoney } from '../utils/differentLifeMvuHelper';
 import { formatCyberpunkCredits } from '../utils/cyberpunkMvuHelper';
+import {
+  buildImmortalCourtQuickStatus,
+  isImmortalCourtWorld,
+  resolveImmortalCourtState,
+} from '../utils/immortalCourtMvuHelper';
 import {
   extractFootballOvrFromText,
   formatFootballCashEur,
@@ -3426,8 +3432,59 @@ export const ChatView = memo(function ChatView({
     prevTurnFootballOvr,
   ]);
 
+  const isImmortalCourtMode = useMemo(
+    () =>
+      isImmortalCourtWorld(
+        appState.world,
+        appState.player,
+        resolvedMvu.snapshot,
+        turns,
+      ),
+    [appState.world, appState.player, resolvedMvu.snapshot, turns],
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const genreValue = isImmortalCourtMode
+      ? 'immortal_court'
+      : String(appState.world?.genre || '');
+    if (genreValue) {
+      document.documentElement.dataset.arkWorldGenre = genreValue;
+    } else {
+      delete document.documentElement.dataset.arkWorldGenre;
+    }
+    return () => {
+      delete document.documentElement.dataset.arkWorldGenre;
+    };
+  }, [isImmortalCourtMode, appState.world?.genre]);
+
+  const immortalCourtQuickStatus = useMemo(() => {
+    if (!isImmortalCourtMode) return null;
+    const state = resolveImmortalCourtState({
+      snapshot: resolvedMvu.snapshot,
+      world: appState.world,
+      player: appState.player,
+      mcName: appState.player?.name,
+      companionNpcs: npcs,
+      characterStates: appState.memory?.characterStates,
+      turns,
+      lorebook: appState.world?.lorebook,
+    });
+    return buildImmortalCourtQuickStatus(state);
+  }, [
+    isImmortalCourtMode,
+    resolvedMvu.snapshot,
+    appState.world,
+    appState.player,
+    npcs,
+    appState.memory?.characterStates,
+    turns,
+  ]);
+
   const cardDynamicSummary = useMemo(() => {
-    if (mvuEligibility.flavor !== 'sillytavern_card') return null;
+    if (isImmortalCourtMode || mvuEligibility.flavor !== 'sillytavern_card') {
+      return null;
+    }
     const isViewingLatestTurn =
       turns.length === 0 || safePage >= turns.length - 1;
     return extractCardDynamicSummary(
@@ -3435,6 +3492,7 @@ export const ChatView = memo(function ChatView({
       isViewingLatestTurn ? appState.cardVars : undefined,
     );
   }, [
+    isImmortalCourtMode,
     mvuEligibility.flavor,
     resolvedMvu.snapshot,
     appState.cardVars,
@@ -5107,11 +5165,11 @@ export const ChatView = memo(function ChatView({
 
           {/* Compact Mobile-First Reader Control Bar */}
           <div className={`${storyPanelSurfaceClass} relative z-20 space-y-2 rounded-2xl p-2.5 sm:p-3.5`}>
-            {/* Row 1: Smooth Horizontal Touch-Scroll Toolbar + Pinned Utility Dropdown (never clips popover) */}
-            <div className="flex items-center justify-between gap-1.5 sm:gap-2">
+            {/* Row 1: Compact Mobile-Friendly Wrapping Toolbar + Pinned Utility Dropdown (zero horizontal overflow) */}
+            <div className="flex items-start justify-between gap-1.5 sm:items-center sm:gap-2">
               <div
                 {...storyToolbarRow1Drag}
-                className="mobile-h-tabs flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto flex-nowrap whitespace-nowrap touch-pan-x scrollbar-none py-0.5 sm:gap-2"
+                className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 py-0.5 sm:gap-2"
               >
                 <button
                   type="button"
@@ -5252,18 +5310,28 @@ export const ChatView = memo(function ChatView({
                   </button>
                 )}
 
-                {/* Quick 1-tap MVU Button — Kiếm Hiệp, Tiên Hiệp, One Piece & Showbiz */}
-                {!zenMode && mvuEligibility.eligible && (
+                {/* Quick 1-tap MVU Button — Kiếm Hiệp, Tiên Hiệp, Triều Đình Tu Tiên, One Piece & Showbiz */}
+                {!zenMode && (mvuEligibility.eligible || isImmortalCourtMode) && (
                   <button
                     type="button"
                     onClick={() => {
                       setUtilityMenuOpen(false);
                       setMvuOpen(true);
                     }}
-                    title={mvuFlavorMeta.buttonTitle}
-                    aria-label={mvuFlavorMeta.buttonAriaLabel}
-                    className={`inline-flex min-h-[38px] sm:min-h-[36px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-2.5 sm:px-3 text-xs font-semibold ring-1 ring-inset transition-colors active:scale-[0.98] whitespace-nowrap ${
-                      mvuEligibility.flavor === 'pokemon'
+                    title={
+                      isImmortalCourtMode
+                        ? 'Mở Ngọc Điệp MVU · Triều Đình Tu Tiên'
+                        : mvuFlavorMeta.buttonTitle
+                    }
+                    aria-label={
+                      isImmortalCourtMode
+                        ? 'Mở Ngọc Điệp MVU Triều Đình Tu Tiên'
+                        : mvuFlavorMeta.buttonAriaLabel
+                    }
+                    className={`inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-2.5 sm:px-3 text-xs font-semibold ring-1 ring-inset transition-colors active:scale-[0.98] whitespace-nowrap ${
+                      isImmortalCourtMode
+                        ? 'bg-amber-500/18 text-amber-100 ring-amber-400/45 hover:bg-amber-500/28'
+                        : mvuEligibility.flavor === 'pokemon'
                         ? 'bg-[#dc2626]/90 text-white ring-[#38bdf8]/70 hover:bg-[#b91c1c]'
                         : mvuEligibility.flavor === 'showbiz'
                           ? 'bg-[#1a1712] text-[#f3d98b] ring-[#d4af37]/50 hover:bg-[#241f16]'
@@ -5282,7 +5350,9 @@ export const ChatView = memo(function ChatView({
                                       : 'bg-amber-500/16 text-amber-100 ring-amber-400/38 hover:bg-amber-500/26'
                     }`}
                   >
-                    {mvuEligibility.flavor === 'pokemon' ? (
+                    {isImmortalCourtMode ? (
+                      <Landmark className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                    ) : mvuEligibility.flavor === 'pokemon' ? (
                       <Compass className="h-3.5 w-3.5 shrink-0 text-[#38bdf8]" />
                     ) : mvuEligibility.flavor === 'one_piece' ? (
                       <Anchor className="h-3.5 w-3.5 shrink-0 text-sky-300" />
@@ -5301,7 +5371,13 @@ export const ChatView = memo(function ChatView({
                         }`}
                       />
                     )}
-                    <span>{mvuEligibility.flavor === 'pokemon' ? 'Pokédex' : 'MVU'}</span>
+                    <span>
+                      {isImmortalCourtMode
+                        ? 'MVU'
+                        : mvuEligibility.flavor === 'pokemon'
+                          ? 'Pokédex'
+                          : 'MVU'}
+                    </span>
                   </button>
                 )}
 
@@ -5972,11 +6048,11 @@ export const ChatView = memo(function ChatView({
                 )}
             </div>
 
-            {/* Row 2: Compact AI Generation, Pure-Text / Auto-Image & Display Controls (Single-row horizontal touch scroll, zero grid wrapping) */}
+            {/* Row 2: Compact AI Generation, Pure-Text / Auto-Image & Display Controls (Clean wrapping, zero horizontal clipping) */}
             {!zenMode && (
               <div
                 {...storyToolbarRow2Drag}
-                className="mobile-h-tabs flex items-center gap-1.5 overflow-x-auto flex-nowrap whitespace-nowrap touch-pan-x scrollbar-none border-t border-white/[0.07] pt-2 pb-0.5 sm:gap-2"
+                className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.07] pt-2 pb-0.5 sm:gap-2"
               >
                 <button
                   type="button"
@@ -6177,14 +6253,19 @@ export const ChatView = memo(function ChatView({
             )}
 
             {/* Clean single-line MVU Quick Stats strip — ALWAYS visible on MVU worlds or saves with MVU data */}
-            {!zenMode && (mvuEligibility.eligible || Boolean(resolvedMvu.snapshot)) && (
+            {!zenMode &&
+              (mvuEligibility.eligible ||
+                isImmortalCourtMode ||
+                Boolean(resolvedMvu.snapshot)) && (
               <div className="flex items-center justify-between gap-2 border-t border-white/[0.07] pt-2 text-[11px] text-slate-300">
                 <button
                   type="button"
                   onClick={() => setMvuOpen(true)}
-                  className="flex min-w-0 items-center gap-1.5 truncate text-left transition-colors hover:text-white"
+                  className="flex min-h-[32px] min-w-0 flex-1 items-center gap-1.5 truncate text-left transition-colors hover:text-white"
                 >
-                  {mvuEligibility.flavor === 'sillytavern_card' ? (
+                  {isImmortalCourtMode ? (
+                    <Landmark className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  ) : mvuEligibility.flavor === 'sillytavern_card' ? (
                     <Database className="h-3.5 w-3.5 shrink-0 text-teal-300" />
                   ) : mvuEligibility.flavor === 'pokemon' ? (
                     <Compass className="h-3.5 w-3.5 shrink-0 text-[#38bdf8]" />
@@ -6219,7 +6300,9 @@ export const ChatView = memo(function ChatView({
                   )}
                   <span
                     className={`font-semibold truncate ${
-                      mvuEligibility.flavor === 'sillytavern_card'
+                      isImmortalCourtMode
+                        ? 'text-amber-200'
+                        : mvuEligibility.flavor === 'sillytavern_card'
                         ? 'text-teal-200'
                         : mvuEligibility.flavor === 'pokemon'
                         ? 'text-sky-200'
@@ -6248,7 +6331,9 @@ export const ChatView = memo(function ChatView({
                                             : 'text-amber-200'
                     }`}
                   >
-                    {mvuEligibility.flavor === 'sillytavern_card'
+                    {isImmortalCourtMode && immortalCourtQuickStatus
+                      ? immortalCourtQuickStatus.realm
+                      : mvuEligibility.flavor === 'sillytavern_card'
                       ? cardDynamicSummary?.primaryBadge || 'Hồ Sơ Dynamic Card'
                       : mvuEligibility.flavor === 'pokemon'
                       ? resolvedMvu.snapshot?.pokemon?.trainerRank ||
@@ -6321,7 +6406,8 @@ export const ChatView = memo(function ChatView({
                                           ? 'Chưa ghi nhận thực lực / truy nã'
                                           : 'Chờ đồng bộ cảnh giới MVU')}
                   </span>
-                  {mvuEligibility.flavor === 'sillytavern_card' &&
+                  {!isImmortalCourtMode &&
+                    mvuEligibility.flavor === 'sillytavern_card' &&
                     cardDynamicSummary &&
                     cardDynamicSummary.pinnedResources.length > 0 && (
                       <span className="flex shrink-0 items-center gap-1">
@@ -6362,7 +6448,9 @@ export const ChatView = memo(function ChatView({
                     ·
                   </span>
                   <span className="truncate tabular-nums text-slate-400">
-                    {mvuEligibility.flavor === 'sillytavern_card'
+                    {isImmortalCourtMode && immortalCourtQuickStatus
+                      ? immortalCourtQuickStatus.secondaryLine
+                      : mvuEligibility.flavor === 'sillytavern_card'
                       ? cardDynamicSummary?.secondaryChips.join(' · ') ||
                         'Nhấn để mở toàn bộ biến số động'
                       : mvuEligibility.flavor === 'pokemon'
@@ -6513,8 +6601,10 @@ export const ChatView = memo(function ChatView({
                 <button
                   type="button"
                   onClick={() => setMvuOpen(true)}
-                  className={`shrink-0 font-semibold transition-colors whitespace-nowrap ${
-                    mvuEligibility.flavor === 'sillytavern_card'
+                  className={`inline-flex min-h-[32px] shrink-0 items-center font-semibold transition-colors whitespace-nowrap ${
+                    isImmortalCourtMode
+                      ? 'text-amber-300 hover:text-amber-100'
+                      : mvuEligibility.flavor === 'sillytavern_card'
                       ? 'text-teal-300 hover:text-teal-100'
                       : mvuEligibility.flavor === 'pokemon'
                       ? 'text-[#38bdf8] hover:text-sky-200'
@@ -6543,7 +6633,9 @@ export const ChatView = memo(function ChatView({
                                           : 'text-amber-300 hover:text-amber-200'
                   }`}
                 >
-                  {mvuEligibility.flavor === 'pokemon'
+                  {isImmortalCourtMode
+                    ? 'Mở MVU'
+                    : mvuEligibility.flavor === 'pokemon'
                     ? 'Mở Pokédex'
                     : mvuEligibility.flavor === 'tycoon_cashback'
                       ? 'Mở Hệ Thống'
@@ -6851,7 +6943,10 @@ export const ChatView = memo(function ChatView({
       })()}
 
       {/* Turn Content */}
-      <div ref={readingFrameRef} className="scroll-mt-4">
+      <div
+        ref={readingFrameRef}
+        className="scroll-mt-4 overscroll-y-contain [touch-action:pan-y] [-webkit-overflow-scrolling:touch]"
+      >
       {!currentTurn ? (
         <div className={`${storyCardSurfaceClass} rounded-2xl p-6 text-sm text-slate-300`}>
           Chưa có lượt nào. Nhập file Save (.json) hoặc nhập lượt gọi mới bên dưới.
@@ -6917,15 +7012,17 @@ export const ChatView = memo(function ChatView({
           onContinueCurrent={onContinueCurrent}
           onCardUpdateMessage={handleCardUpdateTurnAssistant}
           isSillyTavernCard={
-            mvuEligibility.flavor === 'sillytavern_card' ||
-            Boolean(appState.world?.characterCard) ||
-            /sillytavern/i.test(appState.world?.genreLabel || '')
+            !isImmortalCourtMode &&
+            (mvuEligibility.flavor === 'sillytavern_card' ||
+              Boolean(appState.world?.characterCard) ||
+              /sillytavern/i.test(appState.world?.genreLabel || ''))
           }
           cardRegexRules={appState.world?.characterCard?.regexRules}
           useArkDefaultUI={isArkDefaultUiEnabled(
             appState.config,
             appState.tawaPreset,
           )}
+          isImmortalCourtMode={isImmortalCourtMode}
         />
       )}
       </div>

@@ -1426,23 +1426,52 @@ function highlightWeiboText(text: string): React.ReactNode {
   );
 }
 
+function resolveIsImmortalCourtRenderMode(
+  isImmortalCourt?: boolean,
+  worldGenre?: string,
+): boolean {
+  if (typeof isImmortalCourt === 'boolean') return isImmortalCourt;
+  if (worldGenre) return worldGenre === 'immortal_court';
+  if (typeof document !== 'undefined') {
+    return document.documentElement?.dataset?.arkWorldGenre === 'immortal_court';
+  }
+  return false;
+}
+
+function getImmortalCourtMessagingBadge(rawType?: string): string {
+  const t = (rawType || '').trim().toLowerCase();
+  if (t === 'email' || t === 'lk_letter') return 'Mật Hàm · Thư Tín';
+  if (t === 'chat' || t === 'sms' || t === 'call' || t === 'lk_chat' || t === 'lk_phone') {
+    return 'Truyền Âm Phù';
+  }
+  return 'Ngọc Giản Truyền Tin';
+}
+
 /* ============================================================================
- * 1. WECHAT CARD (:::wechat)
+ * 1. WECHAT CARD (:::wechat / :::chat)
  * ============================================================================ */
 const WeChatCard = memo(function WeChatCard({
   lines,
+  isImmortalCourt = false,
+  cardType = 'wechat',
 }: {
   lines: string[];
+  isImmortalCourt?: boolean;
+  cardType?: string;
 }) {
   const parsed = parseBlockContent(lines);
+  const ancientBadge = getImmortalCourtMessagingBadge(cardType);
+  const rawContact = pickMeta(parsed.meta, [
+    'Liên hệ',
+    'Người gửi',
+    'Nhóm',
+    'Tiêu đề',
+    'Contact',
+  ]);
   const contact =
-    pickMeta(parsed.meta, [
-      'Liên hệ',
-      'Người gửi',
-      'Nhóm',
-      'Tiêu đề',
-      'Contact',
-    ]) || 'WeChat';
+    isImmortalCourt && (!rawContact || /^(?:wechat|chat|tin\s*nhắn|sms|qq)$/i.test(rawContact))
+      ? ancientBadge
+      : rawContact || (isImmortalCourt ? ancientBadge : 'WeChat');
 
   type Bubble =
     | { kind: 'time'; text: string }
@@ -1527,6 +1556,78 @@ const WeChatCard = memo(function WeChatCard({
     }
   }
 
+  if (isImmortalCourt) {
+    return (
+      <div className="my-3.5 w-full max-w-full overflow-hidden rounded-2xl border border-amber-400/30 bg-[#181410] shadow-md">
+        {/* Ancient Jade Slip / Sound Transmission Talisman top bar */}
+        <div className="flex items-center justify-between gap-2 border-b border-amber-400/20 bg-gradient-to-r from-[#241b13] via-[#1f1813] to-[#1a1510] px-3.5 py-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/35">
+              <Sparkles className="h-3.5 w-3.5" />
+            </span>
+            <span className="truncate text-xs font-bold tracking-wide text-amber-100">
+              {contact}
+            </span>
+          </div>
+          <span className="shrink-0 rounded-md border border-amber-400/25 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-amber-200/90">
+            {ancientBadge}
+          </span>
+        </div>
+
+        {/* Message area */}
+        <div className="space-y-2.5 bg-[#15110e] px-3 py-3.5 sm:px-4">
+          {bubbles.length === 0 ? (
+            <div className="text-center text-xs italic text-amber-200/60">
+              Đang khai mở {ancientBadge}...
+            </div>
+          ) : (
+            bubbles.map((b, idx) => {
+              if (b.kind === 'time') {
+                return (
+                  <div key={idx} className="flex justify-center py-0.5">
+                    <span className="rounded-md border border-amber-400/15 bg-amber-500/[0.06] px-2 py-0.5 text-[10.5px] text-amber-200/75">
+                      {b.text}
+                    </span>
+                  </div>
+                );
+              }
+              if (b.kind === 'sent') {
+                return (
+                  <div key={idx} className="flex flex-col items-end">
+                    {b.sender && (
+                      <div className="mb-0.5 pr-1 text-[10.5px] font-semibold text-amber-300/80">
+                        {b.sender}
+                      </div>
+                    )}
+                    <div className="max-w-[84%] rounded-2xl rounded-tr-sm border border-emerald-400/30 bg-[#172b24] px-3 py-2 text-[13.5px] leading-relaxed font-medium text-amber-50 shadow-sm break-words [overflow-wrap:anywhere]">
+                      {b.text}
+                    </div>
+                  </div>
+                );
+              }
+              const initials = (b.sender || 'Ngọc').slice(0, 1).toUpperCase();
+              return (
+                <div key={idx} className="flex items-start gap-2">
+                  <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-[11px] font-bold text-amber-200 ring-1 ring-amber-400/35">
+                    {initials}
+                  </div>
+                  <div className="min-w-0 max-w-[82%]">
+                    <div className="mb-0.5 text-[10.5px] font-semibold text-amber-200/75">
+                      {b.sender}
+                    </div>
+                    <div className="rounded-2xl rounded-tl-sm border border-amber-300/20 bg-[#231c15] px-3 py-2 text-[13.5px] leading-relaxed text-amber-50/95 shadow-sm break-words [overflow-wrap:anywhere]">
+                      {b.text}
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="my-3.5 w-full max-w-full overflow-hidden rounded-2xl border border-emerald-500/25 bg-[#121920] shadow-md">
       {/* WeChat top bar */}
@@ -1603,8 +1704,10 @@ const WeChatCard = memo(function WeChatCard({
  * ============================================================================ */
 const NotificationCard = memo(function NotificationCard({
   lines,
+  isImmortalCourt = false,
 }: {
   lines: string[];
+  isImmortalCourt?: boolean;
 }) {
   const hadStrayBankSuffix = lines.some((ln) => STRAY_BANK_SUFFIX_LINE_RE.test(ln));
   const cleanedLines = lines.map((ln) => sanitizeTripleColonCardLine(ln));
@@ -1616,13 +1719,24 @@ const NotificationCard = memo(function NotificationCard({
 
   const combinedText = `${rawAppName} ${title} ${content} ${parsed.plainLines.join(' ')}`;
   const isBankNotice =
-    hadStrayBankSuffix ||
-    /ngân\s*hàng|bank|biến\s*động\s*số\s*dư|tài\s*khoản\s*(?:đuôi|\d)|chuyển\s*khoản|hoàn\s*tiền|vietcombank|techcombank|mbbank|bidv|agribank|vpbank|tpbank|acb|sacombank|icbc|ccb|boc/i.test(
-      combinedText,
-    );
+    !isImmortalCourt &&
+    (hadStrayBankSuffix ||
+      /ngân\s*hàng|bank|biến\s*động\s*số\s*dư|tài\s*khoản\s*(?:đuôi|\d)|chuyển\s*khoản|hoàn\s*tiền|vietcombank|techcombank|mbbank|bidv|agribank|vpbank|tpbank|acb|sacombank|icbc|ccb|boc/i.test(
+        combinedText,
+      ));
 
-  const appName =
-    rawAppName || (isBankNotice ? 'Thông Báo Ngân Hàng' : 'Thông Báo Hệ Thống');
+  const normalizedRawApp = rawAppName.trim();
+  const isGenericModernAppName =
+    !normalizedRawApp ||
+    /^(?:system|hệ\s*thống|thông\s*báo|thông\s*báo\s*hệ\s*thống|notification|alert|notice)$/i.test(
+      normalizedRawApp,
+    );
+  const appName = isImmortalCourt
+    ? isGenericModernAppName
+      ? 'Thánh Chỉ · Thiên Cơ'
+      : normalizedRawApp
+    : normalizedRawApp ||
+      (isBankNotice ? 'Thông Báo Ngân Hàng' : 'Thông Báo Hệ Thống');
 
   const extraMeta = parsed.orderedMeta.filter(
     (m) =>
@@ -1650,9 +1764,11 @@ const NotificationCard = memo(function NotificationCard({
   return (
     <div
       className={`my-3.5 w-full max-w-full overflow-hidden rounded-2xl border p-3.5 shadow-md ${
-        isBankNotice
-          ? 'border-emerald-400/30 bg-gradient-to-br from-[#0e1e1c] via-[#101c24] to-[#0c141d]'
-          : 'border-amber-400/25 bg-gradient-to-br from-[#191c2b] to-[#111522]'
+        isImmortalCourt
+          ? 'border-amber-400/35 bg-gradient-to-br from-[#211612] via-[#1a1412] to-[#130f0d]'
+          : isBankNotice
+            ? 'border-emerald-400/30 bg-gradient-to-br from-[#0e1e1c] via-[#101c24] to-[#0c141d]'
+            : 'border-amber-400/25 bg-gradient-to-br from-[#191c2b] to-[#111522]'
       }`}
     >
       <div className="mb-2 flex items-center justify-between gap-2">
@@ -1711,8 +1827,10 @@ const NotificationCard = memo(function NotificationCard({
  * ============================================================================ */
 const SystemPanelCard = memo(function SystemPanelCard({
   lines,
+  isImmortalCourt = false,
 }: {
   lines: string[];
+  isImmortalCourt?: boolean;
 }) {
   type SystemRow =
     | { kind: 'section'; text: string }
@@ -1721,7 +1839,7 @@ const SystemPanelCard = memo(function SystemPanelCard({
     | { kind: 'bullet'; text: string }
     | { kind: 'text'; text: string };
 
-  let headerTitle = 'BẢNG HỆ THỐNG';
+  let headerTitle = isImmortalCourt ? 'THÁNH CHỈ · THIÊN CƠ' : 'BẢNG HỆ THỐNG';
   let headerSet = false;
   const rows: SystemRow[] = [];
 
@@ -1859,19 +1977,55 @@ const SystemPanelCard = memo(function SystemPanelCard({
 
   if (rows.length === 0 && !headerSet) return null;
 
+  const displayHeaderTitle =
+    isImmortalCourt &&
+    /^(?:bảng\s*hệ\s*thống|hệ\s*thống|system|thông\s*báo(?:\s*hệ\s*thống)?)$/i.test(
+      headerTitle.trim(),
+    )
+      ? 'THÁNH CHỈ · THIÊN CƠ'
+      : headerTitle;
+
   return (
-    <div className="my-3.5 w-full max-w-full overflow-hidden rounded-2xl border border-cyan-400/30 bg-gradient-to-br from-[#0c192a] via-[#101a2e] to-[#0b1322] shadow-md">
-      <div className="flex items-center justify-between gap-2 border-b border-cyan-400/15 bg-cyan-500/[0.08] px-3.5 py-2.5">
+    <div
+      className={`my-3.5 w-full max-w-full overflow-hidden rounded-2xl border shadow-md ${
+        isImmortalCourt
+          ? 'border-amber-400/35 bg-gradient-to-br from-[#211612] via-[#1a1412] to-[#130f0d]'
+          : 'border-cyan-400/30 bg-gradient-to-br from-[#0c192a] via-[#101a2e] to-[#0b1322]'
+      }`}
+    >
+      <div
+        className={`flex items-center justify-between gap-2 border-b px-3.5 py-2.5 ${
+          isImmortalCourt
+            ? 'border-amber-400/20 bg-amber-500/[0.10]'
+            : 'border-cyan-400/15 bg-cyan-500/[0.08]'
+        }`}
+      >
         <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-400/35">
+          <span
+            className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ring-1 ${
+              isImmortalCourt
+                ? 'bg-amber-500/20 text-amber-300 ring-amber-400/35'
+                : 'bg-cyan-500/20 text-cyan-300 ring-cyan-400/35'
+            }`}
+          >
             <Sparkles className="h-3.5 w-3.5" />
           </span>
-          <span className="truncate text-xs font-bold tracking-wide text-cyan-200">
-            {headerTitle}
+          <span
+            className={`truncate text-xs font-bold tracking-wide ${
+              isImmortalCourt ? 'text-amber-100' : 'text-cyan-200'
+            }`}
+          >
+            {displayHeaderTitle}
           </span>
         </div>
-        <span className="shrink-0 rounded-md border border-cyan-400/25 bg-cyan-500/10 px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-cyan-300 uppercase">
-          SYSTEM
+        <span
+          className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold tracking-wider ${
+            isImmortalCourt
+              ? 'border-amber-400/35 bg-amber-500/15 text-amber-200'
+              : 'border-cyan-400/25 bg-cyan-500/10 text-cyan-300 uppercase'
+          }`}
+        >
+          {isImmortalCourt ? 'Thánh Chỉ · Thiên Cơ' : 'SYSTEM'}
         </span>
       </div>
 
@@ -1896,7 +2050,11 @@ const SystemPanelCard = memo(function SystemPanelCard({
                   key={idx}
                   className="flex flex-wrap items-baseline gap-x-1.5 break-words [overflow-wrap:anywhere]"
                 >
-                  <span className="font-semibold text-cyan-300/90">
+                  <span
+                    className={`font-semibold ${
+                      isImmortalCourt ? 'text-amber-300/90' : 'text-cyan-300/90'
+                    }`}
+                  >
                     {row.key}:
                   </span>
                   <span className="text-slate-100">{row.value}</span>
@@ -1909,7 +2067,13 @@ const SystemPanelCard = memo(function SystemPanelCard({
                   key={idx}
                   className="flex items-start gap-2 rounded-lg bg-white/[0.03] px-2.5 py-1.5 ring-1 ring-inset ring-white/[0.05]"
                 >
-                  <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-cyan-500/20 text-[11px] font-bold text-cyan-200 tabular-nums">
+                  <span
+                    className={`mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[11px] font-bold tabular-nums ${
+                      isImmortalCourt
+                        ? 'bg-amber-500/20 text-amber-200'
+                        : 'bg-cyan-500/20 text-cyan-200'
+                    }`}
+                  >
                     {row.num}
                   </span>
                   <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-slate-100">
@@ -1924,7 +2088,11 @@ const SystemPanelCard = memo(function SystemPanelCard({
                   key={idx}
                   className="flex items-start gap-2 break-words [overflow-wrap:anywhere]"
                 >
-                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-400/80" />
+                  <span
+                    className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${
+                      isImmortalCourt ? 'bg-amber-400/80' : 'bg-cyan-400/80'
+                    }`}
+                  />
                   <span className="min-w-0 flex-1 text-slate-200">{row.text}</span>
                 </div>
               );
@@ -2021,15 +2189,17 @@ const BankCard = memo(function BankCard({ lines }: { lines: string[] }) {
  * ============================================================================ */
 const ContractCard = memo(function ContractCard({
   lines,
+  isImmortalCourt = false,
 }: {
   lines: string[];
+  isImmortalCourt?: boolean;
 }) {
   const parsed = parseBlockContent(lines);
   const title =
     pickMeta(parsed.meta, ['Tiêu đề', 'Tên hợp đồng']) ||
-    'Hợp Đồng Sáng Tác & Bản Quyền';
-  const partyA = pickMeta(parsed.meta, ['Bên A', 'Nền tảng']);
-  const partyB = pickMeta(parsed.meta, ['Bên B', 'Tác giả']);
+    (isImmortalCourt ? 'Tấu Chương & Đạo Ước Triều Đình' : 'Hợp Đồng Sáng Tác & Bản Quyền');
+  const partyA = pickMeta(parsed.meta, ['Bên A', 'Nền tảng', 'Bên lập']);
+  const partyB = pickMeta(parsed.meta, ['Bên B', 'Tác giả', 'Bên nhận']);
   const signDate = pickMeta(parsed.meta, ['Ngày ký', 'Thời gian']);
   const note = pickMeta(parsed.meta, ['Ghi chú', 'Lưu ý']);
 
@@ -2058,7 +2228,11 @@ const ContractCard = memo(function ContractCard({
       <div className="border-b border-amber-300/20 bg-amber-500/[0.08] px-3.5 py-3 text-center">
         <div className="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-widest text-amber-300">
           <FileSignature className="h-3.5 w-3.5" />
-          <span>Văn Bản Hợp Đồng Chính Thức</span>
+          <span>
+            {isImmortalCourt
+              ? 'Thánh Chỉ · Tấu Chương Triều Đình'
+              : 'Văn Bản Hợp Đồng Chính Thức'}
+          </span>
         </div>
         <h4 className="mt-1 text-sm font-extrabold text-amber-50 break-words">
           {title}
@@ -2071,7 +2245,7 @@ const ContractCard = memo(function ContractCard({
             {partyA && (
               <div>
                 <div className="text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">
-                  Bên A (Nền tảng)
+                  {isImmortalCourt ? 'Chấp Ấn · Bên Lập' : 'Bên A (Nền tảng)'}
                 </div>
                 <div className="mt-0.5 font-semibold text-slate-100 break-words">
                   {partyA}
@@ -2081,7 +2255,7 @@ const ContractCard = memo(function ContractCard({
             {partyB && (
               <div>
                 <div className="text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">
-                  Bên B (Tác giả)
+                  {isImmortalCourt ? 'Phụng Chỉ · Bên Nhận' : 'Bên B (Tác giả)'}
                 </div>
                 <div className="mt-0.5 font-semibold text-slate-100 break-words">
                   {partyB}
@@ -3003,6 +3177,7 @@ const LK_FATE_LABEL_MAP: Record<string, string> = {
   lk_hud: 'Bảng trạng thái',
   lk_card: 'Thẻ thông tin',
   lk_note: 'Ghi chú',
+  lk_memo: 'Ghi chép',
   lk_scene: 'Chuyển cảnh',
   lk_parallel: 'Tuyến ngầm song song',
   lk_undertone: 'Tuyến ngầm song song',
@@ -3011,6 +3186,40 @@ const LK_FATE_LABEL_MAP: Record<string, string> = {
   lk_title: 'Hiệu ứng tiêu đề',
   lk_box: 'Khung nội dung',
   lk_banner: 'Tiêu đề cảnh',
+};
+
+const IMMORTAL_COURT_FATE_LABEL_MAP: Record<string, string> = {
+  wechat: 'Ngọc Giản Truyền Tin',
+  qq: 'Ngọc Giản Truyền Tin',
+  lk_msg: 'Ngọc Giản Truyền Tin',
+  chat: 'Truyền Âm Phù',
+  sms: 'Truyền Âm Phù',
+  call: 'Truyền Âm Phù',
+  lk_chat: 'Truyền Âm Phù',
+  lk_phone: 'Truyền Âm Phù',
+  email: 'Mật Hàm · Thư Tín',
+  lk_letter: 'Mật Hàm · Thư Tín',
+  system: 'Thánh Chỉ · Thiên Cơ',
+  notification: 'Thánh Chỉ · Thiên Cơ',
+  notify: 'Thánh Chỉ · Thiên Cơ',
+  alert: 'Thánh Chỉ · Thiên Cơ',
+  notice: 'Thánh Chỉ · Thiên Cơ',
+  lk_system: 'Thánh Chỉ · Thiên Cơ',
+  lk_alert: 'Thánh Chỉ · Thiên Cơ',
+  lk_notice: 'Thánh Chỉ · Thiên Cơ',
+  lk_memo: 'Mật Lục',
+  lk_note: 'Mật Lục',
+  lk_diary: 'Mật Lục',
+  memo: 'Mật Lục',
+  note: 'Mật Lục',
+  notes: 'Mật Lục',
+  diary: 'Mật Lục',
+  ghi_chep: 'Mật Lục',
+  lk_status: 'Khí Vận & Triều Cục',
+  lk_hud: 'Khí Vận & Triều Cục',
+  lk_card: 'Ngọc Điệp · Hồ Sơ',
+  lk_news: 'Thiên Cơ Bảng',
+  news: 'Thiên Cơ Bảng',
 };
 
 /* ============================================================================
@@ -3244,21 +3453,51 @@ const TitleEffectCard = memo(function TitleEffectCard({
 const GenericFateCard = memo(function GenericFateCard({
   type,
   lines,
+  isImmortalCourt = false,
 }: {
   type: string;
   lines: string[];
+  isImmortalCourt?: boolean;
 }) {
   const parsed = parseBlockContent(lines);
   const lowerType = type.trim().toLowerCase();
-  const displayType =
+  let displayType =
+    (isImmortalCourt ? IMMORTAL_COURT_FATE_LABEL_MAP[lowerType] : undefined) ||
     LK_FATE_LABEL_MAP[lowerType] ||
     (lowerType.startsWith('lk_')
       ? lowerType.replace(/^lk_/, '').replace(/[_-]+/g, ' ').trim() || 'Thẻ Kính Giới'
       : type);
+
+  if (isImmortalCourt) {
+    if (/^(?:ghi\s*ch[eé]p|ghi\s*ch[uú]|memo|note|nh[aậ]t\s*k[yý])$/i.test(displayType.trim())) {
+      displayType = 'Mật Lục';
+    } else if (/^(?:wechat|chat|tin\s*nh[aắ]n)$/i.test(displayType.trim())) {
+      displayType = 'Ngọc Giản Truyền Tin';
+    } else if (/^(?:system|h[eệ]\s*th[oố]ng|th[oô]ng\s*b[aá]o)$/i.test(displayType.trim())) {
+      displayType = 'Thánh Chỉ · Thiên Cơ';
+    }
+  }
+
   return (
-    <div className="my-3.5 w-full max-w-full overflow-hidden rounded-2xl border border-slate-700/80 bg-[#121928] shadow-md">
-      <div className="flex items-center gap-2 border-b border-white/[0.07] bg-white/[0.04] px-3.5 py-2 text-xs font-bold uppercase tracking-wide text-slate-200">
-        <Building2 className="h-3.5 w-3.5 text-sky-300" />
+    <div
+      className={`my-3.5 w-full max-w-full overflow-hidden rounded-2xl border shadow-md ${
+        isImmortalCourt
+          ? 'border-amber-400/30 bg-[#191512]'
+          : 'border-slate-700/80 bg-[#121928]'
+      }`}
+    >
+      <div
+        className={`flex items-center gap-2 border-b px-3.5 py-2 text-xs font-bold tracking-wide ${
+          isImmortalCourt
+            ? 'border-amber-400/18 bg-amber-500/[0.08] text-amber-100'
+            : 'border-white/[0.07] bg-white/[0.04] uppercase text-slate-200'
+        }`}
+      >
+        {isImmortalCourt ? (
+          <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+        ) : (
+          <Building2 className="h-3.5 w-3.5 text-sky-300" />
+        )}
         <span>{displayType}</span>
       </div>
       <div className="space-y-1.5 p-3.5 text-[13.5px] leading-relaxed text-slate-200">
@@ -3270,7 +3509,13 @@ const GenericFateCard = memo(function GenericFateCard({
         ))}
         {parsed.tokens.map((t, idx) => (
           <div key={`t_${idx}`}>
-            <span className="font-semibold text-sky-300">{t.tag}: </span>
+            <span
+              className={`font-semibold ${
+                isImmortalCourt ? 'text-amber-300' : 'text-sky-300'
+              }`}
+            >
+              {t.tag}:{' '}
+            </span>
             <span>{t.rest}</span>
           </div>
         ))}
@@ -3286,12 +3531,20 @@ const GenericFateCard = memo(function GenericFateCard({
 
 export interface FateUiRendererProps {
   blocks: ParsedFateUiBlock[];
+  isImmortalCourt?: boolean;
+  worldGenre?: string;
 }
 
 export const FateUiRenderer = memo(function FateUiRenderer({
   blocks,
+  isImmortalCourt,
+  worldGenre,
 }: FateUiRendererProps) {
   if (!blocks || blocks.length === 0) return null;
+  const ancientCourt = resolveIsImmortalCourtRenderMode(
+    isImmortalCourt,
+    worldGenre,
+  );
 
   return (
     <div className="w-full max-w-full space-y-2.5">
@@ -3312,11 +3565,28 @@ export const FateUiRenderer = memo(function FateUiRenderer({
         if (t === 'novel' || t === 'novel_chapter' || t === 'manuscript') {
           return <NovelChapterCard key={idx} lines={block.rawLines} />;
         }
-        if (t === 'wechat' || t === 'chat') {
-          return <WeChatCard key={idx} lines={block.rawLines} />;
+        if (
+          t === 'wechat' ||
+          t === 'chat' ||
+          (ancientCourt && (t === 'sms' || t === 'qq' || t === 'call' || t === 'email'))
+        ) {
+          return (
+            <WeChatCard
+              key={idx}
+              lines={block.rawLines}
+              isImmortalCourt={ancientCourt}
+              cardType={t}
+            />
+          );
         }
         if (t === 'system') {
-          return <SystemPanelCard key={idx} lines={block.rawLines} />;
+          return (
+            <SystemPanelCard
+              key={idx}
+              lines={block.rawLines}
+              isImmortalCourt={ancientCourt}
+            />
+          );
         }
         if (
           t === 'notification' ||
@@ -3324,13 +3594,25 @@ export const FateUiRenderer = memo(function FateUiRenderer({
           t === 'alert' ||
           t === 'notice'
         ) {
-          return <NotificationCard key={idx} lines={block.rawLines} />;
+          return (
+            <NotificationCard
+              key={idx}
+              lines={block.rawLines}
+              isImmortalCourt={ancientCourt}
+            />
+          );
         }
         if (t === 'bank') {
           return <BankCard key={idx} lines={block.rawLines} />;
         }
         if (t === 'contract' || t === 'document') {
-          return <ContractCard key={idx} lines={block.rawLines} />;
+          return (
+            <ContractCard
+              key={idx}
+              lines={block.rawLines}
+              isImmortalCourt={ancientCourt}
+            />
+          );
         }
         if (t === 'forum' || t === 'lkn' || t === 'long_khong' || t === 'news') {
           return <ForumCard key={idx} lines={block.rawLines} />;
@@ -3359,7 +3641,14 @@ export const FateUiRenderer = memo(function FateUiRenderer({
             />
           );
         }
-        return <GenericFateCard key={idx} type={block.type} lines={block.rawLines} />;
+        return (
+          <GenericFateCard
+            key={idx}
+            type={block.type}
+            lines={block.rawLines}
+            isImmortalCourt={ancientCourt}
+          />
+        );
       })}
     </div>
   );

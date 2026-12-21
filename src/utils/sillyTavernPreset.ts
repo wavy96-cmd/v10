@@ -2329,11 +2329,139 @@ function buildRegexCacheSignature(
   return `${regexStoreVersion}|${getTavernHelperVarsVersion()}|${target}|${snap?.playerName || ''}|${snap?.charName || ''}|${extraSig}`;
 }
 
+const LK_FX_MAX_PLAIN_LENGTH = 200;
+const LK_FX_FORBIDDEN_INNER_BLOCK_RE =
+  /<(?:div|p|section|article|details|summary|table|blockquote|hr|ul|ol|li|h[1-6]|fate_ui|lk_stamp|lk_status|lk_hud|lk_mind|lk_parallel|lk_theater|lk_choices|lk_memo|lk_note|lk_card|mvu_state|UpdateVariable)\b|<br\s*\/?>\s*<br\s*\/?>/i;
+
+/**
+ * Sanitizes `<lk_fx ...>...</lk_fx>` tags before display regexes / renderers run:
+ * - Keeps `<lk_fx ...>...</lk_fx>` ONLY when it has a matching closing `</lk_fx>` before any next `<lk_fx`,
+ *   stays within a single paragraph (no blank-line paragraph break or block tags), and has <= 200 plain-text chars.
+ * - Automatically strips unclosed opening `<lk_fx ...>`, oversized (>200 chars) / multi-paragraph `<lk_fx>` wrappers,
+ *   and any stray orphan `</lk_fx>` tags so subsequent prose and `<span class="lkp-dlg">` are never swallowed.
+ */
+export function sanitizeMalformedLkFxTags(input: string): string {
+  if (!input || !/(?:<|&lt;)\/?lk_fx\b/i.test(input)) {
+    return input;
+  }
+
+  // Protect <style>, <script>, <pre>, <code> blocks from modification
+  const protectedBlocks: string[] = [];
+  let work = input.replace(
+    /<(style|script|pre|code)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+    (match) => {
+      const idx = protectedBlocks.length;
+      protectedBlocks.push(match);
+      return `\uE016LKFXPROT_${idx}\uE017`;
+    },
+  );
+
+  // Normalize entity-escaped &lt;lk_fx ...&gt; / &lt;/lk_fx&gt; so malformed escaped tags are also cleaned
+  if (/&lt;\/?lk_fx\b/i.test(work)) {
+    work = work.replace(
+      /&lt;(\/?)lk_fx\b((?:(?!&gt;).)*?)&gt;/gi,
+      (_m, slash: string, rawAttrs: string) => {
+        const decodedAttrs = (rawAttrs || '')
+          .replace(/&quot;/gi, '"')
+          .replace(/&#0*39;|&#x0*27;/gi, "'");
+        return `<${slash}lk_fx${decodedAttrs}>`;
+      },
+    );
+  }
+
+  const validPairs: string[] = [];
+  const openRe = /<lk_fx\b([^>]*)>/gi;
+  const closeRe = /<\/lk_fx\s*>/gi;
+  const nextOpenRe = /<lk_fx\b[^>]*>/gi;
+
+  let out = '';
+  let cursor = 0;
+
+  while (cursor < work.length) {
+    openRe.lastIndex = cursor;
+    const openMatch = openRe.exec(work);
+    if (!openMatch) {
+      out += work.slice(cursor);
+      break;
+    }
+
+    out += work.slice(cursor, openMatch.index);
+    const openEnd = openMatch.index + openMatch[0].length;
+    const rawAttrs = openMatch[1] || '';
+
+    // Self-closing <lk_fx ... /> has no content -> strip cleanly
+    if (/\/\s*$/.test(rawAttrs)) {
+      cursor = openEnd;
+      continue;
+    }
+
+    closeRe.lastIndex = openEnd;
+    const closeMatch = closeRe.exec(work);
+
+    nextOpenRe.lastIndex = openEnd;
+    const nestedOpenMatch = nextOpenRe.exec(work);
+
+    const hasDirectClose =
+      Boolean(closeMatch) &&
+      (!nestedOpenMatch || closeMatch!.index < nestedOpenMatch.index);
+
+    if (hasDirectClose && closeMatch) {
+      const inner = work.slice(openEnd, closeMatch.index);
+      const trimmedInner = inner.trim();
+      const hasParagraphBreak =
+        /\r?\n\s*\r?\n/.test(trimmedInner) ||
+        LK_FX_FORBIDDEN_INNER_BLOCK_RE.test(trimmedInner);
+      const plainText = trimmedInner
+        .replace(/<[^>]+>/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      if (
+        !hasParagraphBreak &&
+        plainText.length > 0 &&
+        plainText.length <= LK_FX_MAX_PLAIN_LENGTH
+      ) {
+        const closeEnd = closeMatch.index + closeMatch[0].length;
+        const idx = validPairs.length;
+        validPairs.push(work.slice(openMatch.index, closeEnd));
+        out += `\uE018LKFXVALID_${idx}\uE019`;
+        cursor = closeEnd;
+        continue;
+      }
+    }
+
+    // Invalid (unclosed, nested before close, multi-paragraph, block content, empty, or >200 chars):
+    // Strip the opening <lk_fx ...> tag and continue scanning inner text as normal prose
+    cursor = openEnd;
+  }
+
+  // Strip any remaining orphan/unmatched </lk_fx> closing tags (valid pairs are safely tokenized)
+  out = out.replace(/<\/lk_fx\s*>/gi, '');
+
+  // Restore valid short paired <lk_fx ...>...</lk_fx> tags
+  if (validPairs.length > 0) {
+    out = out.replace(/\uE018LKFXVALID_(\d+)\uE019/g, (_m, idxStr: string) => {
+      const idx = Number(idxStr);
+      return validPairs[idx] ?? '';
+    });
+  }
+
+  // Restore protected <style>, <script>, <pre>, <code> blocks
+  if (protectedBlocks.length > 0) {
+    out = out.replace(/\uE016LKFXPROT_(\d+)\uE017/g, (_m, idxStr: string) => {
+      const idx = Number(idxStr);
+      return protectedBlocks[idx] ?? '';
+    });
+  }
+
+  return out;
+}
+
 export function applyCardDisplayRegexFirst(
   text: string,
   cardRulesOverride?: SillyTavernRegexRule[] | null,
 ): { text: string; transformedByCardRegex: boolean } {
-  const input = String(text || '');
+  const input = sanitizeMalformedLkFxTags(String(text || ''));
   if (!input) return { text: input, transformedByCardRegex: false };
 
   const effectiveCardRules =
@@ -2406,8 +2534,10 @@ export function applySillyTavernRegexRules(
   target: 'display' | 'prompt',
   customRules?: SillyTavernRegexRule[],
 ): string {
-  const input = String(text || '');
-  if (!input) return input;
+  const rawInput = String(text || '');
+  if (!rawInput) return rawInput;
+  const input =
+    target === 'display' ? sanitizeMalformedLkFxTags(rawInput) : rawInput;
 
   // When displaying an active SillyTavern Character Card that brings its own regexRules,
   // run the card's scoped regexRules FIRST so global preset rules (e.g. Kính Giới prose wrappers)

@@ -377,6 +377,13 @@ import {
 import { patchEidolonHudTextWithSanitizedMeta } from './utils/eidolonVrmmoMvuHelper';
 import { patchXianxiaVrmmoHudTextWithSanitizedMeta } from './utils/xianxiaVrmmoHelper';
 import {
+  createInitialImmortalCourtMvuSnapshot,
+  IMMORTAL_COURT_DISPLAY_NAME,
+  IMMORTAL_COURT_GENRE_ID,
+  isImmortalCourtWorld,
+  syncImmortalCourtSnapshotFromTurn,
+} from './utils/immortalCourtMvuHelper';
+import {
   applyDirectMainCharacterSwitch,
   type DirectMcSwitchInput,
 } from './utils/mcRename';
@@ -643,6 +650,7 @@ const IMPORTED_GENRE_DEFAULT_WORLD_NAMES: Readonly<Record<string, string>> =
     football: 'EA SPORTS FC 26 Career',
     webnovel: 'Theo Đuổi Ước Mơ Tại Khởi Điểm',
     dong_kinh: 'Đông Kinh Mộng Hoa Lục',
+    [IMMORTAL_COURT_GENRE_ID]: IMMORTAL_COURT_DISPLAY_NAME,
   });
 
 const STORY_ORIGINAL_BG_STORAGE_KEY = 'ARK_STORY_ORIGINAL_BG_V1';
@@ -8115,6 +8123,38 @@ export default function App() {
           }
 
           if (
+            isImmortalCourtWorld(
+              latest.world,
+              latest.player,
+              extractedMvuState || previousMvuBeforeTurn,
+              latest.turns,
+            )
+          ) {
+            const boundCompForCourt = getStoryBoundCompanionFromState(latest);
+            const baseForCourt =
+              extractedMvuState ||
+              previousMvuBeforeTurn ||
+              createInitialImmortalCourtMvuSnapshot({
+                world: latest.world,
+                player: latest.player,
+                mcName: mvuMcNameForSave,
+                companionNpcs: boundCompForCourt?.npcs,
+                lorebook: latest.world?.lorebook,
+              });
+            extractedMvuState = syncImmortalCourtSnapshotFromTurn({
+              snapshot: baseForCourt,
+              previousMvu: previousMvuBeforeTurn,
+              world: latest.world,
+              player: latest.player,
+              mcName: mvuMcNameForSave,
+              companionNpcs: boundCompForCourt?.npcs,
+              characterStates: latest.memory?.characterStates,
+              turns: priorBranchTurnsForMvu,
+              currentProse: finalText || rawFinalText || '',
+            });
+          }
+
+          if (
             mvuEligibilityForSave.flavor === 'football' ||
             /EA\s*(?:SPORTS\s*)?FC\s*26/i.test(finalText)
           ) {
@@ -10356,7 +10396,7 @@ export default function App() {
         activeCompanionId: syncedCompanion.id,
         activeStoryCompanionId: syncedCompanion.id,
       } as ArkState);
-      const initialTurnMvu = setupMvuEligibility.eligible
+      const seededTurnMvu = setupMvuEligibility.eligible
         ? seedInitialMvuFromWorldSetup({
             flavor: setupMvuEligibility.flavor,
             baseSnapshot: rawBaseTurnMvu,
@@ -10371,6 +10411,22 @@ export default function App() {
                 : formattedStartClock.compactLabel,
           })
         : rawBaseTurnMvu;
+
+      const initialTurnMvu = isImmortalCourtWorld(
+        nextWorld,
+        nextPlayer,
+        seededTurnMvu,
+      )
+        ? createInitialImmortalCourtMvuSnapshot({
+            baseSnapshot: seededTurnMvu,
+            world: nextWorld,
+            player: nextPlayer,
+            mcName: nextPlayer.name,
+            companionNpcs: syncedCompanion.npcs,
+            lorebook: nextWorld.lorebook,
+            openingScenario: dynamicOpeningPrompt || payload.openingScenario,
+          })
+        : seededTurnMvu;
 
       let initialTurns: Turn[] = [];
       if (usedDongKinhBuiltInOpening) {
@@ -14452,8 +14508,8 @@ export default function App() {
           style={{
             paddingBottom: isBottomNavHidden
               ? isConfigView
-                ? '12px'
-                : '32px'
+                ? 'max(12px, env(safe-area-inset-bottom))'
+                : 'calc(max(1rem, env(safe-area-inset-bottom)) + 20px)'
               : 'calc(var(--nav-h) + var(--safe-b) + 24px)',
           }}
         >
@@ -14503,7 +14559,11 @@ export default function App() {
             }
           >
             {shouldKeepChatMounted && (
-              <div className={isChatView ? 'block' : 'hidden'}>
+              <div
+                className={
+                  isChatView ? 'block [touch-action:pan-y]' : 'hidden'
+                }
+              >
                 <LazyViewErrorBoundary resetKey="chat">
                   <Suspense fallback={isChatView ? <ViewLoadingFallback /> : null}>
                     <ChatView

@@ -53,6 +53,7 @@ import {
   hasActiveVarDependentDisplayRegexRules,
   hasLkpHtmlMarkup,
   readStoredTavernHelperVars,
+  sanitizeMalformedLkFxTags,
   subscribeSillyTavernRegexRules,
   subscribeTavernHelperVars,
   substituteDisplayCardMacros,
@@ -267,6 +268,12 @@ const STORY_PROSE_CONTAINER_CLASS =
   'min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[15.5px] sm:text-[16px] leading-[1.82] text-slate-200/95 selection:bg-sky-400/25';
 
 const SKIP_CODE_TAGS: ReadonlySet<string> = new Set(['code', 'rt', 'rp']);
+const SKIP_CODE_AND_SPAN_TAGS: ReadonlySet<string> = new Set([
+  'code',
+  'rt',
+  'rp',
+  'span',
+]);
 const SKIP_CODE_AND_BUTTON_TAGS: ReadonlySet<string> = new Set([
   'code',
   'button',
@@ -5699,11 +5706,217 @@ function stripArkInternalTagsForLkp(rawAssistant: string): string {
     .trim();
 }
 
+const SAFE_INLINE_CLASS_NAME_RE = /^[a-zA-Z0-9_\s-]+$/;
+
+function convertValidLkFxToSafeSpan(input: string): string {
+  if (!input || !/<\/?lk_fx\b/i.test(input)) return input;
+  return input
+    .replace(
+      /<lk_fx\b([^>]*)>([\s\S]*?)<\/lk_fx\s*>/gi,
+      (_m, rawAttrs: string, inner: string) => {
+        const typeMatch =
+          /\btype\s*=\s*(?:"([a-zA-Z0-9_-]{1,32})"|'([a-zA-Z0-9_-]{1,32})'|([a-zA-Z0-9_-]{1,32}))/i.exec(
+            rawAttrs || '',
+          );
+        const fxType = (
+          typeMatch?.[1] ??
+          typeMatch?.[2] ??
+          typeMatch?.[3] ??
+          'fx'
+        ).toLowerCase();
+        return `<span class="lkp-fx lkp-fx-${fxType}" data-fx-type="${fxType}">${inner}</span>`;
+      },
+    )
+    .replace(/<\/?lk_fx\b[^>]*>/gi, '');
+}
+
+function normalizeSafeInlineKinhGioiTags(
+  input: string,
+  convertRemainingValidLkFx = false,
+): string {
+  if (!input) return input;
+  let out = sanitizeMalformedLkFxTags(input);
+
+  // Recover any entity-escaped safe Kính Giới inline spans (e.g. &lt;span class=&quot;lkp-dlg&quot;&gt;...&lt;/span&gt;)
+  if (out.includes('&lt;')) {
+    out = out.replace(
+      /&lt;span\b(?:(?!&gt;).)*?\bclass=(?:&quot;([a-zA-Z0-9_\s-]+)&quot;|&#0*39;([a-zA-Z0-9_\s-]+)&#0*39;|&#x0*27;([a-zA-Z0-9_\s-]+)&#x0*27;)(?:(?!&gt;).)*?&gt;((?:(?!&lt;\/?span\b)[\s\S])*?)&lt;\/span\s*&gt;/gi,
+      (
+        full,
+        clsDq?: string,
+        clsSq?: string,
+        clsHex?: string,
+        inner?: string,
+      ) => {
+        const cls = (clsDq ?? clsSq ?? clsHex ?? '').trim();
+        if (
+          !cls ||
+          !SAFE_INLINE_CLASS_NAME_RE.test(cls) ||
+          !/\blkp-[a-z0-9_-]+\b/i.test(cls)
+        ) {
+          return full;
+        }
+        return `<span class="${cls}">${inner ?? ''}</span>`;
+      },
+    );
+  }
+
+  if (convertRemainingValidLkFx && /<\/?lk_fx\b/i.test(out)) {
+    // Protect <style>, <script>, <pre>, <code> before converting remaining valid short paired <lk_fx>
+    const protectedBlocks: string[] = [];
+    out = out.replace(
+      /<(style|script|pre|code)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+      (match) => {
+        const idx = protectedBlocks.length;
+        protectedBlocks.push(match);
+        return `\uE01CLKSafeProt_${idx}\uE01D`;
+      },
+    );
+    out = convertValidLkFxToSafeSpan(out);
+    if (protectedBlocks.length > 0) {
+      out = out.replace(/\uE01CLKSafeProt_(\d+)\uE01D/g, (_m, idxStr: string) => {
+        return protectedBlocks[Number(idxStr)] ?? '';
+      });
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Masks strictly whitelisted balanced inline HTML tags (such as `<span class="lkp-dlg">...</span>`,
+ * `<span class="lkp-fx ...">...</span>`, `<em>`, `<strong>`, `<ruby>`, etc.) before `escapeHtml()`
+ * so safe inline styling renders properly while untrusted tags/attributes are escaped or stripped.
+ */
+function maskSafeInlineHtmlBeforeEscape(
+  input: string,
+  addArkFallbackClasses = false,
+): { masked: string; tokens: string[] } {
+  const normalized = normalizeSafeInlineKinhGioiTags(input, true);
+  if (!normalized.includes('<')) {
+    return { masked: normalized, tokens: [] };
+  }
+
+  const tokens: string[] = [];
+  const pushToken = (safeHtml: string): string => {
+    const idx = tokens.length;
+    tokens.push(safeHtml);
+    return `\uE01AARKSAFEINLINE_${idx}\uE01B`;
+  };
+
+  type InlinePart = {
+    kind: 'text' | 'open' | 'close' | 'void';
+    raw: string;
+    tag?: string;
+    safe?: string;
+  };
+
+  const tagRe =
+    /<(\/?)(span|em|strong|b|i|u|s|mark|small|sub|sup|ruby|rt|rp|br)\b([^>]*)>/gi;
+  const parts: InlinePart[] = [];
+  let lastIdx = 0;
+  let m: RegExpExecArray | null;
+
+  while ((m = tagRe.exec(normalized)) !== null) {
+    if (m.index > lastIdx) {
+      parts.push({ kind: 'text', raw: normalized.slice(lastIdx, m.index) });
+    }
+    const isClose = m[1] === '/';
+    const tag = m[2].toLowerCase();
+    const rawAttrs = m[3] || '';
+
+    if (tag === 'br') {
+      if (!isClose) {
+        parts.push({ kind: 'void', raw: m[0], tag, safe: '<br>' });
+      }
+    } else if (!isClose) {
+      if (tag === 'span') {
+        const clsMatch = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(rawAttrs);
+        const rawCls = (clsMatch?.[1] ?? clsMatch?.[2] ?? '').trim();
+        if (rawCls && SAFE_INLINE_CLASS_NAME_RE.test(rawCls)) {
+          let finalCls = rawCls;
+          if (addArkFallbackClasses) {
+            if (/\blkp-dlg\b/i.test(rawCls) && !/\btext-/.test(rawCls)) {
+              finalCls = `${rawCls} text-slate-50`;
+            } else if (/\blkp-fx\b/i.test(rawCls) && !/\btext-/.test(rawCls)) {
+              finalCls = `${rawCls} font-semibold text-amber-200`;
+            }
+          }
+          const fxTypeMatch =
+            /\bdata-fx-type\s*=\s*(?:"([a-zA-Z0-9_-]{1,32})"|'([a-zA-Z0-9_-]{1,32})')/i.exec(
+              rawAttrs,
+            );
+          const fxTypeAttr = fxTypeMatch
+            ? ` data-fx-type="${(fxTypeMatch[1] ?? fxTypeMatch[2] ?? '').toLowerCase()}"`
+            : '';
+          parts.push({
+            kind: 'open',
+            raw: m[0],
+            tag,
+            safe: `<span class="${finalCls}"${fxTypeAttr}>`,
+          });
+        } else {
+          // Strip bare or unsafe <span ...> opening tag (preserve text content)
+          parts.push({ kind: 'text', raw: '' });
+        }
+      } else {
+        parts.push({ kind: 'open', raw: m[0], tag, safe: `<${tag}>` });
+      }
+    } else {
+      parts.push({ kind: 'close', raw: m[0], tag, safe: `</${tag}>` });
+    }
+    lastIdx = tagRe.lastIndex;
+  }
+
+  if (lastIdx < normalized.length) {
+    parts.push({ kind: 'text', raw: normalized.slice(lastIdx) });
+  }
+
+  // Pair open & close tags so only balanced safe tags are emitted and stray/unclosed tags are stripped cleanly
+  const openStack: Array<{ partIdx: number; tag: string }> = [];
+  const keep = new Array<boolean>(parts.length).fill(false);
+  for (let i = 0; i < parts.length; i += 1) {
+    const p = parts[i];
+    if (p.kind === 'text' || p.kind === 'void') {
+      keep[i] = true;
+    } else if (p.kind === 'open' && p.tag) {
+      openStack.push({ partIdx: i, tag: p.tag });
+    } else if (p.kind === 'close' && p.tag) {
+      for (let s = openStack.length - 1; s >= 0; s -= 1) {
+        if (openStack[s].tag === p.tag) {
+          keep[openStack[s].partIdx] = true;
+          keep[i] = true;
+          openStack.splice(s, 1);
+          break;
+        }
+      }
+    }
+  }
+
+  const masked = parts
+    .map((p, idx) => {
+      if (!keep[idx]) return '';
+      if (p.kind === 'text') return p.raw;
+      return p.safe ? pushToken(p.safe) : '';
+    })
+    .join('');
+
+  return { masked, tokens };
+}
+
+function restoreSafeInlineHtmlTokens(html: string, tokens: string[]): string {
+  if (tokens.length === 0) return html;
+  return html.replace(/\uE01AARKSAFEINLINE_(\d+)\uE01B/g, (_m, idxStr: string) => {
+    return tokens[Number(idxStr)] ?? '';
+  });
+}
+
 function formatLkpInlineMarkdown(
   rawText: string,
   searchRegex: RegExp | null,
 ): string {
-  let html = escapeHtml(rawText);
+  const { masked, tokens } = maskSafeInlineHtmlBeforeEscape(rawText, false);
+  let html = restoreSafeInlineHtmlTokens(escapeHtml(masked), tokens);
 
   // Fallback <lk_ruby> if any remained raw
   if (html.includes('&lt;lk_ruby')) {
@@ -6284,6 +6497,10 @@ export function compileLkpDisplayHtml(
   // Normalize glued `<fate_ui>:::` and `}:::` / `.:::` / `]:::` / `:::</fate_ui>` BEFORE any regex/DOMParser runs
   // (protecting `<style>` and already-rendered Kính Giới HTML containers)
   preCleaned = preprocessFateUiAndTripleColons(preCleaned);
+
+  // Strip unclosed/multi-paragraph/>200-char <lk_fx> tags, convert remaining valid short <lk_fx> pairs,
+  // and recover any entity-escaped <span class="lkp-dlg"> BEFORE card extraction & DOMParser run
+  preCleaned = normalizeSafeInlineKinhGioiTags(preCleaned, true);
 
   // Convert any un-expanded raw <lk_stamp> / <lk_mind> / <lk_status> / <lk_parallel> / <lk_theater> / <lk_memo> / <lk_choices> / <lk_*> tags
   // into framed LKP HTML BEFORE DOMParser runs so unknown custom tags are never unwrapped or escaped as raw text
@@ -7210,8 +7427,10 @@ function formatInlineHtml(
   charMatcher: CharacterMatcher,
   searchRegex: RegExp | null,
 ): string {
-  // 1. Escape all raw HTML first so untrusted text can never inject tags or attributes
-  let html = escapeHtml(rawLine);
+  // 1. Preserve strictly whitelisted balanced inline tags (e.g. <span class="lkp-dlg">, valid short <lk_fx>)
+  //    and escape all other raw HTML so untrusted tags/attributes can never inject markup
+  const { masked, tokens } = maskSafeInlineHtmlBeforeEscape(rawLine, true);
+  let html = restoreSafeInlineHtmlTokens(escapeHtml(masked), tokens);
 
   // 1b. Render safe Kính Giới inline ruby annotations (<lk_ruby rt="chú âm">chữ gốc</lk_ruby>)
   if (html.includes('&lt;lk_ruby')) {
@@ -7359,7 +7578,7 @@ function formatInlineHtml(
     SKIP_CODE_TAGS,
   );
 
-  // 6. Dialogue quotes subtle clarity highlight
+  // 6. Dialogue quotes subtle clarity highlight (skip inside existing <span> such as .lkp-dlg)
   if (html.includes('&quot;') || html.includes('“') || html.includes('「')) {
     html = transformTextNodes(
       html,
@@ -7371,7 +7590,7 @@ function formatInlineHtml(
           )
           .replace(/“([^”]{2,320})”/g, '<span class="text-slate-50">“$1”</span>')
           .replace(/「([^」]{2,320})」/g, '<span class="text-slate-50">「$1」</span>'),
-      SKIP_CODE_TAGS,
+      SKIP_CODE_AND_SPAN_TAGS,
     );
   }
 
@@ -7413,6 +7632,7 @@ const LK_CONTROL_OR_INLINE_TAGS: ReadonlySet<string> = new Set([
   'lk_cot',
   'lk_review',
   'lk_ruby',
+  'lk_fx',
   'lk_beat',
   'lk_wc',
 ]);
@@ -7736,12 +7956,96 @@ function renderTitleEffectCardHtml(
   return `<div class="lkp-title-card ark-ui-island my-4 overflow-hidden rounded-2xl border border-amber-400/30 bg-gradient-to-br from-[#1b1612]/95 via-[#151828]/95 to-[#101524]/95 px-4 py-3.5 text-center shadow-md">${metaHtml}${titleHtml}${subHtml}</div>`;
 }
 
+const IMMORTAL_COURT_LK_TAG_OVERRIDES: Record<
+  string,
+  { icon: string; label: string; border: string; bg: string; title: string }
+> = {
+  lk_memo: {
+    icon: '📜',
+    label: 'Mật Lục',
+    border: 'border-amber-400/30',
+    bg: 'bg-[#191512]/92',
+    title: 'text-amber-200',
+  },
+  lk_note: {
+    icon: '📜',
+    label: 'Mật Lục',
+    border: 'border-amber-400/30',
+    bg: 'bg-[#191512]/92',
+    title: 'text-amber-200',
+  },
+  lk_diary: {
+    icon: '📜',
+    label: 'Mật Lục',
+    border: 'border-amber-400/30',
+    bg: 'bg-[#191512]/92',
+    title: 'text-amber-200',
+  },
+  lk_letter: {
+    icon: '✉️',
+    label: 'Mật Hàm · Thư Tín',
+    border: 'border-amber-400/30',
+    bg: 'bg-[#1a1511]/92',
+    title: 'text-amber-100',
+  },
+  lk_msg: {
+    icon: '✦',
+    label: 'Ngọc Giản Truyền Tin',
+    border: 'border-amber-400/30',
+    bg: 'bg-[#181410]/92',
+    title: 'text-amber-100',
+  },
+  lk_chat: {
+    icon: '✦',
+    label: 'Truyền Âm Phù',
+    border: 'border-amber-400/30',
+    bg: 'bg-[#181410]/92',
+    title: 'text-amber-100',
+  },
+  lk_phone: {
+    icon: '✦',
+    label: 'Truyền Âm Phù',
+    border: 'border-amber-400/30',
+    bg: 'bg-[#181410]/92',
+    title: 'text-amber-100',
+  },
+  lk_alert: {
+    icon: '📜',
+    label: 'Thánh Chỉ · Thiên Cơ',
+    border: 'border-amber-400/35',
+    bg: 'bg-[#1e1511]/92',
+    title: 'text-amber-200',
+  },
+  lk_notice: {
+    icon: '📜',
+    label: 'Thánh Chỉ · Thiên Cơ',
+    border: 'border-amber-400/35',
+    bg: 'bg-[#1e1511]/92',
+    title: 'text-amber-200',
+  },
+  lk_system: {
+    icon: '📜',
+    label: 'Thánh Chỉ · Thiên Cơ',
+    border: 'border-amber-400/35',
+    bg: 'bg-[#1e1511]/92',
+    title: 'text-amber-200',
+  },
+  lk_news: {
+    icon: '📜',
+    label: 'Thiên Cơ Bảng',
+    border: 'border-amber-400/30',
+    bg: 'bg-[#1b1512]/92',
+    title: 'text-amber-200',
+  },
+};
+
 function renderLkTagBlockHtml(
   rawTagName: string,
   rawAttrs: string,
   rawInner: string,
   charMatcher?: CharacterMatcher,
   searchRegex?: RegExp | null,
+  isImmortalCourt = false,
 ): string {
   const tagName = rawTagName.toLowerCase();
   const attrs = parseLkXmlAttrs(rawAttrs);
@@ -7964,6 +8268,7 @@ function renderLkTagBlockHtml(
   const isParallelTag = LK_COLLAPSIBLE_PARALLEL_TAGS.has(tagName);
   const isExtraTag = LK_COLLAPSIBLE_EXTRA_TAGS.has(tagName);
   const theme =
+    (isImmortalCourt ? IMMORTAL_COURT_LK_TAG_OVERRIDES[tagName] : undefined) ||
     LK_TAG_LABELS[tagName] ||
     (isParallelTag
       ? {
@@ -8100,6 +8405,7 @@ function extractRawLkTagBlocksToTokens(
   input: string,
   charMatcher?: CharacterMatcher,
   searchRegex?: RegExp | null,
+  isImmortalCourt = false,
 ): { textWithTokens: string; blocks: string[] } {
   if (!input || !SEMANTIC_STORY_XML_QUICK_RE.test(input)) {
     return { textWithTokens: input, blocks: [] };
@@ -8135,7 +8441,7 @@ function extractRawLkTagBlocksToTokens(
     (full, tagName: string, attrs: string, inner: string) => {
       if (LK_CONTROL_OR_INLINE_TAGS.has(tagName.toLowerCase())) return full;
       return pushFramedBlock(
-        renderLkTagBlockHtml(tagName, attrs, inner, charMatcher, searchRegex),
+        renderLkTagBlockHtml(tagName, attrs, inner, charMatcher, searchRegex, isImmortalCourt),
       );
     },
   );
@@ -8146,7 +8452,7 @@ function extractRawLkTagBlocksToTokens(
     (full, tagName: string, attrs: string) => {
       if (LK_CONTROL_OR_INLINE_TAGS.has(tagName.toLowerCase())) return full;
       return pushFramedBlock(
-        renderLkTagBlockHtml(tagName, attrs, '', charMatcher, searchRegex),
+        renderLkTagBlockHtml(tagName, attrs, '', charMatcher, searchRegex, isImmortalCourt),
       );
     },
   );
@@ -8161,10 +8467,10 @@ function extractRawLkTagBlocksToTokens(
       const hasAttrs = Boolean(attrs && attrs.trim());
       const trimmedLine = (sameLineText || '').trim();
       if (hasAttrs && trimmedLine.length > 90) {
-        return `${pushFramedBlock(renderLkTagBlockHtml(tagName, attrs, '', charMatcher, searchRegex))}${sameLineText}`;
+        return `${pushFramedBlock(renderLkTagBlockHtml(tagName, attrs, '', charMatcher, searchRegex, isImmortalCourt))}${sameLineText}`;
       }
       return pushFramedBlock(
-        renderLkTagBlockHtml(tagName, attrs, trimmedLine, charMatcher, searchRegex),
+        renderLkTagBlockHtml(tagName, attrs, trimmedLine, charMatcher, searchRegex, isImmortalCourt),
       );
     },
   );
@@ -8179,7 +8485,7 @@ function extractRawLkTagBlocksToTokens(
     (full, tagName: string, attrs: string, inner: string) => {
       if (LK_CONTROL_OR_INLINE_TAGS.has(tagName.toLowerCase())) return full;
       return pushFramedBlock(
-        renderLkTagBlockHtml(tagName, attrs, inner, charMatcher, searchRegex),
+        renderLkTagBlockHtml(tagName, attrs, inner, charMatcher, searchRegex, isImmortalCourt),
       );
     },
   );
@@ -8228,6 +8534,7 @@ const FATE_UI_META_BRACKET_RE =
 function getFateUiCardTheme(
   rawType: string,
   bodyLines: string[],
+  isImmortalCourt = false,
 ): {
   icon: string;
   label: string;
@@ -8239,6 +8546,85 @@ function getFateUiCardTheme(
     const sample = bodyLines.slice(0, 4).join('\n');
     if (/\*\*Bánh Rán:\*\*/i.test(sample)) t = 'zhagao';
     else if (/\*\*Thang Viên:\*\*/i.test(sample)) t = 'thangyuan';
+  }
+
+  if (isImmortalCourt) {
+    if (t === 'wechat' || t === 'qq') {
+      return {
+        icon: '✦',
+        label: 'Ngọc Giản Truyền Tin',
+        cardClass:
+          'my-3.5 overflow-hidden rounded-xl border border-amber-400/30 border-l-4 border-l-amber-400 bg-[#181410]/94 shadow-sm',
+        headerClass:
+          'flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/18 bg-amber-500/[0.08] px-3.5 py-2 text-[11.5px] font-bold tracking-wide text-amber-200',
+      };
+    }
+    if (t === 'chat' || t === 'sms' || t === 'call') {
+      return {
+        icon: '✦',
+        label: 'Truyền Âm Phù',
+        cardClass:
+          'my-3.5 overflow-hidden rounded-xl border border-amber-400/30 border-l-4 border-l-amber-400 bg-[#181410]/94 shadow-sm',
+        headerClass:
+          'flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/18 bg-amber-500/[0.08] px-3.5 py-2 text-[11.5px] font-bold tracking-wide text-amber-200',
+      };
+    }
+    if (t === 'email') {
+      return {
+        icon: '✉️',
+        label: 'Mật Hàm · Thư Tín',
+        cardClass:
+          'my-3.5 overflow-hidden rounded-xl border border-amber-400/30 border-l-4 border-l-amber-400 bg-[#1a1511]/94 shadow-sm',
+        headerClass:
+          'flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/18 bg-amber-500/[0.08] px-3.5 py-2 text-[11.5px] font-bold tracking-wide text-amber-200',
+      };
+    }
+    if (
+      t === 'notification' ||
+      t === 'notify' ||
+      t === 'system' ||
+      t === 'alert' ||
+      t === 'notice'
+    ) {
+      return {
+        icon: '📜',
+        label: 'Thánh Chỉ · Thiên Cơ',
+        cardClass:
+          'my-3.5 overflow-hidden rounded-xl border border-amber-400/35 border-l-4 border-l-amber-400 bg-[#1e1511]/94 shadow-sm',
+        headerClass:
+          'flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/20 bg-amber-500/[0.10] px-3.5 py-2 text-[11.5px] font-bold tracking-wide text-amber-200',
+      };
+    }
+    if (t === 'contract' || t === 'document') {
+      return {
+        icon: '📜',
+        label: t === 'contract' ? 'Thánh Chỉ · Minh Ước' : 'Tấu Chương · Công Văn',
+        cardClass:
+          'my-3.5 overflow-hidden rounded-xl border border-amber-400/30 border-l-4 border-l-amber-400 bg-[#1a1511]/94 shadow-sm',
+        headerClass:
+          'flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/18 bg-amber-500/[0.08] px-3.5 py-2 text-[11.5px] font-bold tracking-wide text-amber-200',
+      };
+    }
+    if (t === 'memo' || t === 'note' || t === 'notes' || t === 'diary' || t === 'ghi_chep') {
+      return {
+        icon: '📜',
+        label: 'Mật Lục',
+        cardClass:
+          'my-3.5 overflow-hidden rounded-xl border border-amber-400/30 border-l-4 border-l-amber-400 bg-[#191512]/94 shadow-sm',
+        headerClass:
+          'flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/18 bg-amber-500/[0.08] px-3.5 py-2 text-[11.5px] font-bold tracking-wide text-amber-200',
+      };
+    }
+    if (t === 'weibo' || t === 'trending' || t === 'breaking' || t === 'forum' || t === 'news') {
+      return {
+        icon: '📜',
+        label: t === 'breaking' ? 'Khẩn Báo Biên Ải' : 'Thiên Cơ Bảng',
+        cardClass:
+          'my-3.5 overflow-hidden rounded-xl border border-amber-400/30 border-l-4 border-l-amber-400 bg-[#1b1512]/94 shadow-sm',
+        headerClass:
+          'flex flex-wrap items-center justify-between gap-2 border-b border-amber-400/18 bg-amber-500/[0.08] px-3.5 py-2 text-[11.5px] font-bold tracking-wide text-amber-200',
+      };
+    }
   }
 
   switch (t) {
@@ -8374,10 +8760,12 @@ export function compileStoryTextToHtml(
     emptyPlaceholder?: string;
     useCache?: boolean;
     useArkDefaultUI?: boolean;
+    isImmortalCourt?: boolean;
   } = {},
 ): string {
   const showRawTags = Boolean(options.showRawTags);
   const useArkDefaultUI = options.useArkDefaultUI !== false;
+  const isImmortalCourt = Boolean(options.isImmortalCourt);
   const rawAuditStripped = stripHiddenSceneAuditTags(rawText || '');
   const useCache = options.useCache !== false;
   const text = showRawTags
@@ -8396,7 +8784,7 @@ export function compileStoryTextToHtml(
   }
 
   const cacheKey = useCache
-    ? `${showRawTags ? 'R' : 'P'}\u0001${useArkDefaultUI ? 'U1' : 'U0'}\u0001${query}\u0001${charMatcher.signature}\u0001${text}`
+    ? `${showRawTags ? 'R' : 'P'}\u0001${useArkDefaultUI ? 'U1' : 'U0'}\u0001${isImmortalCourt ? 'IC1' : 'IC0'}\u0001${query}\u0001${charMatcher.signature}\u0001${text}`
     : '';
   if (useCache) {
     const cached = storyHtmlCache.get(cacheKey);
@@ -8444,9 +8832,11 @@ export function compileStoryTextToHtml(
       },
     );
 
-    // Pre-process glued `<fate_ui>:::` and `}:::` / `.:::` / `]:::` / `:::</fate_ui>` BEFORE all parsers
-    const fatePreprocessedText =
-      preprocessFateUiAndTripleColons(summaryTokenizedText);
+    // Pre-process glued `<fate_ui>:::` and `}:::` / `.:::` / `]:::` / `:::</fate_ui>` BEFORE all parsers,
+    // and strip unclosed / multi-paragraph / >200-char `<lk_fx>` tags so they never swallow prose
+    const fatePreprocessedText = sanitizeMalformedLkFxTags(
+      preprocessFateUiAndTripleColons(summaryTokenizedText),
+    );
 
     // Parse & frame ALL Kính Giới / LKP tags (<lk_stamp>, <lk_mind>, <lk_status>, <lk_parallel>, <lk_theater>, <lk_memo>, <lk_choices>, <lk_*>)
     // BEFORE Markdown/HTML escaping so they NEVER leak as literal text (regardless of useArkDefaultUI)
@@ -8454,6 +8844,7 @@ export function compileStoryTextToHtml(
       fatePreprocessedText,
       charMatcher,
       searchRegex,
+      isImmortalCourt,
     );
     const lkTokenizedText = lkExtracted.textWithTokens;
     const lkFramedCardBlocks = lkExtracted.blocks;
@@ -8559,7 +8950,8 @@ export function compileStoryTextToHtml(
 
       // Dedicated HTML renderer for :::wechat supporting [Liên hệ|...], {Nhận|Tên|Nội dung}, {Gửi|...}
       if (normCardType === 'wechat') {
-        let contact = 'WeChat';
+        const ancientBadge = 'Ngọc Giản Truyền Tin';
+        let contact = isImmortalCourt ? ancientBadge : 'WeChat';
         const bubbleHtmlList: string[] = [];
         const curlyRe = /^\{([^}|\r\n]{1,36})\|([\s\S]*)\}$/;
 
@@ -8579,7 +8971,10 @@ export function compileStoryTextToHtml(
             const mk = mm[1].trim();
             const mv = mm[2].trim();
             if (/^(?:liên\s*hệ|người\s*gửi|nhóm|tiêu\s*đề|contact)$/i.test(mk) && mv) {
-              contact = mv;
+              contact =
+                isImmortalCourt && /^(?:wechat|chat|tin\s*nhắn|sms|qq)$/i.test(mv)
+                  ? ancientBadge
+                  : mv;
             }
             continue;
           }
@@ -8619,8 +9014,11 @@ export function compileStoryTextToHtml(
                   body = maybeBody;
                 }
               }
+              const sentBubbleClass = isImmortalCourt
+                ? 'max-w-[84%] rounded-2xl rounded-tr-sm border border-emerald-400/30 bg-[#172b24] px-3 py-2 text-[13.5px] leading-relaxed font-medium text-amber-50 shadow-sm break-words [overflow-wrap:anywhere]'
+                : 'max-w-[84%] rounded-2xl rounded-tr-sm bg-[#95ec69] px-3 py-2 text-[13.5px] leading-relaxed font-medium text-slate-950 shadow-sm break-words [overflow-wrap:anywhere]';
               bubbleHtmlList.push(
-                `<div class="flex flex-col items-end">${sender ? `<div class="mb-0.5 pr-1 text-[10.5px] font-semibold text-emerald-300/80">${escapeHtml(sender)}</div>` : ''}<div class="max-w-[84%] rounded-2xl rounded-tr-sm bg-[#95ec69] px-3 py-2 text-[13.5px] leading-relaxed font-medium text-slate-950 shadow-sm break-words [overflow-wrap:anywhere]">${formatInlineHtml(body, charMatcher, searchRegex)}</div></div>`,
+                `<div class="flex flex-col items-end">${sender ? `<div class="mb-0.5 pr-1 text-[10.5px] font-semibold ${isImmortalCourt ? 'text-amber-300/80' : 'text-emerald-300/80'}">${escapeHtml(sender)}</div>` : ''}<div class="${sentBubbleClass}">${formatInlineHtml(body, charMatcher, searchRegex)}</div></div>`,
               );
               continue;
             }
@@ -8640,9 +9038,15 @@ export function compileStoryTextToHtml(
             } else {
               sender = tag;
             }
-            const initial = escapeHtml((sender || 'W').slice(0, 1).toUpperCase());
+            const initial = escapeHtml((sender || (isImmortalCourt ? 'Ngọc' : 'W')).slice(0, 1).toUpperCase());
+            const recvAvatarClass = isImmortalCourt
+              ? 'mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-[11px] font-bold text-amber-200 ring-1 ring-amber-400/35'
+              : 'mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-[11px] font-bold text-emerald-200 ring-1 ring-emerald-400/30';
+            const recvBubbleClass = isImmortalCourt
+              ? 'rounded-2xl rounded-tl-sm border border-amber-300/20 bg-[#231c15] px-3 py-2 text-[13.5px] leading-relaxed text-amber-50/95 shadow-sm break-words [overflow-wrap:anywhere]'
+              : 'rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-[13.5px] leading-relaxed text-slate-900 shadow-sm break-words [overflow-wrap:anywhere]';
             bubbleHtmlList.push(
-              `<div class="flex items-start gap-2"><div class="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-[11px] font-bold text-emerald-200 ring-1 ring-emerald-400/30">${initial}</div><div class="min-w-0 max-w-[82%]"><div class="mb-0.5 text-[10.5px] font-semibold text-slate-400">${escapeHtml(sender)}</div><div class="rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-[13.5px] leading-relaxed text-slate-900 shadow-sm break-words [overflow-wrap:anywhere]">${formatInlineHtml(body, charMatcher, searchRegex)}</div></div></div>`,
+              `<div class="flex items-start gap-2"><div class="${recvAvatarClass}">${initial}</div><div class="min-w-0 max-w-[82%]"><div class="mb-0.5 text-[10.5px] font-semibold ${isImmortalCourt ? 'text-amber-200/75' : 'text-slate-400'}">${escapeHtml(sender)}</div><div class="${recvBubbleClass}">${formatInlineHtml(body, charMatcher, searchRegex)}</div></div></div>`,
             );
             continue;
           }
@@ -8651,26 +9055,46 @@ export function compileStoryTextToHtml(
             const who = colonMatch[1].trim();
             const body = colonMatch[2].trim();
             if (/^(?:tôi|me|user|gửi)$/i.test(who)) {
+              const sentBubbleClass = isImmortalCourt
+                ? 'max-w-[84%] rounded-2xl rounded-tr-sm border border-emerald-400/30 bg-[#172b24] px-3 py-2 text-[13.5px] leading-relaxed font-medium text-amber-50 shadow-sm break-words [overflow-wrap:anywhere]'
+                : 'max-w-[84%] rounded-2xl rounded-tr-sm bg-[#95ec69] px-3 py-2 text-[13.5px] leading-relaxed font-medium text-slate-950 shadow-sm break-words [overflow-wrap:anywhere]';
               bubbleHtmlList.push(
-                `<div class="flex justify-end"><div class="max-w-[84%] rounded-2xl rounded-tr-sm bg-[#95ec69] px-3 py-2 text-[13.5px] leading-relaxed font-medium text-slate-950 shadow-sm break-words [overflow-wrap:anywhere]">${formatInlineHtml(body, charMatcher, searchRegex)}</div></div>`,
+                `<div class="flex justify-end"><div class="${sentBubbleClass}">${formatInlineHtml(body, charMatcher, searchRegex)}</div></div>`,
               );
             } else {
               const initial = escapeHtml(who.slice(0, 1).toUpperCase());
+              const recvAvatarClass = isImmortalCourt
+                ? 'mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-[11px] font-bold text-amber-200 ring-1 ring-amber-400/35'
+                : 'mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-[11px] font-bold text-emerald-200 ring-1 ring-emerald-400/30';
+              const recvBubbleClass = isImmortalCourt
+                ? 'rounded-2xl rounded-tl-sm border border-amber-300/20 bg-[#231c15] px-3 py-2 text-[13.5px] leading-relaxed text-amber-50/95 shadow-sm break-words [overflow-wrap:anywhere]'
+                : 'rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-[13.5px] leading-relaxed text-slate-900 shadow-sm break-words [overflow-wrap:anywhere]';
               bubbleHtmlList.push(
-                `<div class="flex items-start gap-2"><div class="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-[11px] font-bold text-emerald-200 ring-1 ring-emerald-400/30">${initial}</div><div class="min-w-0 max-w-[82%]"><div class="mb-0.5 text-[10.5px] font-semibold text-slate-400">${escapeHtml(who)}</div><div class="rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-[13.5px] leading-relaxed text-slate-900 shadow-sm break-words [overflow-wrap:anywhere]">${formatInlineHtml(body, charMatcher, searchRegex)}</div></div></div>`,
+                `<div class="flex items-start gap-2"><div class="${recvAvatarClass}">${initial}</div><div class="min-w-0 max-w-[82%]"><div class="mb-0.5 text-[10.5px] font-semibold ${isImmortalCourt ? 'text-amber-200/75' : 'text-slate-400'}">${escapeHtml(who)}</div><div class="${recvBubbleClass}">${formatInlineHtml(body, charMatcher, searchRegex)}</div></div></div>`,
               );
             }
           } else {
-            const initial = escapeHtml((contact || 'W').slice(0, 1).toUpperCase());
+            const initial = escapeHtml((contact || (isImmortalCourt ? 'Ngọc' : 'W')).slice(0, 1).toUpperCase());
+            const recvAvatarClass = isImmortalCourt
+              ? 'mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-[11px] font-bold text-amber-200 ring-1 ring-amber-400/35'
+              : 'mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-[11px] font-bold text-emerald-200 ring-1 ring-emerald-400/30';
+            const recvBubbleClass = isImmortalCourt
+              ? 'rounded-2xl rounded-tl-sm border border-amber-300/20 bg-[#231c15] px-3 py-2 text-[13.5px] leading-relaxed text-amber-50/95 shadow-sm break-words [overflow-wrap:anywhere]'
+              : 'rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-[13.5px] leading-relaxed text-slate-900 shadow-sm break-words [overflow-wrap:anywhere]';
             bubbleHtmlList.push(
-              `<div class="flex items-start gap-2"><div class="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-[11px] font-bold text-emerald-200 ring-1 ring-emerald-400/30">${initial}</div><div class="min-w-0 max-w-[82%]"><div class="mb-0.5 text-[10.5px] font-semibold text-slate-400">${escapeHtml(contact)}</div><div class="rounded-2xl rounded-tl-sm bg-white px-3 py-2 text-[13.5px] leading-relaxed text-slate-900 shadow-sm break-words [overflow-wrap:anywhere]">${formatInlineHtml(lt, charMatcher, searchRegex)}</div></div></div>`,
+              `<div class="flex items-start gap-2"><div class="${recvAvatarClass}">${initial}</div><div class="min-w-0 max-w-[82%]"><div class="mb-0.5 text-[10.5px] font-semibold ${isImmortalCourt ? 'text-amber-200/75' : 'text-slate-400'}">${escapeHtml(contact)}</div><div class="${recvBubbleClass}">${formatInlineHtml(lt, charMatcher, searchRegex)}</div></div></div>`,
             );
           }
         }
         const bodyContent =
           bubbleHtmlList.length > 0
             ? bubbleHtmlList.join('')
-            : '<div class="text-center text-xs italic text-slate-400">Đang nhận tin nhắn WeChat...</div>';
+            : isImmortalCourt
+              ? '<div class="text-center text-xs italic text-amber-200/60">Đang khai mở Ngọc Giản Truyền Tin...</div>'
+              : '<div class="text-center text-xs italic text-slate-400">Đang nhận tin nhắn WeChat...</div>';
+        if (isImmortalCourt) {
+          return `<div class="ark-ui-island my-3.5 w-full max-w-full overflow-hidden rounded-2xl border border-amber-400/30 bg-[#181410] shadow-md"><div class="flex items-center justify-between gap-2 border-b border-amber-400/20 bg-[#221b14] px-3.5 py-2.5"><div class="flex min-w-0 items-center gap-2"><span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/35">✦</span><span class="truncate text-xs font-bold tracking-wide text-amber-100">${escapeHtml(contact)}</span></div><span class="shrink-0 rounded-md border border-amber-400/25 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-amber-200/90">${ancientBadge}</span></div><div class="space-y-2.5 bg-[#15110e] px-3 py-3.5 sm:px-4">${bodyContent}</div></div>`;
+        }
         return `<div class="ark-ui-island my-3.5 w-full max-w-full overflow-hidden rounded-2xl border border-emerald-500/25 bg-[#121920] shadow-md"><div class="flex items-center justify-between gap-2 border-b border-white/[0.08] bg-[#1a242d] px-3.5 py-2.5"><div class="flex min-w-0 items-center gap-2"><span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#07c160]/20 text-[#07c160] ring-1 ring-[#07c160]/35">💬</span><span class="truncate text-xs font-bold tracking-wide text-slate-100">${escapeHtml(contact)}</span></div><span class="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-emerald-300/80">WeChat</span></div><div class="space-y-2.5 bg-[#141c24] px-3 py-3.5 sm:px-4">${bodyContent}</div></div>`;
       }
 
@@ -8721,7 +9145,7 @@ export function compileStoryTextToHtml(
         return `<div class="ark-ui-island my-3.5 w-full max-w-full overflow-hidden rounded-2xl border border-emerald-400/25 bg-gradient-to-br from-[#0e1e1c] via-[#101c24] to-[#0c141d] shadow-md"><div class="flex items-center justify-between gap-2 border-b border-white/[0.08] bg-emerald-500/[0.08] px-3.5 py-2.5"><div class="flex min-w-0 items-center gap-2"><span class="shrink-0">🏦</span><span class="truncate text-xs font-bold text-emerald-100">${escapeHtml(bankName)}</span></div><span class="shrink-0 rounded-md bg-white/[0.07] px-2 py-0.5 text-[10.5px] font-semibold text-slate-200">${escapeHtml(category)}</span></div><div class="p-3.5 sm:p-4"><div class="flex flex-wrap items-baseline justify-between gap-2"><span class="text-[11px] font-medium uppercase tracking-wider text-slate-400">Số tiền biến động</span><span class="text-xl font-extrabold tabular-nums tracking-tight ${isNeg ? 'text-rose-300' : 'text-emerald-300'}">${escapeHtml(fmtAmt)}</span></div>${fmtBal ? `<div class="mt-2.5 flex items-center justify-between gap-2 rounded-xl bg-white/[0.04] px-3 py-2 text-xs ring-1 ring-inset ring-white/[0.06]"><span class="text-slate-400">Số dư khả dụng</span><span class="font-bold tabular-nums text-slate-100">${escapeHtml(fmtBal)}</span></div>` : ''}${summaryText ? `<div class="mt-2.5 border-t border-white/[0.07] pt-2 text-[12.5px] leading-relaxed text-slate-300 break-words"><span class="font-semibold text-slate-400">Tóm tắt: </span>${formatInlineHtml(summaryText, charMatcher, searchRegex)}</div>` : ''}</div></div>`;
       }
 
-      const theme = getFateUiCardTheme(containerType, rawCardLines);
+      const theme = getFateUiCardTheme(containerType, rawCardLines, isImmortalCourt);
       let headerTitleOverride = '';
       let headerSubtitle = '';
       const extraMetaPairs: Array<{ k: string; v: string }> = [];
@@ -9884,6 +10308,7 @@ export interface ChatMessageProps {
   isSillyTavernCard?: boolean;
   cardRegexRules?: SillyTavernRegexRule[];
   useArkDefaultUI?: boolean;
+  isImmortalCourtMode?: boolean;
 }
 
 function areBeatMapsEqual(
@@ -9942,6 +10367,7 @@ function areChatMessagePropsEqual(
     prev.isSillyTavernCard === next.isSillyTavernCard &&
     prev.cardRegexRules === next.cardRegexRules &&
     (prev.useArkDefaultUI ?? true) === (next.useArkDefaultUI ?? true) &&
+    Boolean(prev.isImmortalCourtMode) === Boolean(next.isImmortalCourtMode) &&
     (!next.isStreamingCurrentPage || prev.isDraftExpanded === next.isDraftExpanded) &&
     prev.currentAttachKey === next.currentAttachKey &&
     areStringArraysEqual(
@@ -10012,6 +10438,7 @@ export const ChatMessage = memo(function ChatMessage({
   isSillyTavernCard = false,
   cardRegexRules,
   useArkDefaultUI = true,
+  isImmortalCourtMode = false,
 }: ChatMessageProps) {
   // Keep turn-editing drafts & collapsible panel states strictly local inside ChatMessage
   // so tapping [Thế giới song song], [Xem nháp], or mobile actions never re-renders ChatView or App
@@ -10886,6 +11313,7 @@ export const ChatMessage = memo(function ChatMessage({
             charMatcher,
             useCache: !isStreamingMainStory,
             useArkDefaultUI,
+            isImmortalCourt: isImmortalCourtMode,
           });
           if (html) {
             out.push({ kind: 'prose', html });
@@ -10916,6 +11344,7 @@ export const ChatMessage = memo(function ChatMessage({
     charMatcher,
     isStreamingMainStory,
     useArkDefaultUI,
+    isImmortalCourtMode,
   ]);
 
   // Compile main story into 1 single static HTML string (lightweight plain prose on older turns until clicked)
@@ -10955,6 +11384,7 @@ export const ChatMessage = memo(function ChatMessage({
           emptyPlaceholder,
           useCache: !isStreamingMainStory,
           useArkDefaultUI,
+          isImmortalCourt: isImmortalCourtMode,
         }),
         bottomHtml: '',
       };
@@ -10970,6 +11400,7 @@ export const ChatMessage = memo(function ChatMessage({
         emptyPlaceholder,
         useCache: !isStreamingMainStory,
         useArkDefaultUI,
+        isImmortalCourt: isImmortalCourtMode,
       }),
       bottomHtml: bottomText
         ? compileStoryTextToHtml(bottomText, {
@@ -10978,6 +11409,7 @@ export const ChatMessage = memo(function ChatMessage({
             charMatcher,
             useCache: !isStreamingMainStory,
             useArkDefaultUI,
+            isImmortalCourt: isImmortalCourtMode,
           })
         : '',
     };
@@ -10994,6 +11426,7 @@ export const ChatMessage = memo(function ChatMessage({
     isStreamingCurrentPage,
     isStreamingMainStory,
     useArkDefaultUI,
+    isImmortalCourtMode,
   ]);
 
   // Compile collapsible [Thế giới song song] panel lazily ONLY when open (0 DOM & 0 work when closed)
@@ -11003,6 +11436,7 @@ export const ChatMessage = memo(function ChatMessage({
       highlightQuery: trimmedQuery,
       charMatcher,
       useCache: true,
+      isImmortalCourt: isImmortalCourtMode,
     });
   }, [
     turn.id,
@@ -11010,6 +11444,7 @@ export const ChatMessage = memo(function ChatMessage({
     sidePanels.parallelWorldText,
     trimmedQuery,
     charMatcher,
+    isImmortalCourtMode,
   ]);
 
   const renderUserSecondaryButtons = () => (
@@ -11549,7 +11984,10 @@ export const ChatMessage = memo(function ChatMessage({
                         const blocks = lkpRendered.fateBlocks[index];
                         if (!blocks || !el || !el.isConnected) return null;
                         return createPortal(
-                          <FateUiRenderer blocks={blocks} />,
+                          <FateUiRenderer
+                            blocks={blocks}
+                            isImmortalCourt={isImmortalCourtMode}
+                          />,
                           el,
                           `lkp_fate_${turn.id}_${index}`,
                         );
@@ -11585,7 +12023,10 @@ export const ChatMessage = memo(function ChatMessage({
                             key={`top_fate_${sIdx}`}
                             className="ark-ui-island"
                           >
-                            <FateUiRenderer blocks={seg.blocks} />
+                            <FateUiRenderer
+                              blocks={seg.blocks}
+                              isImmortalCourt={isImmortalCourtMode}
+                            />
                           </div>
                         ) : (
                           <div
@@ -11608,7 +12049,10 @@ export const ChatMessage = memo(function ChatMessage({
                               key={`bot_fate_${sIdx}`}
                               className="ark-ui-island"
                             >
-                              <FateUiRenderer blocks={seg.blocks} />
+                              <FateUiRenderer
+                                blocks={seg.blocks}
+                                isImmortalCourt={isImmortalCourtMode}
+                              />
                             </div>
                           ) : (
                             <div

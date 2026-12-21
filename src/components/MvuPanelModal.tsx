@@ -174,6 +174,8 @@ import { HuangTianHouThuMvu } from './HuangTianHouThuMvu';
 import { EidolonVrmmoMvu } from './EidolonVrmmoMvu';
 import { KairoStudioMvu } from './KairoStudioMvu';
 import { KhacBietVanTuongMvu } from './KhacBietVanTuongMvu';
+import { ImmortalCourtMvu } from './ImmortalCourtMvu';
+import { isImmortalCourtWorld } from '../utils/immortalCourtMvuHelper';
 import { ResolvedAvatarImage } from './ResolvedAvatarImage';
 import { MvuPortraitPickerModal } from './MvuPortraitPickerModal';
 import {
@@ -1502,6 +1504,8 @@ interface TycoonCashbackStatusModalProps {
   onClose: () => void;
   onInjectAction?: (text: string) => void;
   onUpdateSnapshot?: (nextSnapshot: MvuSnapshot, notice?: string) => void;
+  onOpenJournal?: () => void;
+  journalBadgeCount?: number;
 }
 
 function TycoonCashbackStatusModal({
@@ -1516,6 +1520,8 @@ function TycoonCashbackStatusModal({
   onClose,
   onInjectAction,
   onUpdateSnapshot,
+  onOpenJournal,
+  journalBadgeCount = 0,
 }: TycoonCashbackStatusModalProps) {
   const meta = useMemo(() => {
     if (snapshot?.tycoonCashback) return snapshot.tycoonCashback;
@@ -1786,18 +1792,18 @@ function TycoonCashbackStatusModal({
 
   return (
     <div
-      className="fixed inset-0 z-[9999] flex items-end justify-center overflow-hidden overscroll-contain bg-black/80 pt-[max(1rem,var(--safe-t))] sm:items-center sm:p-4"
+      className="fixed inset-0 z-[9999] flex flex-col items-center justify-center overflow-hidden overscroll-contain bg-black/80 px-2 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]"
       role="dialog"
       aria-modal="true"
       aria-label="Bảng Trạng Thái Hệ Thống Thần Hào Cẩu Huyết"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[85dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border border-amber-400/25 bg-[#0b111c] text-slate-100 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.85)] sm:max-h-[90dvh] sm:rounded-3xl"
+        className="flex max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-amber-400/25 bg-[#0b111c] text-slate-100 shadow-[0_24px_64px_-12px_rgba(0,0,0,0.85)]"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top System Header (pinned, never shrinks, generous top padding for safe-area) */}
-        <div className="shrink-0 border-b border-white/[0.08] bg-gradient-to-r from-[#11192b] via-[#131d2f] to-[#1c1710] px-4 pt-[max(1.25rem,calc(var(--safe-t)+0.75rem))] pb-4 sm:px-5 sm:pt-5 sm:pb-4">
+        {/* Top System Header (sticky shrink-0, always visible on mobile) */}
+        <div className="sticky top-0 z-20 shrink-0 border-b border-white/[0.08] bg-gradient-to-r from-[#11192b] via-[#131d2f] to-[#1c1710] px-4 py-3.5 sm:px-5">
           <div className="flex min-w-0 items-start justify-between gap-3">
             <div className="flex min-w-0 flex-1 items-start gap-3">
               <div className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-amber-400/35 bg-[#152036]">
@@ -1856,14 +1862,32 @@ function TycoonCashbackStatusModal({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Đóng bảng Hệ Thống Thần Hào"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-slate-300 transition-colors hover:bg-white/[0.12] hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {onOpenJournal && (
+                <button
+                  type="button"
+                  onClick={onOpenJournal}
+                  aria-label="Mở Sổ Nhật Ký Hành Trình"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/14 px-2.5 text-xs font-semibold text-amber-200 transition-colors hover:border-amber-300/60 hover:bg-amber-500/24 hover:text-white"
+                >
+                  <BookOpen className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  <span>Nhật ký</span>
+                  {journalBadgeCount > 0 && (
+                    <span className="rounded bg-amber-400/25 px-1 py-0.5 text-[10px] font-bold text-amber-100 tabular-nums">
+                      {journalBadgeCount}
+                    </span>
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Đóng bảng Hệ Thống Thần Hào"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.08] text-slate-200 transition-colors hover:bg-white/[0.15] hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
         </div>
 
@@ -2295,6 +2319,23 @@ function TycoonCashbackStatusModal({
               </div>
             </div>
           </section>
+        </div>
+
+        {/* Fixed Inside-Modal Footer */}
+        <div className="z-20 flex shrink-0 items-center justify-between gap-2 border-t border-white/[0.08] bg-[#090e18] px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-[11px] text-slate-400 sm:px-5">
+          <span className="truncate">
+            Hệ Thống Thần Hào · {pageTag}
+          </span>
+          {onOpenJournal && (
+            <button
+              type="button"
+              onClick={onOpenJournal}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-500/12 px-2 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/22"
+            >
+              <BookOpen className="h-3 w-3" />
+              <span>Nhật ký</span>
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -3158,21 +3199,17 @@ export function MvuPanelModal({
 
     return createPortal(
       <div
-        className="fixed inset-0 z-[10005] flex items-end justify-center bg-black/82 sm:items-center sm:p-4"
+        className="fixed inset-0 z-[10005] flex flex-col items-center justify-center overflow-hidden overscroll-contain bg-black/82 px-2 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]"
         role="dialog"
         aria-modal="true"
         aria-label="Sổ Nhật Ký Hành Trình và Kho Ký Ức"
         onClick={() => setJournalOpen(false)}
       >
         <div
-          className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border-t border-white/12 bg-[#0d111a] text-slate-100 shadow-2xl sm:rounded-2xl sm:border"
+          className="flex max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#0d111a] text-slate-100 shadow-2xl"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
-            <div className="h-1 w-10 rounded-full bg-white/20" />
-          </div>
-
-          <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#121826] px-4 py-3 sm:px-5">
+          <div className="sticky top-0 z-20 flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#121826] px-4 py-3 sm:px-5">
             <div className="flex min-w-0 items-center gap-2.5">
               <button
                 type="button"
@@ -3449,7 +3486,7 @@ export function MvuPanelModal({
             </div>
           )}
 
-          <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-5">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 [touch-action:pan-y] [-webkit-overflow-scrolling:touch] sm:px-5">
             {showCanonSection && (
               <section className="rounded-2xl border border-amber-400/35 bg-gradient-to-br from-amber-950/25 via-[#131a29] to-indigo-950/20 p-3.5">
                 <div className="flex items-start justify-between gap-2">
@@ -4800,32 +4837,71 @@ export function MvuPanelModal({
     );
   }
 
-  const renderGenrePortal = (genreContent: ReactNode) =>
-    createPortal(
-      <>
-        {genreContent}
-        {effectiveMemory && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setJournalOpen(true);
-            }}
-            aria-label="Mở Sổ Nhật Ký Hành Trình"
-            className="fixed top-2.5 left-3 z-[10000] inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-[#0e1422]/92 px-3 py-1.5 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-md transition-colors hover:border-amber-300/60 hover:bg-amber-500/20 hover:text-white"
-          >
-            <BookOpen className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-            <span>Nhật ký</span>
-            {journalBadgeCount > 0 && (
-              <span className="rounded-md bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 tabular-nums">
-                {journalBadgeCount}
-              </span>
-            )}
-          </button>
-        )}
-      </>,
+  const renderGenrePortal = (
+    genreContent: ReactNode,
+    options?: { embeddedSafeFrame?: boolean },
+  ) => {
+    if (options?.embeddedSafeFrame) {
+      return createPortal(genreContent, document.body);
+    }
+
+    return createPortal(
+      <div
+        className="fixed inset-0 z-[9999] flex flex-col items-center justify-center overflow-hidden overscroll-contain bg-black/82 px-2 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+        role="dialog"
+        aria-modal="true"
+        onClick={onClose}
+      >
+        <div
+          className="flex h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#0c1018] shadow-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Pinned Safe-Area Top Strip inside Modal (Close X & Nhật ký always reachable on mobile) */}
+          <div className="sticky top-0 z-20 flex shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#111726]/95 px-3 py-2 backdrop-blur-md">
+            <div className="flex min-w-0 items-center gap-2">
+              {effectiveMemory ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setJournalOpen(true);
+                  }}
+                  aria-label="Mở Sổ Nhật Ký Hành Trình"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/14 px-2.5 text-xs font-semibold text-amber-200 transition-colors hover:border-amber-300/60 hover:bg-amber-500/24 hover:text-white"
+                >
+                  <BookOpen className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                  <span>Nhật ký</span>
+                  {journalBadgeCount > 0 && (
+                    <span className="rounded bg-amber-400/25 px-1.5 py-0.5 text-[10px] font-bold text-amber-100 tabular-nums">
+                      {journalBadgeCount}
+                    </span>
+                  )}
+                </button>
+              ) : (
+                <span className="truncate text-xs font-semibold text-slate-300">
+                  Bảng Trạng Thái MVU
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Đóng bảng MVU"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/[0.08] text-slate-200 transition-colors hover:bg-white/[0.15] hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* Contained Genre Sub-Modal Body (traps inner fixed overlays inside safe-area modal bounds) */}
+          <div className="relative min-h-0 flex-1 overflow-hidden [transform:translateZ(0)] [&>*]:!h-full [&>*]:!max-h-full [&>*>*]:!max-h-full">
+            {genreContent}
+          </div>
+        </div>
+      </div>,
       document.body,
     );
+  };
 
   const syncLabel = isLiveStream
     ? `Trang ${currentPageIndex + 1} · Trực tiếp`
@@ -5201,6 +5277,35 @@ export function MvuPanelModal({
         ? 'Chưa có NPC hoặc môn phái, bang hội, thế lực nào được ghi nhận trong mạch truyện tới trang này.'
         : 'Chưa có nhân vật hay đối tác nào được ghi nhận trong mạch truyện tới trang này.';
 
+  const isImmortalCourt =
+    flavor !== 'tycoon_cashback' &&
+    isImmortalCourtWorld(world, player, snapshot, turns);
+
+  if (isImmortalCourt) {
+    return renderGenrePortal(
+      <ImmortalCourtMvu
+        snapshot={snapshot}
+        world={world}
+        lorebook={lorebook}
+        player={player}
+        mcName={displayName}
+        mcAvatarData={mcAvatarData}
+        storyDateLabel={storyDateLabel}
+        companionNpcs={companionNpcs}
+        characterStates={characterStates}
+        turns={turns}
+        currentPageIndex={currentPageIndex}
+        sourcePageIndex={sourcePageIndex}
+        isLiveStream={isLiveStream}
+        onClose={onClose}
+        onInjectAction={onInjectAction}
+        onOpenJournal={effectiveMemory ? () => setJournalOpen(true) : undefined}
+        journalBadgeCount={journalBadgeCount}
+      />,
+      { embeddedSafeFrame: true },
+    );
+  }
+
   const isSillyTavernCard =
     flavor === 'sillytavern_card' || isSillyTavernCardWorld(world);
 
@@ -5229,10 +5334,7 @@ export function MvuPanelModal({
   if (isOnePiece) {
     return renderGenrePortal(
       <div
-        className="fixed inset-0 z-[92] flex items-end justify-center bg-black/78 sm:items-center sm:p-4"
-        role="dialog"
-        aria-modal="true"
-        aria-label="World Economic Journal — Thời Báo Kinh Tế Thế Giới"
+        className="flex h-full w-full items-center justify-center bg-black/40"
         onClick={onClose}
       >
         <OnePieceJournalMvu
@@ -5262,10 +5364,7 @@ export function MvuPanelModal({
   if (flavor === 'wuxia') {
     return renderGenrePortal(
       <div
-        className="fixed inset-0 z-[92] flex items-end justify-center bg-black/76 sm:items-center sm:p-4"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Cửu Âm Chân Kinh — Mật Lục Giang Hồ"
+        className="flex h-full w-full items-center justify-center bg-black/40"
         onClick={onClose}
       >
         <WuxiaChronicleMvu
@@ -5306,10 +5405,7 @@ export function MvuPanelModal({
   if (flavor === 'xianxia') {
     return renderGenrePortal(
       <div
-        className="fixed inset-0 z-[92] flex items-end justify-center bg-black/80 sm:items-center sm:p-4"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Ngọc Giản Tu Chân — Tu Tiên & Huyền Huyễn"
+        className="flex h-full w-full items-center justify-center bg-black/40"
         onClick={onClose}
       >
         <XianxiaJadeSlipMvu
@@ -5490,7 +5586,10 @@ export function MvuPanelModal({
         onClose={onClose}
         onInjectAction={onInjectAction}
         onUpdateSnapshot={onUpdateSnapshot}
-      />
+        onOpenJournal={effectiveMemory ? () => setJournalOpen(true) : undefined}
+        journalBadgeCount={journalBadgeCount}
+      />,
+      { embeddedSafeFrame: true },
     );
   }
 
@@ -5705,30 +5804,19 @@ export function MvuPanelModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[92] flex items-end justify-center bg-black/72 sm:items-center sm:p-4"
+      className="fixed inset-0 z-[9999] flex flex-col items-center justify-center overflow-hidden overscroll-contain bg-black/78 px-2 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]"
       role="dialog"
       aria-modal="true"
       aria-label={meta.panelTitle}
       onClick={onClose}
     >
       <div
-        className={`flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-3xl border-t sm:rounded-2xl sm:border text-slate-100 transition-all duration-200 ${
-          activeTab === 'map'
-            ? 'max-w-3xl'
-            : showLeaderboardTab
-              ? 'max-w-2xl'
-              : 'max-w-xl'
-        } ${theme.modalShell}`}
+        className={`flex max-h-[calc(100dvh-1.5rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border text-slate-100 transition-all duration-200 ${theme.modalShell}`}
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Mobile grab handle */}
-        <div className={`flex justify-center pt-2.5 pb-1 sm:hidden ${theme.tabBarBg}`}>
-          <div className="h-1 w-10 rounded-full bg-white/20" />
-        </div>
-
-        {/* Header */}
+        {/* Pinned Header (Always visible on mobile, never clipped or scrolled away) */}
         <div
-          className={`flex items-center justify-between gap-3 border-b px-4 py-3 sm:px-5 ${theme.headerBg}`}
+          className={`sticky top-0 z-20 flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3 sm:px-5 ${theme.headerBg}`}
         >
           <div className="flex min-w-0 items-center gap-2.5">
             <button
@@ -5874,8 +5962,8 @@ export function MvuPanelModal({
           })}
         </div>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto px-4 py-3.5 sm:px-5">
+        {/* Sole Scrollable Body */}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5 [touch-action:pan-y] [-webkit-overflow-scrolling:touch] sm:px-5">
           {activeTab === 'map' && showMapTab ? (
             <WuxiaWorldMapTab
               snapshot={snapshot}
@@ -7967,9 +8055,9 @@ export function MvuPanelModal({
           )}
         </div>
 
-        {/* Quiet 1-line footer */}
+        {/* Fixed Inside-Modal Footer */}
         <div
-          className={`flex items-center justify-between gap-2 border-t px-4 py-2.5 text-[11px] text-slate-400 sm:px-5 ${theme.footerBg}`}
+          className={`z-20 flex shrink-0 items-center justify-between gap-2 border-t px-4 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] text-[11px] text-slate-400 sm:px-5 ${theme.footerBg}`}
         >
           <span className="flex items-center gap-1.5 truncate">
             <Sparkles className={`h-3.5 w-3.5 shrink-0 ${accentText}`} />
