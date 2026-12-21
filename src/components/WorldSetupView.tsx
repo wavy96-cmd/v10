@@ -950,6 +950,225 @@ function isDefaultXianxiaQuickOpeningText(
   );
 }
 
+// --- 4. Hải Tặc / One Piece ---
+
+interface OnePieceEraPreset {
+  id: string;
+  label: string;
+  year: number;
+  eraLabel: string;
+  settingNote: string;
+}
+
+const ONE_PIECE_ERA_PRESETS: OnePieceEraPreset[] = [
+  {
+    id: 'op_1520',
+    label: 'Hải Lịch 1520 · Đại Hải Tặc (Trước Timeskip)',
+    year: 1520,
+    eraLabel: 'Hải Lịch 1520 · Thời Đại Đại Hải Tặc (Trước Timeskip)',
+    settingNote:
+      'Hải Lịch 1520 (Trước Timeskip): Tam Đại Thế Lực (Tổng Bộ Hải Quân, Thất Vũ Hải, Tứ Hoàng) còn giữ thế cân bằng mong manh; thế hệ Siêu Tân Tinh bắt đầu ra khơi, biển cả sôi sục trước cơn bão lớn ở Marineford.',
+  },
+  {
+    id: 'op_1522',
+    label: 'Hải Lịch 1522 · Tân Thế Giới (Sau Timeskip)',
+    year: 1522,
+    eraLabel: 'Hải Lịch 1522 · Tân Thế Giới (Sau Timeskip)',
+    settingNote:
+      'Hải Lịch 1522 (Sau Timeskip): Trận chiến Thượng Đỉnh đã đổi chủ thời đại, Tổng Bộ Hải Quân dời sang Tân Thế Giới, các Tứ Hoàng và liên minh Hải Tặc tranh đoạt Road Poneglyph và ngai vàng Vua Hải Tặc.',
+  },
+  {
+    id: 'op_1498',
+    label: 'Hải Lịch 1498 · Thời đại Vua Hải Tặc Roger',
+    year: 1498,
+    eraLabel: 'Hải Lịch 1498 · Thời đại Roger',
+    settingNote:
+      'Hải Lịch 1498 (Thời đại Gol D. Roger): Kỷ nguyên huyền thoại của Roger, Râu Trắng, Sư Tử Vàng Shiki, Garp và Sengoku trước khi kho báu One Piece được tuyên bố trên đài hành quyết Loguetown.',
+  },
+];
+
+const ONE_PIECE_FACTION_OPTIONS = [
+  'Hải Tặc (Tân binh lập băng)',
+  'Hải Tặc (Gia nhập băng có sẵn)',
+  'Hải Quân (Tân binh / Sĩ quan)',
+  'Cipher Pol (CP)',
+  'Thợ Săn Tiền Truy Nã',
+  'Quân Cách Mạng',
+  'Thiên Long Nhân / Chính Quyền Thế Giới',
+  'Thất Vũ Hải',
+  'Thương nhân / Dân tự do',
+];
+
+const ONE_PIECE_SEA_OPTIONS = [
+  'Đông Hải · Làng Cối Xay Gió',
+  'Đông Hải · Loguetown',
+  'Đông Hải · Thị trấn Vỏ Sò',
+  'Tây Hải',
+  'Nam Hải',
+  'Bắc Hải',
+  'Đại Hải Trình (Paradise · Water 7 / Alabasta / Sabaody)',
+  'Tân Thế Giới (Wano / Dressrosa / Elbaf)',
+];
+
+const ONE_PIECE_DEVIL_FRUIT_TYPES = [
+  'Chưa ăn (Thuần thể thuật / Kiếm thuật / Haki)',
+  'Hệ Paramecia (Siêu Nhân)',
+  'Hệ Zoan (Động Vật)',
+  'Hệ Zoan Cổ Đại',
+  'Hệ Zoan Thần Thoại',
+  'Hệ Logia (Tự Nhiên)',
+];
+
+const ONE_PIECE_POWER_OPTIONS = [
+  'Chưa thức tỉnh Haki',
+  'Haki Quan Sát',
+  'Haki Vũ Trang',
+  'Haki Bá Vương',
+  'Lục Thức Hải Quân',
+  'Kiếm Thuật',
+  'Thể Thuật / Người Cá Không Thủ Đạo',
+];
+
+const ONE_PIECE_RESOURCE_OPTIONS = [
+  'Con tàu nhỏ & 500,000 Berry',
+  'Gia nhập băng / tổ chức có sẵn',
+  'Tàu cỡ vừa · 10,000,000 Berry · Đã có chút danh tiếng',
+  'Vốn lớn 50,000,000 Berry · Hậu thuẫn & mạng lưới rộng',
+  'Tay trắng trên đảo nhỏ · Bắt đầu từ con số 0',
+];
+
+interface OnePieceQuickConfig {
+  eraPresetId: string;
+  customEra: string;
+  factionPreset: string;
+  customFaction: string;
+  seaPreset: string;
+  customSea: string;
+  devilFruitTypePreset: string;
+  customDevilFruitName: string;
+  powerPreset: string;
+  customPower: string;
+  resourcesPreset: string;
+  customResources: string;
+}
+
+const DEFAULT_ONE_PIECE_QUICK_CONFIG: OnePieceQuickConfig = {
+  eraPresetId: 'op_1520',
+  customEra: '',
+  factionPreset: 'Hải Tặc (Tân binh lập băng)',
+  customFaction: '',
+  seaPreset: 'Đông Hải · Loguetown',
+  customSea: '',
+  devilFruitTypePreset: ONE_PIECE_DEVIL_FRUIT_TYPES[0],
+  customDevilFruitName: '',
+  powerPreset: 'Chưa thức tỉnh Haki',
+  customPower: '',
+  resourcesPreset: ONE_PIECE_RESOURCE_OPTIONS[0],
+  customResources: '',
+};
+
+function resolveOnePieceEra(cfg: OnePieceQuickConfig): {
+  label: string;
+  year: number;
+  eraLabel: string;
+  settingNote: string;
+} {
+  const preset =
+    ONE_PIECE_ERA_PRESETS.find((e) => e.id === cfg.eraPresetId) ||
+    ONE_PIECE_ERA_PRESETS[0];
+  const custom = cfg.customEra.trim();
+  if (!custom) return preset;
+  const yearMatch = custom.match(/\b(1[4-6]\d{2})\b/);
+  const parsedYear = yearMatch ? Number(yearMatch[1]) : preset.year;
+  return {
+    label: custom,
+    year: parsedYear,
+    eraLabel: custom,
+    settingNote: `Bối cảnh thế giới One Piece tại mốc ${custom}, nơi Hải Tặc, Hải Quân, Chính Quyền Thế Giới và Quân Cách Mạng cùng khuấy động Đại Hải Trình.`,
+  };
+}
+
+function resolveOnePieceValues(cfg: OnePieceQuickConfig) {
+  const era = resolveOnePieceEra(cfg);
+  const faction = cfg.customFaction.trim() || cfg.factionPreset;
+  const sea = cfg.customSea.trim() || cfg.seaPreset;
+  const dfCustom = cfg.customDevilFruitName.trim();
+  const isNoFruitPreset = /^chưa\s*ăn/i.test(cfg.devilFruitTypePreset);
+  const devilFruit = dfCustom
+    ? isNoFruitPreset
+      ? dfCustom
+      : `${cfg.devilFruitTypePreset} — ${dfCustom}`
+    : cfg.devilFruitTypePreset;
+  const hasDevilFruit = Boolean(dfCustom) || !isNoFruitPreset;
+  const power = cfg.customPower.trim() || cfg.powerPreset;
+  const resources = cfg.customResources.trim() || cfg.resourcesPreset;
+  return { era, faction, sea, devilFruit, hasDevilFruit, power, resources };
+}
+
+function buildOnePieceWorldName(cfg: OnePieceQuickConfig): string {
+  const { era, sea } = resolveOnePieceValues(cfg);
+  const shortSea = sea.split('·')[0].split('(')[0].trim() || sea;
+  return `Đại Hải Trình · ${shortSea} (${era.year})`;
+}
+
+function buildOnePieceWorldSetting(cfg: OnePieceQuickConfig): string {
+  const { era, faction, sea } = resolveOnePieceValues(cfg);
+  return `${era.settingNote} Điểm xuất phát tại ${sea}, gắn với thân phận ${faction}. Hệ thống Thời Báo Kinh Tế Thế Giới (Morgans), lệnh truy nã Berry, Log Pose, Trái Ác Quỷ và Haki vận hành đồng bộ theo diễn biến thực tế.`;
+}
+
+function buildOnePieceWorldRules(cfg: OnePieceQuickConfig): string {
+  const { faction, devilFruit, hasDevilFruit, power, resources } =
+    resolveOnePieceValues(cfg);
+  return `Quy tắc thế giới One Piece: sức mạnh phân tầng rõ giữa Tứ Hải, Paradise và Tân Thế Giới; người ăn Trái Ác Quỷ bị nước biển và Hải Lâu Thạch khắc chế; Haki (Quan Sát / Vũ Trang / Bá Vương) quyết định cục diện ở cấp cao. Thân phận khởi đầu: ${faction}. Trái Ác Quỷ: ${devilFruit}${hasDevilFruit ? ' (phát triển năng lực từng bước, bị nước biển khắc chế)' : ''}. Sức mạnh / Haki khởi đầu: ${power}. Xuất phát điểm: ${resources}.`;
+}
+
+function buildOnePieceAtmosphere(cfg: OnePieceQuickConfig): string {
+  const { sea, era } = resolveOnePieceValues(cfg);
+  return `Phiêu lưu hào sảng đậm chất đại dương One Piece (${era.label}): gió biển mặn nồng ở ${sea}, tiếng hải âu giao Thời Báo Kinh Tế Thế Giới, quán rượu cảng biển rộn rã tin truy nã, xen lẫn âm mưu Chính Quyền Thế Giới và khát vọng tự do.`;
+}
+
+function buildOnePieceMcRole(cfg: OnePieceQuickConfig): string {
+  const { faction, sea } = resolveOnePieceValues(cfg);
+  const shortSea = sea.split('(')[0].trim();
+  return `${faction} · ${shortSea}`;
+}
+
+function buildOnePieceMcDescription(cfg: OnePieceQuickConfig): string {
+  const { era, faction, sea, devilFruit, power, resources } =
+    resolveOnePieceValues(cfg);
+  return `Mốc thời gian: ${era.label} · Phe phái: ${faction} · Vùng biển / Đảo khởi đầu: ${sea} · Trái Ác Quỷ: ${devilFruit} · Sức mạnh / Haki: ${power} · Tài lực / Xuất phát điểm: ${resources}`;
+}
+
+function buildOnePieceMcBackstory(cfg: OnePieceQuickConfig): string {
+  const { era, faction, sea, devilFruit, power, resources } =
+    resolveOnePieceValues(cfg);
+  return `Khởi hành vào ${era.label} tại ${sea} với thân phận ${faction}. Trái Ác Quỷ: ${devilFruit}; nền tảng chiến đấu: ${power}; hành trang & xuất phát điểm: ${resources}.`;
+}
+
+function buildOnePiecePersonalRules(cfg: OnePieceQuickConfig): string {
+  const { devilFruit, hasDevilFruit, power } = resolveOnePieceValues(cfg);
+  return `Năng lực khởi đầu One Piece: Trái Ác Quỷ (${devilFruit})${hasDevilFruit ? ' — tuân thủ điểm yếu nước biển/Hải Lâu Thạch và tiến hóa chiêu thức theo thực chiến' : ''}; Hệ thống sức mạnh / Haki (${power}). Không tự ý nhảy cóc lên cấp Tứ Hoàng hay Đô Đốc khi chưa qua thực chiến.`;
+}
+
+function buildOnePieceOpeningScenario(cfg: OnePieceQuickConfig): string {
+  const { era, faction, sea, devilFruit, power, resources } =
+    resolveOnePieceValues(cfg);
+  return `${era.label}, gió biển thổi lồng lộng qua bến cảng ${sea}. Giữa tiếng chim Hải Âu Đưa Tin thả tờ Thời Báo Kinh Tế Thế Giới xuống khu chợ cảng đông đúc, bạn — với thân phận ${faction} (${power}; Trái Ác Quỷ: ${devilFruit}) cùng xuất phát điểm "${resources}" — vừa đứng trước một biến cố mới làm dậy sóng cả vùng biển.`;
+}
+
+function isDefaultOnePieceOpeningText(
+  text: string,
+  prev: OnePieceQuickConfig,
+): boolean {
+  const t = text.trim();
+  if (!t) return true;
+  if (t === buildOnePieceOpeningScenario(prev).trim()) return true;
+  return (
+    t.includes('gió biển thổi lồng lộng qua bến cảng') &&
+    t.includes('Thời Báo Kinh Tế Thế Giới')
+  );
+}
+
 export function WorldSetupView({
   state,
   hasProxyConfigured,
@@ -1278,6 +1497,11 @@ export function WorldSetupView({
     () => ({ ...DEFAULT_XIANXIA_QUICK_CONFIG }),
   );
 
+  // Dedicated Hải Tặc / One Piece Quick Setup Profile
+  const [onePieceConfig, setOnePieceConfig] = useState<OnePieceQuickConfig>(
+    () => ({ ...DEFAULT_ONE_PIECE_QUICK_CONFIG }),
+  );
+
   // World Lorebook entries (keyword-activated / SillyTavern compatible)
   const [lorebookEntries, setLorebookEntries] = useState<WorldLorebookEntry[]>(
     () =>
@@ -1579,6 +1803,67 @@ export function WorldSetupView({
 
       if (isDefaultXianxiaQuickOpeningText(openingScenario, prev)) {
         setOpeningScenario(buildXianxiaQuickOpeningScenario(next));
+      }
+
+      return next;
+    });
+  };
+
+  const updateOnePieceConfig = (
+    updater: (prev: OnePieceQuickConfig) => OnePieceQuickConfig,
+  ) => {
+    setOnePieceConfig((prev) => {
+      const next = updater(prev);
+      const prevEra = resolveOnePieceEra(prev);
+      const nextEra = resolveOnePieceEra(next);
+
+      const prevWorldName = buildOnePieceWorldName(prev);
+      if (!worldName.trim() || worldName.trim() === prevWorldName) {
+        setWorldName(buildOnePieceWorldName(next));
+      }
+
+      const prevSetting = buildOnePieceWorldSetting(prev);
+      if (!setting.trim() || setting.trim() === prevSetting) {
+        setSetting(buildOnePieceWorldSetting(next));
+      }
+
+      const prevRules = buildOnePieceWorldRules(prev);
+      if (!rules.trim() || rules.trim() === prevRules) {
+        setRules(buildOnePieceWorldRules(next));
+      }
+
+      const prevAtmosphere = buildOnePieceAtmosphere(prev);
+      if (!atmosphere.trim() || atmosphere.trim() === prevAtmosphere) {
+        setAtmosphere(buildOnePieceAtmosphere(next));
+      }
+
+      const prevRole = buildOnePieceMcRole(prev);
+      if (!mcRole.trim() || mcRole.trim() === prevRole) {
+        setMcRole(buildOnePieceMcRole(next));
+      }
+
+      const prevDesc = buildOnePieceMcDescription(prev);
+      if (!mcDescription.trim() || mcDescription.trim() === prevDesc) {
+        setMcDescription(buildOnePieceMcDescription(next));
+      }
+
+      if (!mcBackstoryTouchedRef.current) {
+        setMcBackstory(buildOnePieceMcBackstory(next));
+      }
+
+      if (!mcPersonalRulesTouchedRef.current) {
+        setMcPersonalRules(buildOnePiecePersonalRules(next));
+      }
+
+      if (isDefaultOnePieceOpeningText(openingScenario, prev)) {
+        setOpeningScenario(buildOnePieceOpeningScenario(next));
+      }
+
+      if (!clockTouched && prevEra.year !== nextEra.year) {
+        setClockYear(nextEra.year);
+      }
+      if (!clockTouched) {
+        setEraLabel(nextEra.eraLabel);
       }
 
       return next;
@@ -1961,7 +2246,9 @@ export function WorldSetupView({
               ? buildWuxiaCackMcRole(wuxiaConfig)
               : nextGenre === 'xianxia'
                 ? buildXianxiaQuickMcRole(xianxiaConfig)
-                : tpl.mc.role,
+                : nextGenre === 'one_piece'
+                  ? buildOnePieceMcRole(onePieceConfig)
+                  : tpl.mc.role,
     );
     setMcDescription(
       nextGenre === 'tycoon_cashback'
@@ -1974,7 +2261,9 @@ export function WorldSetupView({
               ? buildWuxiaCackMcDescription(wuxiaConfig)
               : nextGenre === 'xianxia'
                 ? buildXianxiaQuickMcDescription(xianxiaConfig)
-                : tpl.mc.description,
+                : nextGenre === 'one_piece'
+                  ? buildOnePieceMcDescription(onePieceConfig)
+                  : tpl.mc.description,
     );
     setMcAbsentAtStart(tpl.mc.absentAtStart);
     setMcGender(nextGenre === 'tycoon_cashback' ? 'Nam' : '');
@@ -1988,7 +2277,9 @@ export function WorldSetupView({
         ? buildTycoonCashbackGoldenFingerRule(tycoonCashbackProfile)
         : nextGenre === 'xianxia'
           ? buildXianxiaQuickPersonalRules(xianxiaConfig)
-          : '',
+          : nextGenre === 'one_piece'
+            ? buildOnePiecePersonalRules(onePieceConfig)
+            : '',
     );
     setMcBackstory(
       nextGenre === 'tycoon_cashback'
@@ -2001,7 +2292,9 @@ export function WorldSetupView({
               ? buildWuxiaCackMcBackstory(wuxiaConfig)
               : nextGenre === 'xianxia'
                 ? buildXianxiaQuickMcBackstory(xianxiaConfig)
-                : '',
+                : nextGenre === 'one_piece'
+                  ? buildOnePieceMcBackstory(onePieceConfig)
+                  : '',
     );
     setMcInitialRelationships('');
     setMcAvatarData('');
@@ -2021,7 +2314,9 @@ export function WorldSetupView({
               ? buildWuxiaCackOpeningScenario(wuxiaConfig)
               : nextGenre === 'xianxia'
                 ? buildXianxiaQuickOpeningScenario(xianxiaConfig)
-                : tpl.openingScenario,
+                : nextGenre === 'one_piece'
+                  ? buildOnePieceOpeningScenario(onePieceConfig)
+                  : tpl.openingScenario,
     );
 
     if (nextGenre === 'tycoon_cashback') {
@@ -2059,6 +2354,12 @@ export function WorldSetupView({
       setRules(buildXianxiaQuickWorldRules(xianxiaConfig));
       setAtmosphere(buildXianxiaQuickAtmosphere());
       setNpcs([]);
+    } else if (nextGenre === 'one_piece') {
+      setWorldName(buildOnePieceWorldName(onePieceConfig));
+      setSetting(buildOnePieceWorldSetting(onePieceConfig));
+      setRules(buildOnePieceWorldRules(onePieceConfig));
+      setAtmosphere(buildOnePieceAtmosphere(onePieceConfig));
+      setNpcs([]);
     } else if (genreChanged) {
       setWorldName('');
       setSetting('');
@@ -2068,10 +2369,13 @@ export function WorldSetupView({
     }
 
     const hkEraForSelect = resolveHkTriadEra(hkTriadConfig);
+    const opEraForSelect = resolveOnePieceEra(onePieceConfig);
     setClockYear(
       nextGenre === 'hong_kong'
         ? hkEraForSelect.year
-        : preset.defaultClock.year,
+        : nextGenre === 'one_piece'
+          ? opEraForSelect.year
+          : preset.defaultClock.year,
     );
     setClockMonth(preset.defaultClock.month);
     setClockDay(preset.defaultClock.day);
@@ -2082,7 +2386,9 @@ export function WorldSetupView({
         ? `Thứ Ba · Năm 2026 · ${tycoonCashbackProfile.city}`
         : nextGenre === 'hong_kong'
           ? hkEraForSelect.eraLabel
-          : preset.defaultClock.eraLabel,
+          : nextGenre === 'one_piece'
+            ? opEraForSelect.eraLabel
+            : preset.defaultClock.eraLabel,
     );
     setClockTouched(false);
     setDramaLevel(
@@ -2129,7 +2435,9 @@ export function WorldSetupView({
             ? buildWuxiaCackWorldName(wuxiaConfig)
             : genre === 'xianxia'
               ? buildXianxiaQuickWorldName(xianxiaConfig)
-              : tpl.worldName,
+              : genre === 'one_piece'
+                ? buildOnePieceWorldName(onePieceConfig)
+                : tpl.worldName,
     );
     setSetting(
       genre === 'tycoon_cashback'
@@ -2142,7 +2450,9 @@ export function WorldSetupView({
               ? buildWuxiaCackWorldSetting(wuxiaConfig)
               : genre === 'xianxia'
                 ? buildXianxiaQuickWorldSetting(xianxiaConfig)
-                : tpl.setting,
+                : genre === 'one_piece'
+                  ? buildOnePieceWorldSetting(onePieceConfig)
+                  : tpl.setting,
     );
     setRules(
       genre === 'tycoon_cashback'
@@ -2155,7 +2465,9 @@ export function WorldSetupView({
               ? buildWuxiaCackWorldRules(wuxiaConfig)
               : genre === 'xianxia'
                 ? buildXianxiaQuickWorldRules(xianxiaConfig)
-                : tpl.rules,
+                : genre === 'one_piece'
+                  ? buildOnePieceWorldRules(onePieceConfig)
+                  : tpl.rules,
     );
     setAtmosphere(
       genre === 'tycoon_cashback'
@@ -2168,7 +2480,9 @@ export function WorldSetupView({
               ? buildWuxiaCackAtmosphere(wuxiaConfig)
               : genre === 'xianxia'
                 ? buildXianxiaQuickAtmosphere()
-                : tpl.atmosphere,
+                : genre === 'one_piece'
+                  ? buildOnePieceAtmosphere(onePieceConfig)
+                  : tpl.atmosphere,
     );
     setDramaLevel(
       genre === 'tycoon_cashback'
@@ -2176,8 +2490,13 @@ export function WorldSetupView({
         : tpl.dramaLevel,
     );
     const hkEraForTpl = resolveHkTriadEra(hkTriadConfig);
+    const opEraForTpl = resolveOnePieceEra(onePieceConfig);
     setClockYear(
-      genre === 'hong_kong' ? hkEraForTpl.year : currentPreset.defaultClock.year,
+      genre === 'hong_kong'
+        ? hkEraForTpl.year
+        : genre === 'one_piece'
+          ? opEraForTpl.year
+          : currentPreset.defaultClock.year,
     );
     setClockMonth(currentPreset.defaultClock.month);
     setClockDay(currentPreset.defaultClock.day);
@@ -2188,7 +2507,9 @@ export function WorldSetupView({
         ? `Thứ Ba · Năm 2026 · ${tycoonCashbackProfile.city}`
         : genre === 'hong_kong'
           ? hkEraForTpl.eraLabel
-          : currentPreset.defaultClock.eraLabel,
+          : genre === 'one_piece'
+            ? opEraForTpl.eraLabel
+            : currentPreset.defaultClock.eraLabel,
     );
     setClockTouched(true);
     setMcName(tpl.mc.name);
@@ -2204,7 +2525,9 @@ export function WorldSetupView({
               ? buildWuxiaCackMcRole(wuxiaConfig)
               : genre === 'xianxia'
                 ? buildXianxiaQuickMcRole(xianxiaConfig)
-                : tpl.mc.role,
+                : genre === 'one_piece'
+                  ? buildOnePieceMcRole(onePieceConfig)
+                  : tpl.mc.role,
     );
     setMcDescription(
       genre === 'tycoon_cashback'
@@ -2217,7 +2540,9 @@ export function WorldSetupView({
               ? buildWuxiaCackMcDescription(wuxiaConfig)
               : genre === 'xianxia'
                 ? buildXianxiaQuickMcDescription(xianxiaConfig)
-                : tpl.mc.description,
+                : genre === 'one_piece'
+                  ? buildOnePieceMcDescription(onePieceConfig)
+                  : tpl.mc.description,
     );
     setMcAbsentAtStart(tpl.mc.absentAtStart);
     if (genre === 'tycoon_cashback') {
@@ -2267,6 +2592,15 @@ export function WorldSetupView({
       mcPersonalRulesTouchedRef.current = false;
       mcBackstoryTouchedRef.current = false;
       mcRelationsTouchedRef.current = false;
+    } else if (genre === 'one_piece') {
+      setMcPersonalRules(buildOnePiecePersonalRules(onePieceConfig));
+      setMcBackstory(buildOnePieceMcBackstory(onePieceConfig));
+      setMcInitialRelationships('');
+      setMcAvatarData('');
+      mcAvatarPickedInSessionRef.current = false;
+      mcPersonalRulesTouchedRef.current = false;
+      mcBackstoryTouchedRef.current = false;
+      mcRelationsTouchedRef.current = false;
     } else {
       clearStaleCharacterFieldsOnContextSwitch({ forceClearAvatar: true });
     }
@@ -2291,7 +2625,9 @@ export function WorldSetupView({
               ? buildWuxiaCackOpeningScenario(wuxiaConfig)
               : genre === 'xianxia'
                 ? buildXianxiaQuickOpeningScenario(xianxiaConfig)
-                : tpl.openingScenario,
+                : genre === 'one_piece'
+                  ? buildOnePieceOpeningScenario(onePieceConfig)
+                  : tpl.openingScenario,
     );
     setOpenSections((prev) => ({ ...prev, npcs: true, opening: true }));
     setAiStatusNote({
@@ -2748,7 +3084,9 @@ export function WorldSetupView({
             ? buildWuxiaCackWorldName(wuxiaConfig)
             : genre === 'xianxia'
               ? buildXianxiaQuickWorldName(xianxiaConfig)
-              : '') ||
+              : genre === 'one_piece'
+                ? buildOnePieceWorldName(onePieceConfig)
+                : '') ||
       ideaInput.trim().slice(0, 48) ||
       `Thế giới ${currentPreset.label}`;
     const includeShowbizData = isShowbizGenre || hasExplicitShowbizPreset;
@@ -3091,6 +3429,9 @@ export function WorldSetupView({
                           : genre === 'xianxia'
                             ? mcRole.trim() ||
                               buildXianxiaQuickMcRole(xianxiaConfig)
+                          : genre === 'one_piece'
+                            ? mcRole.trim() ||
+                              buildOnePieceMcRole(onePieceConfig)
                           : genre === 'scifi' && normalizedCyberpunkProfile
                 ? mcRole.trim()
                   ? `${mcRole.trim()} · ${normalizedCyberpunkProfile.originLabel} (${normalizedCyberpunkProfile.districtTier})`
@@ -3205,6 +3546,11 @@ export function WorldSetupView({
                               mcDescription.includes('Thể chất / Đạo cốt:')
                               ? ''
                               : buildXianxiaQuickMcDescription(xianxiaConfig)
+                          : genre === 'one_piece'
+                            ? mcDescription.includes('Trái Ác Quỷ:') &&
+                              mcDescription.includes('Sức mạnh / Haki:')
+                              ? ''
+                              : buildOnePieceMcDescription(onePieceConfig)
                           : genre === 'scifi' && normalizedCyberpunkProfile
                 ? `${normalizedCyberpunkProfile.gender} · Xuất thân: ${normalizedCyberpunkProfile.originLabel} · Tầng: ${normalizedCyberpunkProfile.districtTier} · Cấy ghép khởi đầu: ${normalizedCyberpunkProfile.starterCyberwareName} · ${normalizedCyberpunkProfile.appearance}`
                 : genre === 'apocalypse' && normalizedApocalypseProfile
@@ -3251,6 +3597,8 @@ export function WorldSetupView({
           ? buildWuxiaCackOpeningScenario(wuxiaConfig)
         : genre === 'xianxia' && !openingScenario.trim()
           ? buildXianxiaQuickOpeningScenario(xianxiaConfig)
+        : genre === 'one_piece' && !openingScenario.trim()
+          ? buildOnePieceOpeningScenario(onePieceConfig)
         : genre === 'scifi' &&
       normalizedCyberpunkProfile &&
       !openingScenario.trim()
@@ -3281,7 +3629,9 @@ export function WorldSetupView({
             ? normalizedRealWorldSimProfile.eraYear
             : genre === 'hong_kong' && !clockTouched
               ? resolveHkTriadEra(hkTriadConfig).year
-              : clockYear;
+              : genre === 'one_piece' && !clockTouched
+                ? resolveOnePieceEra(onePieceConfig).year
+                : clockYear;
     const effectiveClockMonth = clockMonth;
     const effectiveClockDay = clockDay;
 
@@ -3298,6 +3648,8 @@ export function WorldSetupView({
           ? buildWuxiaCackWorldSetting(wuxiaConfig)
         : genre === 'xianxia' && !xianxiaAutoSetting
           ? buildXianxiaQuickWorldSetting(xianxiaConfig)
+        : genre === 'one_piece' && !xianxiaAutoSetting
+          ? buildOnePieceWorldSetting(onePieceConfig)
         : xianxiaAutoSetting;
 
     const effectiveRulesRaw =
@@ -3313,6 +3665,8 @@ export function WorldSetupView({
           ? buildWuxiaCackWorldRules(wuxiaConfig)
         : genre === 'xianxia' && !rules.trim()
           ? buildXianxiaQuickWorldRules(xianxiaConfig)
+        : genre === 'one_piece' && !rules.trim()
+          ? buildOnePieceWorldRules(onePieceConfig)
         : rules.trim();
 
     const effectiveMcPersonalRules =
@@ -3321,7 +3675,9 @@ export function WorldSetupView({
         ? buildTycoonCashbackGoldenFingerRule(normalizedTycoonCashbackProfile)
         : genre === 'xianxia'
           ? buildXianxiaQuickPersonalRules(xianxiaConfig)
-          : '');
+          : genre === 'one_piece'
+            ? buildOnePiecePersonalRules(onePieceConfig)
+            : '');
 
     const effectiveMcBackstory =
       pokemonAutoBackstory ||
@@ -3335,6 +3691,8 @@ export function WorldSetupView({
           ? buildWuxiaCackMcBackstory(wuxiaConfig)
         : genre === 'xianxia'
           ? buildXianxiaQuickMcBackstory(xianxiaConfig)
+        : genre === 'one_piece'
+          ? buildOnePieceMcBackstory(onePieceConfig)
         : '');
 
     const payload: WorldSetupPayload = {
@@ -3360,6 +3718,8 @@ export function WorldSetupView({
             ? buildWuxiaCackAtmosphere(wuxiaConfig)
           : genre === 'xianxia'
             ? buildXianxiaQuickAtmosphere()
+          : genre === 'one_piece'
+            ? buildOnePieceAtmosphere(onePieceConfig)
           : ''),
       dramaLevel,
       startClock: {
@@ -3370,7 +3730,11 @@ export function WorldSetupView({
         minute: clockMinute,
         eraLabel:
           eraLabel.trim() ||
-          (genre === 'hong_kong' ? resolveHkTriadEra(hkTriadConfig).eraLabel : ''),
+          (genre === 'hong_kong'
+            ? resolveHkTriadEra(hkTriadConfig).eraLabel
+            : genre === 'one_piece'
+              ? resolveOnePieceEra(onePieceConfig).eraLabel
+              : ''),
         autoAdvance: clockAutoAdvance,
       },
       mc: {
@@ -4435,29 +4799,360 @@ export function WorldSetupView({
             );
           })()}
 
-          {/* Built-in One Piece Lorebook + World Economic Journal MVU notice */}
-          {genre === 'one_piece' && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#0e1625]/80 px-3.5 py-2.5 text-xs ring-1 ring-inset ring-sky-400/28">
-              <div className="min-w-0">
-                <div className="font-semibold text-sky-200">
-                  Đã nhúng sẵn Lorebook One Piece ({ONE_PIECE_BUILTIN_LOREBOOK_META.entryCount} mục) &amp; MVU Thời Báo Kinh Tế Thế Giới
+          {/* Cấu Hình Nhanh · Hải Tặc / One Piece */}
+          {genre === 'one_piece' && (() => {
+            const activeOp = resolveOnePieceValues(onePieceConfig);
+            return (
+              <div className="mt-3 space-y-3.5 rounded-2xl bg-[#0c1626]/95 p-3.5 sm:p-4 text-xs ring-1 ring-inset ring-sky-400/35">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-sky-200 text-[13px]">
+                        Cấu Hình Nhanh · Hải Tặc / One Piece
+                      </span>
+                      <span className="rounded bg-sky-500/18 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200 ring-1 ring-inset ring-sky-400/30">
+                        {ONE_PIECE_BUILTIN_LOREBOOK_META.entryCount} mục Lorebook · MVU Thời Báo Kinh Tế
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] leading-relaxed text-slate-300/90">
+                      Chọn nhanh hoặc tự nhập Mốc thời gian, Phe phái, Vùng biển, Trái Ác Quỷ, Haki / Sức mạnh &amp; Xuất phát điểm — tự đồng bộ thẳng vào Nhân vật chính, Bối cảnh, Đồng hồ và Mở màn.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenSections((prev) => ({ ...prev, lorebook: true }))
+                    }
+                    className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg bg-sky-500/18 px-2.5 text-[11px] font-semibold text-sky-100 ring-1 ring-inset ring-sky-400/35 transition-colors hover:bg-sky-500/28 whitespace-nowrap"
+                  >
+                    <BookMarked className="h-3.5 w-3.5" />
+                    <span>Xem Lorebook</span>
+                  </button>
                 </div>
-                <div className="mt-0.5 text-[11px] leading-relaxed text-slate-400">
-                  Tự kích hoạt đầy đủ Từ điển Đại Hải Trình (Trái Ác Quỷ, Haki, Tứ Hoàng, Đảo &amp; Nhân vật) theo từ khóa. Bạn vẫn có thể nhập thêm file Lorebook JSON riêng ở mục bên dưới.
+
+                {/* 1. Mốc thời gian / Kỷ nguyên */}
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-sky-200/90">
+                    1. Mốc thời gian / Kỷ nguyên
+                  </label>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                    {ONE_PIECE_ERA_PRESETS.map((era) => {
+                      const active =
+                        !onePieceConfig.customEra.trim() &&
+                        onePieceConfig.eraPresetId === era.id;
+                      return (
+                        <button
+                          key={era.id}
+                          type="button"
+                          onClick={() =>
+                            updateOnePieceConfig((prev) => ({
+                              ...prev,
+                              eraPresetId: era.id,
+                              customEra: '',
+                            }))
+                          }
+                          className={`rounded-xl px-2.5 py-2 text-left transition-colors ring-1 ring-inset ${
+                            active
+                              ? 'bg-sky-500/22 text-sky-100 ring-sky-400/70'
+                              : 'bg-black/30 text-slate-300 ring-white/10 hover:bg-white/5 hover:text-slate-100'
+                          }`}
+                        >
+                          <div className="text-[11px] font-semibold leading-snug">
+                            {era.label}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <input
+                    type="text"
+                    value={onePieceConfig.customEra}
+                    onChange={(e) =>
+                      updateOnePieceConfig((prev) => ({
+                        ...prev,
+                        customEra: e.target.value,
+                      }))
+                    }
+                    placeholder="Hoặc tự nhập Mốc thời gian / Kỷ nguyên (VD: Hải Lịch 1510 · Biến cố Thung Lũng Thần, Hải Lịch 1524 · Đại Chiến Cuối...)"
+                    className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-sky-400/60"
+                  />
+                </div>
+
+                {/* 2. Thân phận / Phe phái & 3. Vùng biển / Đảo khởi đầu */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-sky-200/90">
+                      2. Thân phận / Phe phái
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {ONE_PIECE_FACTION_OPTIONS.map((opt) => {
+                        const active =
+                          !onePieceConfig.customFaction.trim() &&
+                          onePieceConfig.factionPreset === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() =>
+                              updateOnePieceConfig((prev) => ({
+                                ...prev,
+                                factionPreset: opt,
+                                customFaction: '',
+                              }))
+                            }
+                            className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ring-1 ring-inset ${
+                              active
+                                ? 'bg-sky-500/22 text-sky-100 ring-sky-400/65'
+                                : 'bg-black/30 text-slate-300 ring-white/10 hover:bg-white/5 hover:text-slate-100'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      value={onePieceConfig.customFaction}
+                      onChange={(e) =>
+                        updateOnePieceConfig((prev) => ({
+                          ...prev,
+                          customFaction: e.target.value,
+                        }))
+                      }
+                      placeholder="Hoặc tự nhập Thân phận / Phe phái riêng (VD: Thuyền viên băng Mũ Rơm, Đội phó băng Râu Trắng, CP0...)"
+                      className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-sky-400/60"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-sky-200/90">
+                      3. Vùng biển / Đảo khởi đầu
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {ONE_PIECE_SEA_OPTIONS.map((opt) => {
+                        const active =
+                          !onePieceConfig.customSea.trim() &&
+                          onePieceConfig.seaPreset === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() =>
+                              updateOnePieceConfig((prev) => ({
+                                ...prev,
+                                seaPreset: opt,
+                                customSea: '',
+                              }))
+                            }
+                            className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ring-1 ring-inset ${
+                              active
+                                ? 'bg-sky-500/22 text-sky-100 ring-sky-400/65'
+                                : 'bg-black/30 text-slate-300 ring-white/10 hover:bg-white/5 hover:text-slate-100'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      value={onePieceConfig.customSea}
+                      onChange={(e) =>
+                        updateOnePieceConfig((prev) => ({
+                          ...prev,
+                          customSea: e.target.value,
+                        }))
+                      }
+                      placeholder="Hoặc tự nhập Đảo / Vùng biển (VD: Đảo Trên Trời Skypiea, Impel Down, Marineford, Đảo Người Cá...)"
+                      className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-sky-400/60"
+                    />
+                  </div>
+                </div>
+
+                {/* 4. Trái Ác Quỷ & 5. Hệ thống sức mạnh / Haki khởi đầu */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-sky-200/90">
+                      4. Trái Ác Quỷ
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {ONE_PIECE_DEVIL_FRUIT_TYPES.map((opt) => {
+                        const active =
+                          onePieceConfig.devilFruitTypePreset === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() =>
+                              updateOnePieceConfig((prev) => ({
+                                ...prev,
+                                devilFruitTypePreset: opt,
+                                ...(/^chưa\s*ăn/i.test(opt)
+                                  ? { customDevilFruitName: '' }
+                                  : {}),
+                              }))
+                            }
+                            className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ring-1 ring-inset ${
+                              active
+                                ? 'bg-sky-500/22 text-sky-100 ring-sky-400/65'
+                                : 'bg-black/30 text-slate-300 ring-white/10 hover:bg-white/5 hover:text-slate-100'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      value={onePieceConfig.customDevilFruitName}
+                      onChange={(e) =>
+                        updateOnePieceConfig((prev) => ({
+                          ...prev,
+                          customDevilFruitName: e.target.value,
+                        }))
+                      }
+                      placeholder="Tự ghi tên Trái Ác Quỷ cụ thể nếu muốn (VD: Ope Ope no Mi, Goro Goro no Mi, Tori Tori - Phượng Hoàng...)"
+                      className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-sky-400/60"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-sky-200/90">
+                      5. Hệ thống sức mạnh / Haki khởi đầu
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {ONE_PIECE_POWER_OPTIONS.map((opt) => {
+                        const active =
+                          !onePieceConfig.customPower.trim() &&
+                          onePieceConfig.powerPreset === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() =>
+                              updateOnePieceConfig((prev) => ({
+                                ...prev,
+                                powerPreset: opt,
+                                customPower: '',
+                              }))
+                            }
+                            className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ring-1 ring-inset ${
+                              active
+                                ? 'bg-sky-500/22 text-sky-100 ring-sky-400/65'
+                                : 'bg-black/30 text-slate-300 ring-white/10 hover:bg-white/5 hover:text-slate-100'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      value={onePieceConfig.customPower}
+                      onChange={(e) =>
+                        updateOnePieceConfig((prev) => ({
+                          ...prev,
+                          customPower: e.target.value,
+                        }))
+                      }
+                      placeholder="Hoặc tự nhập kết hợp (VD: Song Haki Quan Sát + Vũ Trang · Đại Kiếm Hào, Lục Thức + Haki...)"
+                      className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-sky-400/60"
+                    />
+                  </div>
+                </div>
+
+                {/* 6. Tài lực / Xuất phát điểm */}
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-semibold uppercase tracking-wide text-sky-200/90">
+                    6. Tài lực / Xuất phát điểm
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {ONE_PIECE_RESOURCE_OPTIONS.map((opt) => {
+                      const active =
+                        !onePieceConfig.customResources.trim() &&
+                        onePieceConfig.resourcesPreset === opt;
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() =>
+                            updateOnePieceConfig((prev) => ({
+                              ...prev,
+                              resourcesPreset: opt,
+                              customResources: '',
+                            }))
+                          }
+                          className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ring-1 ring-inset ${
+                            active
+                              ? 'bg-sky-500/22 text-sky-100 ring-sky-400/65'
+                              : 'bg-black/30 text-slate-300 ring-white/10 hover:bg-white/5 hover:text-slate-100'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <input
+                    type="text"
+                    value={onePieceConfig.customResources}
+                    onChange={(e) =>
+                      updateOnePieceConfig((prev) => ({
+                        ...prev,
+                        customResources: e.target.value,
+                      }))
+                    }
+                    placeholder="Hoặc tự nhập Tàu thuyền, tiền Berry, tiền truy nã, đồng đội ban đầu..."
+                    className="w-full rounded-lg bg-black/40 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 ring-1 ring-inset ring-white/12 focus:outline-none focus:ring-sky-400/60"
+                  />
+                </div>
+
+                {/* Live Sync Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-sky-500/8 px-3 py-2 text-[11px] text-slate-200 ring-1 ring-inset ring-sky-400/25">
+                  <div className="min-w-0 leading-relaxed">
+                    <span className="font-semibold text-sky-200">
+                      Đồng bộ Đại Hải Trình:
+                    </span>{' '}
+                    {activeOp.era.label} · {activeOp.faction} · {activeOp.sea} ·{' '}
+                    {activeOp.devilFruit} · {activeOp.power} ·{' '}
+                    {activeOp.resources}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWorldName(buildOnePieceWorldName(onePieceConfig));
+                      setSetting(buildOnePieceWorldSetting(onePieceConfig));
+                      setRules(buildOnePieceWorldRules(onePieceConfig));
+                      setAtmosphere(buildOnePieceAtmosphere(onePieceConfig));
+                      setMcRole(buildOnePieceMcRole(onePieceConfig));
+                      setMcDescription(
+                        buildOnePieceMcDescription(onePieceConfig),
+                      );
+                      setMcBackstory(buildOnePieceMcBackstory(onePieceConfig));
+                      setMcPersonalRules(
+                        buildOnePiecePersonalRules(onePieceConfig),
+                      );
+                      mcBackstoryTouchedRef.current = false;
+                      mcPersonalRulesTouchedRef.current = false;
+                      setClockYear(activeOp.era.year);
+                      setEraLabel(activeOp.era.eraLabel);
+                      setOpeningScenario(
+                        buildOnePieceOpeningScenario(onePieceConfig),
+                      );
+                    }}
+                    className="inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-lg bg-sky-500/20 px-2.5 text-[11px] font-semibold text-sky-100 ring-1 ring-inset ring-sky-400/35 transition-colors hover:bg-sky-500/30 whitespace-nowrap"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>Đồng bộ mở màn</span>
+                  </button>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  setOpenSections((prev) => ({ ...prev, lorebook: true }))
-                }
-                className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-lg bg-sky-500/16 px-2.5 text-[11px] font-semibold text-sky-100 ring-1 ring-inset ring-sky-400/35 transition-colors hover:bg-sky-500/25 whitespace-nowrap"
-              >
-                <BookMarked className="h-3.5 w-3.5" />
-                <span>Xem Lorebook</span>
-              </button>
-            </div>
-          )}
+            );
+          })()}
 
           {/* Cấu Hình Nhanh · Giang Hồ Hồng Kông (80–90) */}
           {genre === 'hong_kong' && (() => {
